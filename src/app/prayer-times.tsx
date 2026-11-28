@@ -16,6 +16,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
 import { toArabicNumbers } from '@/features/home/utils/format';
 import { KhatmaRing } from '@/features/khatma/components/khatma-ring';
+import {
+  GlassBackground,
+  GlassCard,
+  HeroBox,
+  useGlassPalette,
+} from '@/features/prayer/components/glass-kit';
 import { PRAYER_CITIES, type PrayerCity } from '@/features/prayer/data/cities';
 import { formatHijriDate } from '@/features/prayer/data/ummalqura';
 import {
@@ -28,9 +34,9 @@ import {
   loadPrayerCity,
   savePrayerCity,
 } from '@/features/prayer/services/prayer-settings';
-import { useIsDarkTheme, useTheme } from '@/hooks/use-theme';
+import { useTheme } from '@/hooks/use-theme';
 
-const GOLD = '#C9973C';
+const ORDER: PrayerId[] = ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'];
 
 type RowSpec = { id: string; label: string; muted?: boolean };
 
@@ -87,7 +93,7 @@ function sameDay(a: Date, b: Date): boolean {
 
 export default function PrayerTimesScreen() {
   const colors = useTheme();
-  const dark = useIsDarkTheme();
+  const glass = useGlassPalette();
   const database = useSQLiteContext();
   const [city, setCity] = useState<PrayerCity | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -130,6 +136,19 @@ export default function PrayerTimesScreen() {
     ringProgress.setValue(Math.min(1, Math.max(0, span > 0 ? elapsed / span : 0)));
   }, [now, ringProgress, upcoming]);
 
+  const neighbours = useMemo(() => {
+    if (!times || !upcoming) {
+      return null;
+    }
+    const index = ORDER.indexOf(upcoming.id);
+    const before = ORDER[(index + ORDER.length - 1) % ORDER.length];
+    const after = ORDER[(index + 1) % ORDER.length];
+    return {
+      before: { id: before, at: upcoming.previousAt },
+      after: { id: after, at: index === ORDER.length - 1 ? times.tomorrow[after] : times.today[after] },
+    };
+  }, [times, upcoming]);
+
   const duha = useMemo(() => {
     if (!times) {
       return null;
@@ -160,63 +179,85 @@ export default function PrayerTimesScreen() {
   const nextIsToday = upcoming ? sameDay(upcoming.at, now) : false;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+    <GlassBackground palette={glass}>
+    <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.topRow}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="رجوع"
             onPress={() => router.back()}
-            style={[styles.backButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
+            style={({ pressed }) => [pressed && styles.pressed]}
           >
-            <Ionicons name="chevron-forward" size={20} color={colors.text} />
+            <GlassCard palette={glass} style={styles.backButton}>
+              <Ionicons name="chevron-forward" size={22} color={glass.text} />
+            </GlassCard>
           </Pressable>
           <View style={styles.titleGroup}>
-            <Text style={[styles.title, { color: colors.text }]}>المواقيت</Text>
-            <Text style={[styles.caption, { color: colors.textSecondary }]}>
+            <Text style={[styles.title, { color: glass.text }]}>المواقيت</Text>
+            <Text style={[styles.caption, { color: glass.textSecondary }]}>
               مواقيت الصلاة حسب مدينتك
             </Text>
           </View>
         </View>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="تغيير المدينة"
-          onPress={() => setPickerOpen(true)}
-          style={[styles.cityPill, { backgroundColor: colors.backgroundSelected }]}
-        >
-          <Ionicons name="refresh" size={14} color={colors.accent} />
-          <Text style={[styles.cityText, { color: colors.primaryDark }]}>
-            {city ? `${city.name}، ${city.country}` : 'اختر مدينتك'}
-          </Text>
-        </Pressable>
-
-        <View style={[styles.hijriBand, { backgroundColor: dark ? colors.backgroundElement : '#FFFDF7' }]}>
-          <Text style={[styles.hijriText, { color: dark ? colors.accent : '#5C4A1E' }]}>
+        <View style={styles.cityRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="تغيير المدينة"
+            onPress={() => setPickerOpen(true)}
+            style={({ pressed }) => [pressed && styles.pressed]}
+          >
+            <GlassCard palette={glass} style={styles.cityPill}>
+              <Text style={[styles.cityText, { color: glass.text }]}>
+                {city ? `${city.name}، ${city.country}` : 'اختر مدينتك'}
+              </Text>
+              <Ionicons name="chevron-down" size={14} color={glass.textSecondary} />
+            </GlassCard>
+          </Pressable>
+          <Text style={[styles.hijriText, { color: glass.gold }]}>
             {formatHijriDate(now, toArabicNumbers)}
           </Text>
         </View>
 
         {upcoming ? (
-          <View style={styles.ringWrap}>
+          <HeroBox palette={glass} height={210}>
             <KhatmaRing
               progress={ringProgress}
-              size={190}
-              thickness={9}
-              trackColor="rgba(200, 171, 107, 0.25)"
-              color={GOLD}
+              size={176}
+              thickness={8}
+              trackColor={glass.ringTrack}
+              color={glass.ringColor}
             >
-              <Text style={[styles.ringLabel, { color: colors.primary }]}>
+              <Text style={[styles.ringLabel, { color: glass.heroSub }]}>
                 بقي على {PRAYER_NAMES[upcoming.id]}
               </Text>
-              <Text style={[styles.ringTime, { color: colors.text }]}>
+              <Text style={[styles.ringTime, { color: glass.heroText }]}>
                 {formatCountdown(upcoming.at.getTime() - now.getTime())}
               </Text>
-              <Text style={[styles.ringSub, { color: colors.textSecondary }]}>
-                {nextIsToday ? 'الوقت' : 'غدًا'} {formatClock(upcoming.at)}
+              <Text style={[styles.ringSub, { color: glass.heroText }]}>
+                {nextIsToday ? '' : 'غدًا '}
+                {formatClock(upcoming.at)}
               </Text>
             </KhatmaRing>
-          </View>
+            {neighbours ? (
+              <View style={styles.heroSide}>
+                <View>
+                  <Text style={[styles.sideLabel, { color: glass.heroSub }]}>السابق</Text>
+                  <Text style={[styles.sideValue, { color: glass.heroText }]}>
+                    {PRAYER_NAMES[neighbours.before.id]} {formatClock(neighbours.before.at)}
+                  </Text>
+                </View>
+                <View style={styles.sideDivider} />
+                <View>
+                  <Text style={[styles.sideLabel, { color: glass.heroSub }]}>التالي</Text>
+                  <Text style={[styles.sideValue, { color: glass.heroText }]}>
+                    {PRAYER_NAMES[neighbours.after.id]} {formatClock(neighbours.after.at)}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+          </HeroBox>
         ) : null}
 
         {ROWS.map((row) => {
@@ -226,21 +267,11 @@ export default function PrayerTimesScreen() {
           }
           const isNext = upcoming?.id === row.id && sameDay(upcoming.at, now) === sameDay(time, now);
           return (
-            <View
-              key={row.id}
-              style={[
-                styles.strip,
-                row.muted && styles.stripMuted,
-                isNext
-                  ? { backgroundColor: colors.primary, borderColor: GOLD }
-                  : { backgroundColor: colors.surface },
-              ]}
-            >
+            <GlassCard key={row.id} palette={glass} active={isNext} style={styles.strip}>
               <Text
                 style={[
                   styles.stripName,
-                  { color: row.muted ? '#8A7A4E' : colors.text },
-                  isNext && styles.stripNameNext,
+                  { color: row.muted ? glass.textSecondary : glass.text },
                 ]}
               >
                 {row.label}
@@ -248,34 +279,31 @@ export default function PrayerTimesScreen() {
               <Text
                 style={[
                   styles.stripTime,
-                  { color: row.muted ? colors.accent : colors.text },
-                  isNext && styles.stripTimeNext,
+                  { color: isNext ? glass.gold : row.muted ? glass.textSecondary : glass.text },
                 ]}
               >
                 {formatClock(time)}
               </Text>
-            </View>
+            </GlassCard>
           );
         })}
 
         {times ? (
           <View style={styles.nightRow}>
-            <View style={[styles.nightChip, { backgroundColor: dark ? colors.backgroundElement : '#FFFDF7' }]}>
-              <Text style={[styles.nightLabel, { color: dark ? colors.textSecondary : '#6B5C33' }]}>منتصف الليل</Text>
-              <Text style={[styles.nightValue, { color: colors.text }]}>{formatClock(times.night.midnight)}</Text>
-            </View>
-            <View style={[styles.nightChip, { backgroundColor: dark ? colors.backgroundElement : '#FFFDF7' }]}>
-              <Text style={[styles.nightLabel, { color: dark ? colors.textSecondary : '#6B5C33' }]}>الثلث الأخير</Text>
-              <Text style={[styles.nightValue, { color: colors.text }]}>{formatClock(times.night.lastThird)}</Text>
-            </View>
-            <View style={[styles.nightChip, { backgroundColor: dark ? colors.backgroundElement : '#FFFDF7' }]}>
-              <Text style={[styles.nightLabel, { color: dark ? colors.textSecondary : '#6B5C33' }]}>القيام</Text>
-              <Text style={[styles.nightValue, { color: colors.text }]}>من {formatClock(times.night.lastThird)}</Text>
-            </View>
+            {[
+              { label: 'منتصف الليل', value: formatClock(times.night.midnight) },
+              { label: 'الثلث الأخير', value: formatClock(times.night.lastThird) },
+              { label: 'القيام', value: `من ${formatClock(times.night.lastThird)}` },
+            ].map((chip) => (
+              <GlassCard key={chip.label} palette={glass} style={styles.nightChip}>
+                <Text style={[styles.nightLabel, { color: glass.textSecondary }]}>{chip.label}</Text>
+                <Text style={[styles.nightValue, { color: glass.text }]}>{chip.value}</Text>
+              </GlassCard>
+            ))}
           </View>
         ) : null}
 
-        <Text style={[styles.note, { color: colors.textSecondary }]}>
+        <Text style={[styles.note, { color: glass.textSecondary }]}>
           تُحسب المواقيت على جهازك حسب المدينة المختارة، وقد تختلف دقيقة عن التقويم المطبوع.
         </Text>
       </ScrollView>
@@ -304,11 +332,12 @@ export default function PrayerTimesScreen() {
         </Pressable>
       </Modal>
     </SafeAreaView>
+    </GlassBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
+  safe: { flex: 1, backgroundColor: 'transparent' },
   content: { paddingBottom: Spacing.six },
   topRow: {
     flexDirection: 'row',
@@ -317,77 +346,68 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
   },
+  pressed: { opacity: 0.7 },
   backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: Radius.md,
-    borderWidth: 1,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   titleGroup: { flex: 1 },
-  title: { fontSize: TypeScale.hero, fontWeight: '700', textAlign: 'right' },
-  caption: { fontSize: TypeScale.caption, textAlign: 'right', marginTop: 2 },
-  cityPill: {
-    alignSelf: 'center',
+  title: { fontSize: TypeScale.hero + 5, fontWeight: '700', textAlign: 'right' },
+  caption: { fontSize: TypeScale.label, textAlign: 'right', marginTop: 2 },
+  cityRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.two,
-    borderRadius: Radius.pill,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-    marginTop: Spacing.three,
-  },
-  cityText: { fontSize: TypeScale.label, fontWeight: '600' },
-  hijriBand: {
+    justifyContent: 'space-between',
     marginHorizontal: Spacing.three,
     marginTop: Spacing.three,
-    borderWidth: 1.5,
-    borderColor: GOLD,
-    borderRadius: Radius.sm,
-    paddingVertical: Spacing.two + 2,
-    alignItems: 'center',
+    marginBottom: Spacing.three - 2,
   },
-  hijriText: { fontSize: TypeScale.heading, fontWeight: '600' },
-  ringWrap: { alignItems: 'center', marginTop: Spacing.four, marginBottom: Spacing.two },
-  ringLabel: { fontSize: TypeScale.heading, fontWeight: '600' },
+  cityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one + 2,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.three,
+    minHeight: 40,
+  },
+  cityText: { fontSize: TypeScale.body, fontWeight: '600' },
+  hijriText: { fontSize: TypeScale.heading, fontWeight: '700' },
+  ringLabel: { fontSize: TypeScale.label, fontWeight: '600' },
   ringTime: {
-    fontSize: 32,
+    fontSize: 30,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
     marginTop: 2,
   },
-  ringSub: { fontSize: TypeScale.caption, marginTop: 2 },
+  ringSub: { fontSize: TypeScale.caption, marginTop: 2, opacity: 0.9 },
+  heroSide: { flex: 1, paddingHorizontal: Spacing.three, gap: Spacing.three - 4 },
+  sideLabel: { fontSize: TypeScale.caption, textAlign: 'right' },
+  sideValue: { fontSize: TypeScale.heading, fontWeight: '700', textAlign: 'right', marginTop: 2 },
+  sideDivider: { height: 1, backgroundColor: 'rgba(230,196,110,0.5)' },
   strip: {
     marginHorizontal: Spacing.three,
-    marginTop: Spacing.two,
-    borderWidth: 1.5,
-    borderColor: '#C8AB6B',
-    borderRadius: Radius.sm,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 2,
+    marginBottom: Spacing.two,
+    minHeight: 52,
+    paddingHorizontal: Spacing.three + 2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  stripMuted: { borderStyle: 'dashed', borderColor: '#D3C096' },
-  stripName: { fontSize: TypeScale.title, fontWeight: '600' },
-  stripNameNext: { color: '#F3E9CF' },
-  stripTime: { fontSize: TypeScale.heading, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  stripTimeNext: { color: '#FFFFFF' },
+  stripName: { fontSize: TypeScale.title, fontWeight: '700' },
+  stripTime: { fontSize: TypeScale.title, fontWeight: '700', fontVariant: ['tabular-nums'] },
   nightRow: {
     flexDirection: 'row',
     gap: Spacing.two,
     marginHorizontal: Spacing.three,
-    marginTop: Spacing.three,
+    marginTop: Spacing.two,
   },
   nightChip: {
     flex: 1,
-    borderWidth: 1,
-    borderColor: '#D3C096',
-    borderRadius: Radius.sm,
     alignItems: 'center',
-    paddingVertical: Spacing.two,
+    paddingVertical: Spacing.two + 2,
   },
   nightLabel: { fontSize: TypeScale.caption },
   nightValue: {

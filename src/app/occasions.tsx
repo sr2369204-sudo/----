@@ -1,11 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, Link } from 'expo-router';
-import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
 import { toArabicNumbers } from '@/features/home/utils/format';
+import { KhatmaRing } from '@/features/khatma/components/khatma-ring';
+import {
+  GlassBackground,
+  GlassCard,
+  HeroBox,
+  useGlassPalette,
+} from '@/features/prayer/components/glass-kit';
 import { ISLAMIC_OCCASIONS } from '@/features/prayer/data/occasions';
 import {
   gregorianToHijri,
@@ -13,9 +20,6 @@ import {
   HIJRI_MONTH_NAMES,
   WEEKDAY_NAMES,
 } from '@/features/prayer/data/ummalqura';
-import { useIsDarkTheme, useTheme } from '@/hooks/use-theme';
-
-const GOLD = '#C9973C';
 
 const GREGORIAN_MONTH_NAMES = [
   'يناير',
@@ -72,143 +76,130 @@ function buildEntries(today: Date): OccasionEntry[] {
   }).sort((a, b) => a.date.getTime() - b.date.getTime());
 }
 
-/** Small gold diamonds on the four corners of a card, like a printed frame. */
-function CornerOrnaments({ color }: { color: string }) {
-  const positions = [
-    { top: -4, right: -4 },
-    { top: -4, left: -4 },
-    { bottom: -4, right: -4 },
-    { bottom: -4, left: -4 },
-  ] as const;
-  return (
-    <>
-      {positions.map((position, index) => (
-        <View
-          key={index}
-          style={[
-            styles.corner,
-            { backgroundColor: color },
-            position,
-          ]}
-        />
-      ))}
-    </>
-  );
-}
-
 export default function OccasionsScreen() {
-  const colors = useTheme();
-  const dark = useIsDarkTheme();
+  const glass = useGlassPalette();
   const today = useMemo(() => new Date(), []);
   const entries = useMemo(() => buildEntries(today), [today]);
   const { year } = gregorianToHijri(today);
-  const nextId = entries.find((entry) => !entry.passed)?.id ?? null;
+  const next = entries.find((entry) => !entry.passed) ?? null;
+  const previous = [...entries].reverse().find((entry) => entry.passed) ?? null;
+  const ringFraction = useMemo(() => {
+    if (!next) {
+      return 0;
+    }
+    const gap = previous ? daysUntil(next.date, previous.date) : 120;
+    return Math.min(1, Math.max(0.04, 1 - next.days / Math.max(gap, 1)));
+  }, [next, previous]);
+  const [ringProgress] = useState(() => new Animated.Value(ringFraction));
+  const rest = entries.filter((entry) => entry.id !== next?.id);
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.topRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="رجوع"
-            onPress={() => router.back()}
-            style={[styles.backButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
-          >
-            <Ionicons name="chevron-forward" size={20} color={colors.text} />
-          </Pressable>
-          <View style={styles.titleGroup}>
-            <Text style={[styles.title, { color: colors.text }]}>المناسبات</Text>
-            <Text style={[styles.caption, { color: colors.textSecondary }]}>
-              مناسبات العام الهجري وما بقي عليها
-            </Text>
-          </View>
-        </View>
-
-        <View style={[styles.yearBand, { backgroundColor: dark ? colors.backgroundElement : '#FFFDF7' }]}>
-          <Text style={[styles.yearText, { color: dark ? colors.accent : '#5C4A1E' }]}>
-            عام {toArabicNumbers(year)} هجري
-          </Text>
-        </View>
-
-        {entries.map((entry) => {
-          const isNext = entry.id === nextId;
-          return (
-            <View
-              key={entry.id}
-              style={[
-                styles.card,
-                { borderColor: '#C8AB6B' },
-                isNext
-                  ? { backgroundColor: colors.primary, borderColor: GOLD }
-                  : { backgroundColor: colors.surface },
-                entry.passed && styles.cardPassed,
-              ]}
+    <GlassBackground palette={glass}>
+      <SafeAreaView style={styles.safe}>
+        <ScrollView contentContainerStyle={styles.content}>
+          <View style={styles.topRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="رجوع"
+              onPress={() => router.back()}
+              style={({ pressed }) => [pressed && styles.pressed]}
             >
-              <CornerOrnaments color={isNext ? GOLD : '#C8AB6B'} />
-              {isNext ? (
-                <View style={styles.ribbon}>
-                  <Text style={styles.ribbonText}>المناسبة القادمة</Text>
-                </View>
-              ) : null}
-              <View style={styles.cardText}>
-                <Text style={[styles.name, { color: isNext ? '#F3E9CF' : colors.text }]}>
-                  {entry.name}
-                </Text>
-                <Text style={[styles.hijri, { color: isNext ? GOLD : colors.accent }]}>
-                  {entry.hijriLabel}
-                </Text>
-                <Text style={[styles.date, { color: isNext ? '#CFE3D4' : colors.textSecondary }]}>
-                  {formatGregorian(entry.date)}
-                </Text>
-              </View>
-              <View
-                style={[
-                  styles.medallion,
-                  isNext ? styles.medallionNext : { borderColor: GOLD, backgroundColor: dark ? colors.backgroundElement : '#FFFDF7' },
-                ]}
+              <GlassCard palette={glass} style={styles.backButton}>
+                <Ionicons name="chevron-forward" size={22} color={glass.text} />
+              </GlassCard>
+            </Pressable>
+            <View style={styles.titleGroup}>
+              <Text style={[styles.title, { color: glass.text }]}>المناسبات</Text>
+              <Text style={[styles.caption, { color: glass.textSecondary }]}>
+                مناسبات العام الهجري {toArabicNumbers(year)}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.gap} />
+
+          {next ? (
+            <HeroBox palette={glass} height={190}>
+              <KhatmaRing
+                progress={ringProgress}
+                size={150}
+                thickness={8}
+                trackColor={glass.ringTrack}
+                color={glass.ringColor}
               >
+                <Text style={[styles.ringNumber, { color: glass.heroText }]}>
+                  {next.days === 0 ? 'اليوم' : toArabicNumbers(next.days)}
+                </Text>
+                {next.days === 0 ? null : (
+                  <Text style={[styles.ringUnit, { color: glass.heroSub }]}>يوم</Text>
+                )}
+              </KhatmaRing>
+              <View style={styles.heroText}>
+                <Text style={[styles.heroLabel, { color: glass.heroSub }]}>المناسبة القادمة</Text>
+                <Text style={[styles.heroName, { color: glass.heroText }]}>{next.name}</Text>
+                <Text style={[styles.heroDate, { color: glass.heroText }]}>{next.hijriLabel}</Text>
+                <Text style={[styles.heroDate, { color: glass.heroText }]}>{formatGregorian(next.date)}</Text>
+              </View>
+            </HeroBox>
+          ) : null}
+
+          {rest.map((entry) => (
+            <GlassCard
+              key={entry.id}
+              palette={glass}
+              style={[styles.card, entry.passed && styles.cardPassed]}
+            >
+              <View style={[styles.dayChip, { backgroundColor: glass.chip, borderColor: glass.cardBorder }]}>
                 {entry.passed ? (
                   <>
-                    <Text style={[styles.medallionDash, { color: colors.textSecondary }]}>—</Text>
-                    <Text style={[styles.medallionUnit, { color: colors.textSecondary }]}>مرّت</Text>
+                    <Text style={[styles.chipDash, { color: glass.textSecondary }]}>—</Text>
+                    <Text style={[styles.chipUnit, { color: glass.textSecondary }]}>مرّت</Text>
                   </>
                 ) : (
                   <>
-                    <Text style={[styles.medallionNumber, isNext ? styles.medallionNumberNext : { color: colors.primary }]}>
+                    <Text style={[styles.chipNumber, { color: glass.primary }]}>
                       {toArabicNumbers(entry.days)}
                     </Text>
-                    <Text style={[styles.medallionUnit, isNext ? styles.medallionUnitNext : { color: GOLD }]}>
+                    <Text style={[styles.chipUnit, { color: glass.textSecondary }]}>
                       {entry.days === 0 ? 'اليوم' : 'يوم'}
                     </Text>
                   </>
                 )}
               </View>
-            </View>
-          );
-        })}
+              <View style={styles.cardText}>
+                <Text style={[styles.name, { color: glass.text }]}>{entry.name}</Text>
+                <Text style={[styles.hijri, { color: glass.gold }]}>{entry.hijriLabel}</Text>
+                <Text style={[styles.date, { color: glass.textSecondary }]}>
+                  {formatGregorian(entry.date)}
+                </Text>
+              </View>
+            </GlassCard>
+          ))}
 
-        <Link href="/prayer-times" asChild>
-          <Pressable
-            accessibilityRole="button"
-            style={[styles.prayerLink, { borderColor: GOLD, backgroundColor: dark ? colors.backgroundElement : '#FFFDF7' }]}
-          >
-            <Ionicons name="time-outline" size={18} color={colors.primary} />
-            <Text style={[styles.prayerLinkText, { color: colors.primary }]}>مواقيت الصلاة</Text>
-            <Ionicons name="chevron-back" size={16} color={colors.textSecondary} />
-          </Pressable>
-        </Link>
+          <Link href="/prayer-times" asChild>
+            <Pressable accessibilityRole="button" style={({ pressed }) => [pressed && styles.pressed]}>
+              <GlassCard palette={glass} style={styles.prayerLink}>
+                <Ionicons name="time-outline" size={20} color={glass.primary} />
+                <Text style={[styles.prayerLinkText, { color: glass.primary }]}>مواقيت الصلاة</Text>
+                <Ionicons name="chevron-back" size={16} color={glass.textSecondary} />
+              </GlassCard>
+            </Pressable>
+          </Link>
 
-        <Text style={[styles.note, { color: colors.textSecondary }]}>
-          التواريخ بحسب تقويم أم القرى، وقد تتقدم أو تتأخر يومًا مع رؤية الهلال.
-        </Text>
-      </ScrollView>
-    </SafeAreaView>
+          <Text style={[styles.note, { color: glass.textSecondary }]}>
+            التواريخ بحسب تقويم أم القرى، وقد تتقدم أو تتأخر يومًا مع رؤية الهلال.
+          </Text>
+        </ScrollView>
+      </SafeAreaView>
+    </GlassBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
+  safe: { flex: 1, backgroundColor: 'transparent' },
   content: { paddingBottom: Spacing.six },
+  pressed: { opacity: 0.7 },
+  gap: { height: Spacing.three },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -217,81 +208,51 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two,
   },
   backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: Radius.md,
-    borderWidth: 1,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   titleGroup: { flex: 1 },
-  title: { fontSize: TypeScale.hero, fontWeight: '700', textAlign: 'right' },
-  caption: { fontSize: TypeScale.caption, textAlign: 'right', marginTop: 2 },
-  yearBand: {
-    marginHorizontal: Spacing.three,
-    marginTop: Spacing.three,
-    marginBottom: Spacing.two,
-    borderWidth: 1.5,
-    borderColor: GOLD,
-    borderRadius: Radius.sm,
-    paddingVertical: Spacing.two + 2,
-    alignItems: 'center',
-  },
-  yearText: { fontSize: TypeScale.heading, fontWeight: '600' },
+  title: { fontSize: TypeScale.hero + 5, fontWeight: '700', textAlign: 'right' },
+  caption: { fontSize: TypeScale.label, textAlign: 'right', marginTop: 2 },
+  ringNumber: { fontSize: 38, fontWeight: '800', fontVariant: ['tabular-nums'], lineHeight: 44 },
+  ringUnit: { fontSize: TypeScale.label },
+  heroText: { flex: 1, paddingHorizontal: Spacing.three },
+  heroLabel: { fontSize: TypeScale.label, textAlign: 'right' },
+  heroName: { fontSize: TypeScale.display + 2, fontWeight: '700', textAlign: 'right', marginVertical: 2 },
+  heroDate: { fontSize: TypeScale.label, textAlign: 'right', opacity: 0.9, marginTop: 2 },
   card: {
-    position: 'relative',
     marginHorizontal: Spacing.three,
-    marginTop: Spacing.three - 4,
-    borderWidth: 1.5,
-    borderRadius: Radius.sm,
+    marginBottom: Spacing.two,
+    minHeight: 80,
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.three - 4,
+    paddingVertical: Spacing.two + 2,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: Spacing.three - 2,
   },
-  cardPassed: { opacity: 0.45 },
-  corner: {
-    position: 'absolute',
-    width: 7,
-    height: 7,
-    transform: [{ rotate: '45deg' }],
-  },
-  ribbon: {
-    position: 'absolute',
-    top: -10,
-    right: 14,
-    backgroundColor: GOLD,
-    borderRadius: Radius.pill,
-    paddingHorizontal: Spacing.three - 4,
-    paddingVertical: 2,
-  },
-  ribbonText: { color: '#FFFFFF', fontSize: TypeScale.micro, fontWeight: '700' },
-  cardText: { flex: 1 },
-  name: { fontSize: TypeScale.title, fontWeight: '700' },
-  hijri: { fontSize: TypeScale.caption, fontWeight: '600', marginTop: 2 },
-  date: { fontSize: TypeScale.caption, marginTop: 2 },
-  medallion: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 2,
+  cardPassed: { opacity: 0.5 },
+  dayChip: {
+    width: 52,
+    height: 52,
+    borderRadius: Radius.md + 2,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: Spacing.two,
   },
-  medallionNext: { backgroundColor: '#E9CB7F', borderColor: '#E9CB7F' },
-  medallionNumber: { fontSize: 20, fontWeight: '800', fontVariant: ['tabular-nums'], lineHeight: 24 },
-  medallionNumberNext: { color: '#16452F' },
-  medallionUnit: { fontSize: TypeScale.micro, marginTop: 1 },
-  medallionUnitNext: { color: '#5C4A1E' },
-  medallionDash: { fontSize: 18, fontWeight: '700', lineHeight: 22 },
+  chipNumber: { fontSize: 19, fontWeight: '800', fontVariant: ['tabular-nums'], lineHeight: 22 },
+  chipDash: { fontSize: 18, fontWeight: '700', lineHeight: 22 },
+  chipUnit: { fontSize: TypeScale.micro },
+  cardText: { flex: 1 },
+  name: { fontSize: TypeScale.title, fontWeight: '700', textAlign: 'right' },
+  hijri: { fontSize: TypeScale.label, fontWeight: '600', marginTop: 2, textAlign: 'right' },
+  date: { fontSize: TypeScale.caption, marginTop: 2, textAlign: 'right' },
   prayerLink: {
     marginHorizontal: Spacing.three,
-    marginTop: Spacing.four,
-    borderWidth: 1.5,
-    borderRadius: Radius.sm,
-    paddingVertical: Spacing.three - 4,
+    marginTop: Spacing.three,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
