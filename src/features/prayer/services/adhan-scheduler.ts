@@ -2,6 +2,11 @@ import * as Notifications from 'expo-notifications';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Platform } from 'react-native';
 
+import {
+  cancelNativeAdhan,
+  scheduleNativeAdhan,
+  type NativeAdhanItem,
+} from '@/features/prayer/services/adhan-native';
 import { muezzinById, MUEZZINS } from '@/features/prayer/data/adhan-media';
 import {
   ADHAN_PRAYERS,
@@ -92,6 +97,7 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
   }
   const settings = await loadAdhanSettings(database);
   await cancelAdhanNotifications();
+  cancelNativeAdhan();
   if (!settings.enabled) {
     return 0;
   }
@@ -102,33 +108,54 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
   const city = await loadPrayerCity(database);
   const muezzin = muezzinById(settings.muezzin);
   const now = Date.now();
-  let count = 0;
+  const due: { prayer: AdhanPrayerId; at: Date }[] = [];
   for (let offset = 0; offset < DAYS_AHEAD; offset += 1) {
     const day = new Date();
     day.setDate(day.getDate() + offset);
     const times = prayerTimesForDay(day, city.latitude, city.longitude, city.method);
     for (const prayer of ADHAN_PRAYERS) {
       const at = times[prayer];
-      if (!settings.prayers[prayer] || at.getTime() <= now + 5_000) {
-        continue;
+      if (settings.prayers[prayer] && at.getTime() > now + 5_000) {
+        due.push({ prayer, at });
       }
-      await Notifications.scheduleNotificationAsync({
-        identifier: `${ID_PREFIX}${prayer}-${at.getTime()}`,
-        content: {
-          title: `حان الآن موعد أذان ${PRAYER_LABELS[prayer]}`,
-          body: city.name,
-          sound: muezzin.rawSound,
-          priority: Notifications.AndroidNotificationPriority.MAX,
-          data: { type: 'adhan', prayer, at: at.getTime() },
-        },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: at,
-          channelId: channelFor(muezzin.id),
-        },
-      });
-      count += 1;
     }
+  }
+
+  // Android: our own alarms, which can open the adhan screen by themselves.
+  // If that module is missing or refuses, the ordinary notifications below
+  // are used instead, so the adhan still sounds.
+  const nativeItems: NativeAdhanItem[] = due.map(({ prayer, at }) => ({
+    id: `${prayer}-${at.getTime()}`,
+    prayer,
+    title: `حان الآن موعد أذان ${PRAYER_LABELS[prayer]}`,
+    body: city.name,
+    channel: channelFor(muezzin.id),
+    sound: muezzin.rawSound,
+    at: at.getTime(),
+  }));
+  if (scheduleNativeAdhan(nativeItems)) {
+    return nativeItems.length;
+  }
+  cancelNativeAdhan();
+
+  let count = 0;
+  for (const { prayer, at } of due) {
+    await Notifications.scheduleNotificationAsync({
+      identifier: `${ID_PREFIX}${prayer}-${at.getTime()}`,
+      content: {
+        title: `حان الآن موعد أذان ${PRAYER_LABELS[prayer]}`,
+        body: city.name,
+        sound: muezzin.rawSound,
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        data: { type: 'adhan', prayer, at: at.getTime() },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: at,
+        channelId: channelFor(muezzin.id),
+      },
+    });
+    count += 1;
   }
   return count;
 }

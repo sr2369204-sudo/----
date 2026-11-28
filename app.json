@@ -77,7 +77,8 @@
         {
           "locationWhenInUsePermission": "يستخدم التطبيق موقعك مرة واحدة لحساب مواقيت الصلاة على جهازك، ولا يُرسل لأي جهة."
         }
-      ]
+      ],
+      "./plugins/with-adhan-activity.js"
     ],
     "experiments": {
       "typedRoutes": true,

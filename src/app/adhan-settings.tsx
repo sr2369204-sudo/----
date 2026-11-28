@@ -9,6 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Spacing } from '@/constants/theme';
 import { GlassBackground, GlassCard, useGlassPalette } from '@/features/prayer/components/glass-kit';
+import { nativeAdhanStatus } from '@/features/prayer/services/adhan-native';
 import { MUEZZINS, type MuezzinId } from '@/features/prayer/data/adhan-media';
 import {
   ensureNotificationPermission,
@@ -115,6 +116,7 @@ export default function AdhanSettingsScreen() {
     }
   };
 
+  const nativeStatus = nativeAdhanStatus();
   const credits = MUEZZINS.filter((entry) => entry.credit);
 
   return (
@@ -220,6 +222,17 @@ export default function AdhanSettingsScreen() {
                 اسمح بالتنبيهات الدقيقة، واجعل بطارية التطبيق «غير مقيّدة». بعض الهواتف توقف
                 التطبيقات المغلقة وتؤخر التنبيهات حتى تسمح بذلك.
               </Text>
+              {nativeStatus && !nativeStatus.exact ? (
+                <Text style={[styles.rowSub, { color: glass.gold }]}>
+                  التنبيهات الدقيقة غير مسموحة الآن، فقد يتأخر الأذان دقائق. اضغط «التنبيهات الدقيقة».
+                </Text>
+              ) : null}
+              {nativeStatus && !nativeStatus.fullScreen ? (
+                <Text style={[styles.rowSub, { color: glass.gold }]}>
+                  فتح الشاشة تلقائيا غير مسموح: ستظهر إشعارا بصوت الأذان وتفتح الشاشة بالضغط عليه.
+                  اسمح بذلك من إعدادات التطبيق (الإشعارات ثم ملء الشاشة).
+                </Text>
+              ) : null}
               <View style={styles.hintButtons}>
                 <Pressable
                   accessibilityRole="button"

@@ -1,0 +1,37 @@
+package expo.modules.adhanalarm
+
+import android.content.Context
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+
+/**
+ * JS bridge for the adhan alarms. Every call returns a small JSON string, or
+ * an empty one when something failed, so the JS side can fall back to its
+ * ordinary scheduled notifications.
+ */
+class AdhanAlarmModule : Module() {
+  private val context: Context?
+    get() = appContext.reactContext
+
+  override fun definition() = ModuleDefinition {
+    Name("AdhanAlarm")
+
+    Function("schedule") { json: String ->
+      val ctx = context
+      if (ctx == null) "" else AdhanScheduler.schedule(ctx, json)
+    }
+
+    Function("cancelAll") {
+      val ctx = context
+      if (ctx != null) {
+        AdhanScheduler.cancelAll(ctx)
+      }
+      true
+    }
+
+    Function("status") {
+      val ctx = context
+      if (ctx == null) "" else AdhanScheduler.status(ctx)
+    }
+  }
+}

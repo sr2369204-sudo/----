@@ -1,0 +1,65 @@
+import { requireOptionalNativeModule } from 'expo-modules-core';
+import { Platform } from 'react-native';
+
+type NativeAdhan = {
+  schedule(json: string): string;
+  cancelAll(): boolean;
+  status(): string;
+};
+
+export type NativeAdhanItem = {
+  id: string;
+  prayer: string;
+  title: string;
+  body: string;
+  channel: string;
+  sound: string;
+  at: number;
+};
+
+export type NativeAdhanResult = { count: number; exact: boolean; fullScreen: boolean };
+
+/** The Android alarm module; null on iOS, on the web and in builds that lack it. */
+const native: NativeAdhan | null =
+  Platform.OS === 'android' ? requireOptionalNativeModule<NativeAdhan>('AdhanAlarm') : null;
+
+export function nativeAdhanAvailable(): boolean {
+  return native !== null;
+}
+
+/** Schedules the alarms natively; null means "use ordinary notifications instead". */
+export function scheduleNativeAdhan(items: NativeAdhanItem[]): NativeAdhanResult | null {
+  if (!native) {
+    return null;
+  }
+  try {
+    const raw = native.schedule(JSON.stringify(items));
+    if (!raw) {
+      return null;
+    }
+    const result = JSON.parse(raw) as NativeAdhanResult;
+    return result.count === items.length ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+export function cancelNativeAdhan(): void {
+  try {
+    native?.cancelAll();
+  } catch {
+    // Nothing scheduled or module unavailable.
+  }
+}
+
+export function nativeAdhanStatus(): { exact: boolean; fullScreen: boolean } | null {
+  if (!native) {
+    return null;
+  }
+  try {
+    const raw = native.status();
+    return raw ? (JSON.parse(raw) as { exact: boolean; fullScreen: boolean }) : null;
+  } catch {
+    return null;
+  }
+}
