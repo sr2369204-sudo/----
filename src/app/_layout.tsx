@@ -24,6 +24,7 @@ import { Colors } from '@/constants/theme';
 import { BrandIntro, IntroAnimationContext } from '@/components/brand-intro';
 import { LinearGradient } from '@/components/ui/optional-native-views';
 import { initializeDatabase } from '@/core/database/migrations';
+import { AdhanBridge } from '@/features/prayer/components/adhan-bridge';
 import { OfflineLibrary } from '@/features/reader/services/offline-library';
 import { useOfflineDownloadStore } from '@/features/reader/state/offline-download-store';
 import {
@@ -236,6 +237,7 @@ function AppLayout() {
       <IntroAnimationContext.Provider value={introFinished}>
         <StatusBar hidden />
         <Stack screenOptions={{ headerShown: false }} />
+        <AdhanBridge />
         <BrandIntro onReady={handleIntroReady} onFinished={handleIntroFinished} />
         <DownloadPromptModal
           visible={downloadPromptVisible}

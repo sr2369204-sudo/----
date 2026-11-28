@@ -23,6 +23,8 @@ import {
   useGlassPalette,
 } from '@/features/prayer/components/glass-kit';
 import { PRAYER_CITIES, type PrayerCity } from '@/features/prayer/data/cities';
+import { syncAdhanNotifications } from '@/features/prayer/services/adhan-scheduler';
+import { detectCity } from '@/features/prayer/services/auto-location';
 import { formatHijriDate } from '@/features/prayer/data/ummalqura';
 import {
   nightTimes,
@@ -32,6 +34,7 @@ import {
 } from '@/features/prayer/services/prayer-engine';
 import {
   loadPrayerCity,
+  savePrayerAutoCity,
   savePrayerCity,
 } from '@/features/prayer/services/prayer-settings';
 import { useTheme } from '@/hooks/use-theme';
@@ -122,6 +125,8 @@ export default function PrayerTimesScreen() {
   const database = useSQLiteContext();
   const [city, setCity] = useState<PrayerCity | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState('');
   const [now, setNow] = useState(() => new Date());
   const [ringProgress] = useState(() => new Animated.Value(0));
 
@@ -195,9 +200,33 @@ export default function PrayerTimesScreen() {
   const chooseCity = (next: PrayerCity) => {
     setCity(next);
     setPickerOpen(false);
-    void savePrayerCity(database, next.id).catch((error) => {
-      console.error('تعذر حفظ مدينة المواقيت.', error);
-    });
+    void savePrayerCity(database, next.id)
+      .then(() => syncAdhanNotifications(database))
+      .catch((error) => {
+        console.error('تعذر حفظ مدينة المواقيت.', error);
+      });
+  };
+
+  const locateMe = async () => {
+    setLocating(true);
+    setLocationError('');
+    const result = await detectCity();
+    setLocating(false);
+    if (!result.ok) {
+      setLocationError(
+        result.reason === 'denied'
+          ? 'لم يُسمح بالوصول للموقع. اختر مدينتك من القائمة أو اسمح بالموقع من إعدادات الهاتف.'
+          : 'تعذر تحديد موقعك الآن. جرّب مرة أخرى أو اختر مدينتك.',
+      );
+      return;
+    }
+    setCity(result.city);
+    setPickerOpen(false);
+    void savePrayerAutoCity(database, result.city)
+      .then(() => syncAdhanNotifications(database))
+      .catch((error) => {
+        console.error('تعذر حفظ الموقع التلقائي.', error);
+      });
   };
 
   const nextIsToday = upcoming ? sameDay(upcoming.at, now) : false;
@@ -223,6 +252,16 @@ export default function PrayerTimesScreen() {
               مواقيت الصلاة حسب مدينتك
             </Text>
           </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إعدادات الأذان"
+            onPress={() => router.push('/adhan-settings')}
+            style={({ pressed }) => [pressed && styles.pressed]}
+          >
+            <GlassCard palette={glass} style={styles.backButton}>
+              <Ionicons name="notifications-outline" size={21} color={glass.text} />
+            </GlassCard>
+          </Pressable>
         </View>
 
         <View style={styles.cityRow}>
@@ -234,7 +273,7 @@ export default function PrayerTimesScreen() {
           >
             <GlassCard palette={glass} style={styles.cityPill}>
               <Text style={[styles.cityText, { color: glass.text }]}>
-                {city ? `${city.name}، ${city.country}` : 'اختر مدينتك'}
+                {city ? (city.id === 'auto' ? `${city.name} · تلقائي` : `${city.name}، ${city.country}`) : 'اختر مدينتك'}
               </Text>
               <Ionicons name="chevron-down" size={14} color={glass.textSecondary} />
             </GlassCard>
@@ -355,6 +394,22 @@ export default function PrayerTimesScreen() {
         <Pressable style={styles.modalBackdrop} onPress={() => setPickerOpen(false)}>
           <Pressable style={[styles.modalSheet, { backgroundColor: colors.surface }]} onPress={() => {}}>
             <Text style={[styles.modalTitle, { color: colors.text }]}>اختر مدينتك</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="تحديد الموقع تلقائيا"
+              disabled={locating}
+              onPress={() => void locateMe()}
+              style={[styles.autoButton, { backgroundColor: glass.primary }]}
+            >
+              <Ionicons name="locate" size={20} color="#fff" />
+              <View style={styles.autoText}>
+                <Text style={styles.autoTitle}>{locating ? 'جارٍ تحديد موقعك...' : 'تلقائي (حسب موقعك)'}</Text>
+                <Text style={styles.autoSub}>يُستخدم الموقع لحساب المواقيت على جهازك فقط</Text>
+              </View>
+            </Pressable>
+            {locationError ? (
+              <Text style={[styles.autoError, { color: colors.textSecondary }]}>{locationError}</Text>
+            ) : null}
             <ScrollView style={styles.modalList}>
               {PRAYER_CITIES.map((entry) => (
                 <Pressable
@@ -518,6 +573,11 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.three - 4,
     paddingHorizontal: Spacing.two,
   },
+  autoButton: { flexDirection: 'row-reverse', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, marginBottom: 8 },
+  autoText: { flex: 1, alignItems: 'flex-end' },
+  autoTitle: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  autoSub: { color: 'rgba(255,255,255,0.85)', fontSize: 12 },
+  autoError: { fontSize: 12, textAlign: 'right', marginBottom: 8, lineHeight: 20 },
   modalCity: { fontSize: TypeScale.heading, fontWeight: '600' },
   modalCountry: { fontSize: TypeScale.caption },
 });

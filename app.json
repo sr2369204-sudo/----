@@ -2,7 +2,7 @@
   "expo": {
     "name": "المصحف الشريف",
     "slug": "mushaf",
-    "version": "1.0.2",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "mushaf",
@@ -25,7 +25,13 @@
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.MODIFY_AUDIO_SETTINGS",
-        "android.permission.REQUEST_INSTALL_PACKAGES"
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.USE_FULL_SCREEN_INTENT",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.WAKE_LOCK",
+        "android.permission.ACCESS_COARSE_LOCATION"
       ],
       "package": "com.mohamedsaeed7.mushaf"
     },
@@ -54,6 +60,22 @@
           "microphonePermission": "يحتاج التطبيق إلى الميكروفون لتسجيل ملاحظاتك الصوتية على كلمات المصحف.",
           "recordAudioAndroid": true,
           "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/adhan/adhan_calm.ogg",
+            "./assets/adhan/adhan_madinah.ogg",
+            "./assets/adhan/adhan_makkah.ogg"
+          ]
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "يستخدم التطبيق موقعك مرة واحدة لحساب مواقيت الصلاة على جهازك، ولا يُرسل لأي جهة."
         }
       ]
     ],

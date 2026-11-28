@@ -1,6 +1,6 @@
 {
   "name": "mushaf",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/ui": "~58.0.26",
@@ -21,6 +21,8 @@
     "expo-intent-launcher": "~58.0.3",
     "expo-linear-gradient": "~58.0.3",
     "expo-linking": "~58.0.15",
+    "expo-location": "~58.0.23",
+    "expo-notifications": "~58.1.10",
     "expo-router": "~58.0.29",
     "expo-splash-screen": "~58.0.12",
     "expo-sqlite": "~58.0.15",
