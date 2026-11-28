@@ -83,6 +83,31 @@ function formatCountdown(millis: number): string {
   return `${two(hours)}:${two(minutes)}:${two(seconds)}`;
 }
 
+/** Arabic count words: ساعة، ساعتان، ٣ ساعات، ١١ ساعة. */
+function arabicCount(n: number, one: string, two: string, few: string, many: string): string {
+  if (n === 1) {
+    return one;
+  }
+  if (n === 2) {
+    return two;
+  }
+  return `${toArabicNumbers(n)} ${n >= 3 && n <= 10 ? few : many}`;
+}
+
+/** «مضى ٤ ساعات و٣٠ دقيقة» */
+function formatElapsed(millis: number): string {
+  const totalMinutes = Math.max(0, Math.floor(millis / 60_000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const hourText = hours > 0 ? arabicCount(hours, 'ساعة', 'ساعتان', 'ساعات', 'ساعة') : '';
+  const minuteText =
+    minutes > 0 ? arabicCount(minutes, 'دقيقة', 'دقيقتان', 'دقائق', 'دقيقة') : '';
+  if (!hourText && !minuteText) {
+    return 'مضى أقل من دقيقة';
+  }
+  return `مضى ${[hourText, minuteText].filter(Boolean).join(' و')}`;
+}
+
 function sameDay(a: Date, b: Date): boolean {
   return (
     a.getFullYear() === b.getFullYear() &&
@@ -127,27 +152,26 @@ export default function PrayerTimesScreen() {
     return nextPrayer(now, times.today, times.tomorrow);
   }, [now, times]);
 
-  useEffect(() => {
-    if (!upcoming) {
-      return;
-    }
-    const span = upcoming.at.getTime() - upcoming.previousAt.getTime();
-    const elapsed = now.getTime() - upcoming.previousAt.getTime();
-    ringProgress.setValue(Math.min(1, Math.max(0, span > 0 ? elapsed / span : 0)));
-  }, [now, ringProgress, upcoming]);
-
-  const neighbours = useMemo(() => {
+  /** The prayer before the next one. Sunrise is not a prayer, so Dhuhr looks back to Fajr. */
+  const previous = useMemo(() => {
     if (!times || !upcoming) {
       return null;
     }
     const index = ORDER.indexOf(upcoming.id);
-    const before = ORDER[(index + ORDER.length - 1) % ORDER.length];
-    const after = ORDER[(index + 1) % ORDER.length];
-    return {
-      before: { id: before, at: upcoming.previousAt },
-      after: { id: after, at: index === ORDER.length - 1 ? times.tomorrow[after] : times.today[after] },
-    };
+    if (upcoming.id === 'dhuhr') {
+      return { id: 'fajr' as PrayerId, at: times.today.fajr };
+    }
+    return { id: ORDER[(index + ORDER.length - 1) % ORDER.length], at: upcoming.previousAt };
   }, [times, upcoming]);
+
+  useEffect(() => {
+    if (!upcoming || !previous) {
+      return;
+    }
+    const span = upcoming.at.getTime() - previous.at.getTime();
+    const elapsed = now.getTime() - previous.at.getTime();
+    ringProgress.setValue(Math.min(1, Math.max(0, span > 0 ? elapsed / span : 0)));
+  }, [now, previous, ringProgress, upcoming]);
 
   const duha = useMemo(() => {
     if (!times) {
@@ -221,39 +245,58 @@ export default function PrayerTimesScreen() {
         </View>
 
         {upcoming ? (
-          <HeroBox palette={glass} height={210}>
-            <KhatmaRing
-              progress={ringProgress}
-              size={176}
-              thickness={8}
-              trackColor={glass.ringTrack}
-              color={glass.ringColor}
-            >
-              <Text style={[styles.ringLabel, { color: glass.heroSub }]}>
-                بقي على {PRAYER_NAMES[upcoming.id]}
-              </Text>
-              <Text style={[styles.ringTime, { color: glass.heroText }]}>
-                {formatCountdown(upcoming.at.getTime() - now.getTime())}
-              </Text>
-              <Text style={[styles.ringSub, { color: glass.heroText }]}>
-                {nextIsToday ? '' : 'غدًا '}
-                {formatClock(upcoming.at)}
-              </Text>
-            </KhatmaRing>
-            {neighbours ? (
-              <View style={styles.heroSide}>
-                <View>
-                  <Text style={[styles.sideLabel, { color: glass.heroSub }]}>السابق</Text>
-                  <Text style={[styles.sideValue, { color: glass.heroText }]}>
-                    {PRAYER_NAMES[neighbours.before.id]} {formatClock(neighbours.before.at)}
+          <HeroBox palette={glass} height={232}>
+            <View style={styles.heroTop}>
+              <View style={styles.heroNameBlock}>
+                <Text style={[styles.heroLabel, { color: glass.heroSub }]}>الصلاة القادمة</Text>
+                <Text style={[styles.heroName, { color: glass.heroText }]}>
+                  {PRAYER_NAMES[upcoming.id]}
+                </Text>
+                <View style={styles.heroUnderline} />
+                <Text style={[styles.heroClock, { color: glass.heroText }]}>
+                  {nextIsToday ? '' : 'غدًا '}
+                  {formatClock(upcoming.at)}
+                </Text>
+              </View>
+              <KhatmaRing
+                progress={ringProgress}
+                size={128}
+                thickness={7}
+                trackColor={glass.ringTrack}
+                color={glass.ringColor}
+              >
+                <Text style={[styles.ringLabel, { color: glass.heroSub }]}>بقي</Text>
+                <Text style={[styles.ringTime, { color: glass.heroText }]}>
+                  {formatCountdown(upcoming.at.getTime() - now.getTime())}
+                </Text>
+              </KhatmaRing>
+            </View>
+            {previous ? (
+              <View style={styles.heroStrip}>
+                <View style={styles.heroStripRow}>
+                  <Text style={[styles.stripText, { color: glass.heroText }]}>
+                    <Text style={{ color: glass.heroSub }}>
+                      {formatElapsed(now.getTime() - previous.at.getTime()).slice(0, 3)}
+                    </Text>
+                    {formatElapsed(now.getTime() - previous.at.getTime()).slice(3)}
+                  </Text>
+                  <Text style={[styles.stripText, { color: glass.heroText }]}>
+                    {PRAYER_NAMES[previous.id]} {formatClock(previous.at)}
                   </Text>
                 </View>
-                <View style={styles.sideDivider} />
-                <View>
-                  <Text style={[styles.sideLabel, { color: glass.heroSub }]}>التالي</Text>
-                  <Text style={[styles.sideValue, { color: glass.heroText }]}>
-                    {PRAYER_NAMES[neighbours.after.id]} {formatClock(neighbours.after.at)}
-                  </Text>
+                <View style={styles.heroBarTrack}>
+                  <Animated.View
+                    style={[
+                      styles.heroBarFill,
+                      {
+                        backgroundColor: glass.ringColor,
+                        width: ringProgress.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: ['0%', '100%'],
+                        }),
+                      },
+                    ]}
+                  />
                 </View>
               </View>
             ) : null}
@@ -340,7 +383,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: 'transparent' },
   content: { paddingBottom: Spacing.six },
   topRow: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: Spacing.three,
     paddingHorizontal: Spacing.three,
@@ -358,7 +401,7 @@ const styles = StyleSheet.create({
   title: { fontSize: TypeScale.hero + 5, fontWeight: '700', textAlign: 'right' },
   caption: { fontSize: TypeScale.label, textAlign: 'right', marginTop: 2 },
   cityRow: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginHorizontal: Spacing.three,
@@ -375,31 +418,58 @@ const styles = StyleSheet.create({
   },
   cityText: { fontSize: TypeScale.body, fontWeight: '600' },
   hijriText: { fontSize: TypeScale.heading, fontWeight: '700' },
-  ringLabel: { fontSize: TypeScale.label, fontWeight: '600' },
+  heroTop: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: Spacing.three - 4,
+  },
+  heroNameBlock: { alignItems: 'flex-end' },
+  heroLabel: { fontSize: TypeScale.label },
+  heroName: { fontSize: 46, fontWeight: '800', lineHeight: 58 },
+  heroUnderline: { width: 64, height: 2, borderRadius: 1, backgroundColor: '#E6C46E', marginVertical: 2 },
+  heroClock: { fontSize: TypeScale.title, marginTop: 4, opacity: 0.9 },
+  ringLabel: { fontSize: TypeScale.caption, fontWeight: '600' },
   ringTime: {
-    fontSize: 30,
+    fontSize: 21,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
     marginTop: 2,
   },
-  ringSub: { fontSize: TypeScale.caption, marginTop: 2, opacity: 0.9 },
-  heroSide: { flex: 1, paddingHorizontal: Spacing.three, gap: Spacing.three - 4 },
-  sideLabel: { fontSize: TypeScale.caption, textAlign: 'right' },
-  sideValue: { fontSize: TypeScale.heading, fontWeight: '700', textAlign: 'right', marginTop: 2 },
-  sideDivider: { height: 1, backgroundColor: 'rgba(230,196,110,0.5)' },
+  heroStrip: {
+    marginTop: 'auto',
+    marginBottom: 0,
+    borderRadius: Radius.lg,
+    backgroundColor: 'rgba(0,0,0,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: Spacing.three - 2,
+    paddingVertical: Spacing.two + 1,
+  },
+  heroStripRow: { flexDirection: 'row-reverse', justifyContent: 'space-between' },
+  stripText: { fontSize: TypeScale.body },
+  heroBarTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    marginTop: Spacing.two,
+    overflow: 'hidden',
+    flexDirection: 'row-reverse',
+  },
+  heroBarFill: { height: 4, borderRadius: 2 },
   strip: {
     marginHorizontal: Spacing.three,
     marginBottom: Spacing.two,
     minHeight: 52,
     paddingHorizontal: Spacing.three + 2,
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   stripName: { fontSize: TypeScale.title, fontWeight: '700' },
   stripTime: { fontSize: TypeScale.title, fontWeight: '700', fontVariant: ['tabular-nums'] },
   nightRow: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     gap: Spacing.two,
     marginHorizontal: Spacing.three,
     marginTop: Spacing.two,
