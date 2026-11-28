@@ -59,6 +59,22 @@ export function HomeActionsGrid({ savedWordsCount }: { savedWordsCount?: number 
       href: '/azkar',
     },
     {
+      id: 'prayer-times',
+      label: 'المواقيت',
+      sublabel: 'الصلاة',
+      icon: 'time',
+      color: '#3E7C59',
+      href: '/prayer-times',
+    },
+    {
+      id: 'occasions',
+      label: 'المناسبات',
+      sublabel: 'العام الهجري',
+      icon: 'calendar',
+      color: '#A8802C',
+      href: '/occasions',
+    },
+    {
       id: 'khatma',
       label: 'الختمة',
       sublabel: 'متتبع',
@@ -76,9 +92,13 @@ export function HomeActionsGrid({ savedWordsCount }: { savedWordsCount?: number 
     },
   ];
 
+  const rows = [actions.slice(0, 3), actions.slice(3, 6), actions.slice(6)].filter(
+    (rowActions) => rowActions.length > 0,
+  );
+
   return (
     <View style={styles.grid}>
-      {[actions.slice(0, 3), actions.slice(3)].map((rowActions, rowIndex) => (
+      {rows.map((rowActions, rowIndex) => (
         <View key={rowIndex} style={styles.row}>
           {rowActions.map((action, index) => (
             <ActionTile key={action.id} action={action} index={rowIndex * 3 + index} />
