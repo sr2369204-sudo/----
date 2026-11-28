@@ -14,7 +14,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { confirmDelete } from '@/components/confirm-delete';
 
 import { friendlyError } from '@/features/errors/friendly-error';
-export default function SavedWordsScreen() {
+export default function SavedWordsScreen({ embedded }: { embedded?: boolean }) {
   const colors = useTheme();
   const database = useSQLiteContext();
   const queryClient = useQueryClient();
@@ -84,7 +84,9 @@ export default function SavedWordsScreen() {
   const words = savedWordsQuery.data ?? [];
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <SafeAreaView
+      edges={embedded ? ['bottom', 'left', 'right'] : undefined}
+      style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <FlatList
         data={words}
         keyExtractor={(item) => item.id}

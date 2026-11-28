@@ -28,19 +28,11 @@ export function HomeActionsGrid({ savedWordsCount }: { savedWordsCount?: number 
   const actions: ActionItem[] = [
     {
       id: 'saved',
-      label: 'المحفوظات',
-      sublabel: savedWordsCount !== undefined ? `${toArabicNumbers(savedWordsCount)} كلمة` : 'كلماتك',
+      label: 'المحفوظات والإشارات',
+      sublabel: savedWordsCount !== undefined ? `${toArabicNumbers(savedWordsCount)} كلمة` : 'كلمات وآيات',
       icon: 'bookmark',
       color: colors.accent,
-      href: '/saved-words',
-    },
-    {
-      id: 'bookmarks',
-      label: 'الإشارات',
-      sublabel: 'الآيات',
-      icon: 'bookmarks',
-      color: '#C07A44',
-      href: '/bookmarks',
+      href: '/saved-bookmarks',
     },
     {
       id: 'tajweed',
@@ -59,6 +51,14 @@ export function HomeActionsGrid({ savedWordsCount }: { savedWordsCount?: number 
       href: '/azkar',
     },
     {
+      id: 'khatma',
+      label: 'الختمة',
+      sublabel: 'متتبع',
+      icon: 'trophy',
+      color: '#2A8563',
+      href: '/khatma',
+    },
+    {
       id: 'prayer-times',
       label: 'المواقيت',
       sublabel: 'الصلاة',
@@ -73,22 +73,6 @@ export function HomeActionsGrid({ savedWordsCount }: { savedWordsCount?: number 
       icon: 'calendar',
       color: '#A8802C',
       href: '/occasions',
-    },
-    {
-      id: 'khatma',
-      label: 'الختمة',
-      sublabel: 'متتبع',
-      icon: 'trophy',
-      color: '#2A8563',
-      href: '/khatma',
-    },
-    {
-      id: 'library',
-      label: 'المكتبة',
-      sublabel: 'السور',
-      icon: 'grid',
-      color: '#9A762F',
-      href: '/library',
     },
   ];
 
