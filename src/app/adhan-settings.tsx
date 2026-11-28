@@ -203,6 +203,21 @@ export default function AdhanSettingsScreen() {
             </GlassCard>
           ))}
 
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push({ pathname: '/adhan', params: { prayer: 'dhuhr' } })}
+          >
+            <GlassCard palette={glass} style={styles.row}>
+              <Ionicons name="chevron-back" size={20} color={glass.textSecondary} />
+              <View style={styles.rowText}>
+                <Text style={[styles.rowTitle, { color: glass.text }]}>تجربة شاشة الأذان الآن</Text>
+                <Text style={[styles.rowSub, { color: glass.textSecondary }]}>
+                  تفتح الشاشة وتشغّل الأذان المختار كاملا
+                </Text>
+              </View>
+            </GlassCard>
+          </Pressable>
+
           <Pressable accessibilityRole="button" onPress={() => router.push('/adhan-images')}>
             <GlassCard palette={glass} style={styles.row}>
               <Ionicons name="chevron-back" size={20} color={glass.textSecondary} />
