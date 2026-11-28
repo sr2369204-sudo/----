@@ -68,7 +68,8 @@
           "sounds": [
             "./assets/adhan/adhan_calm.ogg",
             "./assets/adhan/adhan_madinah.ogg",
-            "./assets/adhan/adhan_makkah.ogg"
+            "./assets/adhan/adhan_makkah.ogg",
+            "./assets/adhan/adhan_alafasy.ogg"
           ]
         }
       ],

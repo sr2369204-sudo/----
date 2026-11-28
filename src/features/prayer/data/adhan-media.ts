@@ -3,7 +3,7 @@
  * them. Everything here is a real recording or a real photo; nothing is drawn.
  */
 
-export type MuezzinId = 'calm' | 'madinah' | 'makkah';
+export type MuezzinId = 'calm' | 'madinah' | 'makkah' | 'alafasy';
 
 export type Muezzin = {
   id: MuezzinId;
@@ -60,6 +60,15 @@ export const MUEZZINS: Muezzin[] = [
     rawSound: 'adhan_makkah.ogg',
     phraseStarts: [0, 8.1, 18.0, 35.2, 55.8, 77.9, 99.5, 118.6, 134.0, 156.8, 177.1, 188.0],
     credit: 'تسجيل Seyfula Islam على Wikimedia Commons (CC BY 3.0)',
+  },
+  {
+    id: 'alafasy',
+    name: 'مشاري راشد العفاسي',
+    note: 'تسجيل من أرشيف الإنترنت، على مسؤولية المستخدم',
+    audio: require('../../../../assets/adhan/adhan_alafasy.ogg'),
+    rawSound: 'adhan_alafasy.ogg',
+    phraseStarts: [5.4, 27.6, 52.5, 76.0, 98.0, 118.5, 139.5, 158.8, 179.6, 197.7, 217.9, 233.7],
+    credit: '',
   },
 ];
 
