@@ -14,7 +14,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { confirmDelete } from '@/components/confirm-delete';
 
 import { friendlyError } from '@/features/errors/friendly-error';
-export default function BookmarksScreen() {
+export default function BookmarksScreen({ embedded }: { embedded?: boolean }) {
   const colors = useTheme();
   const database = useSQLiteContext();
   const queryClient = useQueryClient();
@@ -117,7 +117,9 @@ export default function BookmarksScreen() {
   );
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <SafeAreaView
+      edges={embedded ? ['bottom', 'left', 'right'] : undefined}
+      style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <FlatList
         data={bookmarks}
         keyExtractor={(item) => item.id}
