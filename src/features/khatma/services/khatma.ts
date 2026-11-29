@@ -374,42 +374,158 @@ export function khatmaStatus(khatma: Khatma, today: string): KhatmaStatus {
   };
 }
 
-export async function loadKhatma(database: SQLiteDatabase): Promise<Khatma | null> {
-  const row = await database.getFirstAsync<{ value: string }>(
-    'SELECT value FROM app_settings WHERE key = ?',
-    KHATMA_KEY,
-  );
-  return parseKhatma(row?.value ?? null);
+export const KHATMA_LIST_KEY = 'khatma.plans';
+export const MAX_KHATMAS = 5;
+
+/** `undo` is the khatma exactly as it was before its last "reached here" mark, so a mistaken tap can be taken back. */
+export type KhatmaEntry = { id: string; khatma: Khatma; undo?: Khatma };
+
+/** Every running khatma. `activeId` is the one opened last; the reader's mark button updates it. */
+export type KhatmaList = { items: KhatmaEntry[]; activeId: string | null };
+
+export const EMPTY_KHATMA_LIST: KhatmaList = { items: [], activeId: null };
+
+export function activeEntry(list: KhatmaList): KhatmaEntry | null {
+  return list.items.find((item) => item.id === list.activeId) ?? list.items[0] ?? null;
 }
 
-export async function saveKhatma(database: SQLiteDatabase, khatma: Khatma | null): Promise<void> {
-  if (khatma === null) {
-    await database.runAsync('DELETE FROM app_settings WHERE key = ?', KHATMA_KEY);
-    return;
+export function parseKhatmaList(value: string | null): KhatmaList | null {
+  if (value === null) {
+    return null;
   }
+  try {
+    const p = JSON.parse(value) as { items?: unknown; activeId?: unknown };
+    if (!Array.isArray(p.items)) {
+      return null;
+    }
+    const items: KhatmaEntry[] = [];
+    for (const raw of p.items as { id?: unknown; khatma?: unknown }[]) {
+      const khatma =
+        raw && typeof raw.khatma === 'object' ? parseKhatma(JSON.stringify(raw.khatma)) : null;
+      if (khatma && typeof raw.id === 'string' && !items.some((item) => item.id === raw.id)) {
+        const rawUndo = (raw as { undo?: unknown }).undo;
+        const undo = rawUndo && typeof rawUndo === 'object' ? parseKhatma(JSON.stringify(rawUndo)) : null;
+        items.push(undo ? { id: raw.id, khatma, undo } : { id: raw.id, khatma });
+      }
+    }
+    const activeId =
+      typeof p.activeId === 'string' && items.some((item) => item.id === p.activeId)
+        ? p.activeId
+        : (items[0]?.id ?? null);
+    return { items: items.slice(0, MAX_KHATMAS), activeId };
+  } catch {
+    return null;
+  }
+}
+
+export function serializeKhatmaList(list: KhatmaList): string {
+  return JSON.stringify({
+    format: 'mushaf-khatmas',
+    version: 1,
+    activeId: list.activeId,
+    items: list.items.map((item) => ({
+      id: item.id,
+      khatma: { format: FORMAT, version: 5, ...item.khatma },
+      ...(item.undo ? { undo: { format: FORMAT, version: 5, ...item.undo } } : {}),
+    })),
+  });
+}
+
+export function addKhatmaToList(list: KhatmaList, khatma: Khatma): KhatmaList {
+  if (list.items.length >= MAX_KHATMAS) {
+    return list;
+  }
+  let id = `k${Date.now().toString(36)}`;
+  while (list.items.some((item) => item.id === id)) {
+    id += 'x';
+  }
+  return { items: [...list.items, { id, khatma }], activeId: id };
+}
+
+export function replaceKhatmaInList(list: KhatmaList, id: string, khatma: Khatma, undo?: Khatma): KhatmaList {
+  return {
+    ...list,
+    items: list.items.map((item) => (item.id === id ? (undo ? { id, khatma, undo } : { id, khatma }) : item)),
+  };
+}
+
+/** True when `page` lies inside the khatma's page range (done or not yet done). */
+export function khatmaRangeHasPage(khatma: Khatma, page: number): boolean {
+  return pageToDone(khatma.startPage, page) <= khatmaTotal(khatma);
+}
+
+/** Takes back the last "reached here" mark of one khatma. Returns the list unchanged when there is nothing to undo. */
+export function undoKhatmaMark(list: KhatmaList, id: string): KhatmaList {
+  const entry = list.items.find((item) => item.id === id);
+  return entry?.undo ? replaceKhatmaInList(list, id, entry.undo) : list;
+}
+
+export async function undoKhatmaMarkSaved(database: SQLiteDatabase, id: string): Promise<KhatmaList> {
+  const next = undoKhatmaMark(await loadKhatmaList(database), id);
+  await saveKhatmaList(database, next);
+  return next;
+}
+
+export function removeKhatmaFromList(list: KhatmaList, id: string): KhatmaList {
+  const items = list.items.filter((item) => item.id !== id);
+  return { items, activeId: items.some((item) => item.id === list.activeId) ? list.activeId : (items[0]?.id ?? null) };
+}
+
+export function setActiveKhatma(list: KhatmaList, id: string): KhatmaList {
+  return list.items.some((item) => item.id === id) ? { ...list, activeId: id } : list;
+}
+
+async function readSetting(database: SQLiteDatabase, key: string): Promise<string | null> {
+  const row = await database.getFirstAsync<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', key);
+  return row?.value ?? null;
+}
+
+/**
+ * Loads the list of khatmas. A phone that only has the old single khatma
+ * (key `khatma.plan`) gets it as the first item; the old record is left alone.
+ */
+export async function loadKhatmaList(database: SQLiteDatabase): Promise<KhatmaList> {
+  const stored = parseKhatmaList(await readSetting(database, KHATMA_LIST_KEY));
+  if (stored) {
+    return stored;
+  }
+  const legacy = parseKhatma(await readSetting(database, KHATMA_KEY));
+  return legacy ? { items: [{ id: 'k1', khatma: legacy }], activeId: 'k1' } : EMPTY_KHATMA_LIST;
+}
+
+export async function saveKhatmaList(database: SQLiteDatabase, list: KhatmaList): Promise<void> {
   await database.runAsync(
     `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    KHATMA_KEY,
-    serializeKhatma(khatma),
+    KHATMA_LIST_KEY,
+    serializeKhatmaList(list),
     new Date().toISOString(),
   );
 }
 
-/** Marks the page reached in the saved khatma. Returns null when none is running. */
+/** Marks the page reached in the chosen khatma (or the active one). Returns null when none is running. */
 export async function markKhatmaReached(
   database: SQLiteDatabase,
   pageNumber: number,
   today: string,
   ayah: KhatmaAyah | null = null,
-): Promise<ReachResult | null> {
-  const current = await loadKhatma(database);
-  if (current === null) {
+  khatmaId: string | null = null,
+): Promise<(ReachResult & { list: KhatmaList; khatmaId: string }) | null> {
+  const loaded = await loadKhatmaList(database);
+  const list = khatmaId ? setActiveKhatma(loaded, khatmaId) : loaded;
+  const entry = khatmaId ? (list.items.find((item) => item.id === khatmaId) ?? null) : activeEntry(list);
+  if (entry === null) {
     return null;
   }
-  const result = markReached(current, pageNumber, today, ayah);
-  await saveKhatma(database, result.khatma);
-  return result;
+  const result = markReached(entry.khatma, pageNumber, today, ayah);
+  const next = replaceKhatmaInList(
+    list,
+    entry.id,
+    result.khatma,
+    result.kind === 'advanced' ? entry.khatma : entry.undo,
+  );
+  await saveKhatmaList(database, next);
+  return { ...result, list: next, khatmaId: entry.id };
 }
 
 /** After a finished khatma: count it and start a new one with the same goal. */

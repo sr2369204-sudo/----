@@ -180,3 +180,28 @@ test('technical errors become plain Arabic', () => {
   assert.equal(friendlyError(new Error('لا يتوفر تسجيل للسورة.'), 'فشل'), 'لا يتوفر تسجيل للسورة.');
   assert.doesNotMatch(friendlyError(new Error('Quran.com API returned HTTP 500.'), 'فشل'), /HTTP/);
 });
+
+test('multi khatma: legacy migration shape, range check, mark and undo', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  const juz1 = k.startKhatma('2026-01-01', 10, { startPage: 1, endPage: 21, kind: 'review' });
+  const full = k.startKhatma('2026-01-01', 30, { kind: 'memorization' });
+  let list = k.addKhatmaToList(k.EMPTY_KHATMA_LIST, juz1);
+  list = k.addKhatmaToList(list, full);
+  assert.equal(list.items.length, 2);
+  assert.equal(k.khatmaRangeHasPage(juz1, 21), true);
+  assert.equal(k.khatmaRangeHasPage(juz1, 22), false);
+  assert.equal(k.khatmaRangeHasPage(full, 300), true);
+  const id = list.items[1].id;
+  const result = k.markReached(full, 10, '2026-01-02');
+  assert.equal(result.kind, 'advanced');
+  list = k.replaceKhatmaInList(list, id, result.khatma, full);
+  const round = k.parseKhatmaList(k.serializeKhatmaList(list));
+  assert.equal(round.items[1].khatma.done, 10);
+  assert.equal(round.items[1].undo.done, 0);
+  const undone = k.undoKhatmaMark(round, id);
+  assert.equal(undone.items[1].khatma.done, 0);
+  assert.equal(undone.items[1].undo, undefined);
+  assert.equal(undone.items[0].khatma.done, 0);
+  for (let i = 0; i < 6; i += 1) list = k.addKhatmaToList(list, juz1);
+  assert.equal(list.items.length, k.MAX_KHATMAS);
+});

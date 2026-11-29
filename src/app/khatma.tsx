@@ -22,14 +22,21 @@ import {
   juzRange,
   KHATMA_KIND_TEXT,
   KHATMA_PRESETS,
+  addKhatmaToList,
+  EMPTY_KHATMA_LIST,
   khatmaStatus,
   khatmaTotal,
-  loadKhatma,
+  loadKhatmaList,
+  MAX_KHATMAS,
   MUSHAF_PAGES,
+  removeKhatmaFromList,
+  replaceKhatmaInList,
   restartKhatma,
-  saveKhatma,
+  saveKhatmaList,
+  setActiveKhatma,
+  undoKhatmaMark,
   startKhatma,
-  type Khatma,
+  type KhatmaList,
   type KhatmaKind,
 } from '@/features/khatma/services/khatma';
 import {
@@ -73,11 +80,16 @@ export default function KhatmaScreen() {
   const today = toDateKey(new Date());
 
   const khatmaQuery = useQuery({
-    queryKey: ['khatma'],
-    queryFn: () => loadKhatma(database),
+    queryKey: ['khatmas'],
+    queryFn: () => loadKhatmaList(database),
     staleTime: 0,
   });
-  const khatma = khatmaQuery.data ?? null;
+  const list = khatmaQuery.data ?? EMPTY_KHATMA_LIST;
+  const [view, setView] = useState<'list' | 'detail' | 'new'>('list');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = list.items.find((item) => item.id === selectedId) ?? null;
+  const khatma = view === 'detail' ? (selected?.khatma ?? null) : null;
+  const showSetup = view === 'new' || (view === 'list' && list.items.length === 0 && !khatmaQuery.isPending);
 
   const [kind, setKind] = useState<KhatmaKind>('reading');
   const [mode, setMode] = useState<RangeMode>('full');
@@ -110,10 +122,10 @@ export default function KhatmaScreen() {
   const plannedPerDay = range ? Math.ceil(plannedTotal / days) : 0;
 
   const persist = useCallback(
-    async (next: Khatma | null) => {
-      queryClient.setQueryData(['khatma'], next);
+    async (next: KhatmaList) => {
+      queryClient.setQueryData(['khatmas'], next);
       try {
-        await saveKhatma(database, next);
+        await saveKhatmaList(database, next);
       } catch (error) {
         console.error('تعذر حفظ الختمة.', error);
       }
@@ -125,15 +137,14 @@ export default function KhatmaScreen() {
     if (!range) {
       return;
     }
-    await persist(
-      startKhatma(today, days, {
-        kind,
-        startPage: range.startPage,
-        endPage: range.endPage,
-        completed: khatma?.completed ?? 0,
-      }),
+    const next = addKhatmaToList(
+      list,
+      startKhatma(today, days, { kind, startPage: range.startPage, endPage: range.endPage }),
     );
-  }, [days, khatma?.completed, kind, persist, range, today]);
+    await persist(next);
+    setSelectedId(next.activeId);
+    setView('detail');
+  }, [days, kind, list, persist, range, today]);
 
   /** Starts the range from the page where the reader last stopped. */
   const startFromLastPosition = useCallback(async () => {
@@ -268,22 +279,82 @@ export default function KhatmaScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="رجوع"
-            onPress={() => router.back()}
+            onPress={() => {
+              if (view === 'list') {
+                router.back();
+              } else if (list.items.length === 0) {
+                router.back();
+              } else {
+                setView('list');
+              }
+            }}
             style={[styles.backButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
           >
             <Ionicons name="chevron-forward" size={20} color={colors.text} />
           </Pressable>
           <View style={styles.titleGroup}>
-            <Text style={[styles.title, { color: colors.text }]}>متتبع الختمة</Text>
+            <Text style={[styles.title, { color: colors.text }]}>
+              {view === 'list' && list.items.length > 0 ? 'ختماتي' : 'متتبع الختمة'}
+            </Text>
             <Text style={[styles.caption, { color: colors.textSecondary }]}>
-              {khatma && khatma.completed > 0
+              {view === 'list' && list.items.length > 0
+                ? `${toArabicNumbers(list.items.length)} ختمات شغالة`
+                : khatma && khatma.completed > 0
                 ? `ختمات مكتملة: ${toArabicNumbers(khatma.completed)}`
                 : 'اجعل لك وردًا ثابتًا مع كتاب الله'}
             </Text>
           </View>
         </View>
 
-        {!khatma || !status ? (
+        {view === 'list' && list.items.length > 0 ? (
+          <>
+            {list.items.map(({ id, khatma: item }) => {
+              const st = khatmaStatus(item, today);
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    void persist(setActiveKhatma(list, id));
+                    setSelectedId(id);
+                    setView('detail');
+                  }}
+                  style={({ pressed }) => pressed && { opacity: 0.92 }}
+                >
+                  <GlassSurface variant="emerald" radius={Radius.xl} contentStyle={styles.listCard}>
+                    <KhatmaPercentRing fraction={st.done / st.total} size={78} thickness={8} />
+                    <View style={styles.heroCopy}>
+                      <Text style={styles.heroTitle}>{KHATMA_KIND_TEXT[item.kind].title}</Text>
+                      <Text style={styles.heroSubtitle}>{khatmaRangeLabel(item)}</Text>
+                      <Text style={styles.heroSubtitle}>
+                        {toArabicNumbers(st.done)} من {toArabicNumbers(st.total)} صفحة ·{' '}
+                        {st.finished
+                          ? 'تمت'
+                          : st.todayLeft === 0
+                            ? 'ورد اليوم تم'
+                            : `ورد اليوم ${toArabicNumbers(st.todayLeft)}`}
+                      </Text>
+                    </View>
+                  </GlassSurface>
+                </Pressable>
+              );
+            })}
+            {list.items.length < MAX_KHATMAS ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setView('new')}
+                style={[styles.primaryButton, { backgroundColor: colors.primary }]}
+              >
+                <Ionicons name="add" size={20} color={KHATMA_GOLD_LIGHT} />
+                <Text style={styles.primaryText}>ابدأ ختمة جديدة</Text>
+              </Pressable>
+            ) : (
+              <Text style={[styles.note, { color: colors.textSecondary, textAlign: 'center' }]}>
+                وصلت للحد الأقصى ({toArabicNumbers(MAX_KHATMAS)} ختمات). أنهِ ختمة لتبدأ غيرها.
+              </Text>
+            )}
+          </>
+        ) : showSetup || !khatma || !status ? (
           <>
             <GlassSurface variant="emerald" radius={Radius.xl} contentStyle={styles.setupHero}>
               <ConcentricRings size={200} opacity={0.1} style={styles.heroRings} />
@@ -547,7 +618,7 @@ export default function KhatmaScreen() {
                 </Text>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => void persist(restartKhatma(khatma, today))}
+                  onPress={() => selected && void persist(replaceKhatmaInList(list, selected.id, restartKhatma(khatma, today)))}
                   style={[styles.primaryButton, { backgroundColor: colors.primary }]}
                 >
                   <Text style={styles.primaryText}>ابدأ ختمة جديدة</Text>
@@ -630,24 +701,41 @@ export default function KhatmaScreen() {
               </>
             )}
 
+            {selected?.undo ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void persist(undoKhatmaMark(list, selected.id))}
+                style={[styles.primaryButton, { backgroundColor: colors.surface, borderWidth: 1, borderColor: KHATMA_GOLD }]}
+              >
+                <Ionicons name="arrow-undo" size={20} color={KHATMA_GOLD} />
+                <Text style={[styles.primaryText, { color: colors.text }]}>
+                  تراجع عن آخر تسجيل (رجّعها لصفحة{' '}
+                  {toArabicNumbers(khatmaStatus(selected.undo, today).reachedPage ?? khatma.startPage)})
+                </Text>
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               onPress={() => setConfirmCancel(true)}
               style={({ pressed }) => [styles.dangerButton, pressed && { opacity: 0.85 }]}
             >
               <Ionicons name="refresh" size={20} color="#FFF" />
-              <Text style={styles.dangerText}>إلغاء الختمة والبدء من جديد</Text>
+              <Text style={styles.dangerText}>حذف هذه الختمة</Text>
             </Pressable>
             <ConfirmSheet
               visible={confirmCancel}
-              title="إلغاء الختمة؟"
-              message="سيتم مسح تقدم هذه الختمة وتبدأ من جديد. سجل قراءتك العام يبقى كما هو."
-              confirmLabel="نعم، إلغاء الختمة"
+              title="حذف الختمة؟"
+              message="سيتم مسح تقدم هذه الختمة فقط، وباقي ختماتك تبقى كما هي. سجل قراءتك العام يبقى كما هو."
+              confirmLabel="نعم، احذفها"
               icon="refresh"
               onCancel={() => setConfirmCancel(false)}
               onConfirm={() => {
                 setConfirmCancel(false);
-                void persist(null);
+                if (selected) {
+                  void persist(removeKhatmaFromList(list, selected.id));
+                }
+                setSelectedId(null);
+                setView('list');
               }}
             />
           </>
@@ -678,6 +766,7 @@ function Tile({
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  listCard: { flexDirection: 'row-reverse', alignItems: 'center', gap: 14, padding: Spacing.three },
   content: {
     padding: Spacing.three,
     gap: Spacing.three,

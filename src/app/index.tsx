@@ -26,7 +26,7 @@ import { OfflineDownloadBanner } from '@/features/home/components/offline-downlo
 import { currentStreak, loadReadingHistory } from '@/features/reader/services/reading-history';
 import { toDateKey } from '@/features/memorization/services/review-schedule';
 import { KhatmaHomeCard } from '@/features/khatma/components/khatma-home-card';
-import { loadKhatma } from '@/features/khatma/services/khatma';
+import { activeEntry, loadKhatmaList } from '@/features/khatma/services/khatma';
 import { HomeHero } from '@/features/home/components/home-hero';
 import {
   HomeSearchResults,
@@ -111,8 +111,8 @@ export default function HomeScreen() {
   });
 
   const khatmaQuery = useQuery({
-    queryKey: ['khatma'],
-    queryFn: () => loadKhatma(database),
+    queryKey: ['khatmas'],
+    queryFn: () => loadKhatmaList(database),
     staleTime: 0,
   });
 
@@ -240,7 +240,8 @@ export default function HomeScreen() {
             </View>
             <HomeActionsGrid savedWordsCount={savedWords.data?.length} />
             <KhatmaHomeCard
-              khatma={khatmaQuery.data ?? null}
+              khatma={khatmaQuery.data ? (activeEntry(khatmaQuery.data)?.khatma ?? null) : null}
+              count={khatmaQuery.data?.items.length ?? 0}
               loading={khatmaQuery.isPending}
               today={toDateKey(new Date())}
             />
