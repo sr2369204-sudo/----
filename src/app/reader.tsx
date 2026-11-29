@@ -824,7 +824,9 @@ export default function ReaderScreen() {
     });
     // Hide the word/ayah options so only the celebration shows.
     useReaderSelectionStore.getState().clearSelection();
-    return `تم تسجيل وصولك لصفحة ${result.page}.`;
+    return stoppedAt
+      ? `تم تسجيل وصولك لآية ${stoppedAt.ayahNumber} في صفحة ${result.page}.`
+      : `تم تسجيل وصولك لصفحة ${result.page}.`;
     },
     [database, queryClient],
   );
