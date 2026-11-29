@@ -201,6 +201,10 @@ object PrayerBar {
     views.setTextViewText(R.id.bar_month, picked?.optString("month") ?: "")
     views.setTextViewText(R.id.bar_year, picked?.optString("year") ?: "")
 
+    // The system inflates the layout later and drops the notification silently if that
+    // fails, so inflate it here once: an error throws and the plain fallback is posted.
+    views.apply(context, android.widget.FrameLayout(context))
+
     val b = builder(context)
       .setStyle(Notification.DecoratedCustomViewStyle())
       .setCustomContentView(views)
