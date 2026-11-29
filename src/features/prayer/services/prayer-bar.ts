@@ -88,6 +88,16 @@ export async function syncPrayerBar(database: SQLiteDatabase): Promise<boolean> 
     hideNativePrayerBar();
     return false;
   }
+  // Android 13+ shows the permission prompt only once a notification channel exists.
+  // The native side keeps this same channel id, so create it here first.
+  await Notifications.setNotificationChannelAsync('prayer-bar-v1', {
+    name: 'شريط الصلاة',
+    // eslint-disable-next-line import/namespace
+    importance: Notifications.AndroidImportance.LOW,
+    sound: null,
+    enableVibrate: false,
+    showBadge: false,
+  });
   const permission = await Notifications.getPermissionsAsync();
   if (!permission.granted) {
     const asked = await Notifications.requestPermissionsAsync();
