@@ -42,8 +42,20 @@ export function isVoiceDownloaded(id: string): boolean {
   return ready.has(id);
 }
 
-/** Downloads one voice; throws if the file is missing, partial or the wrong size. */
-export async function downloadVoice(voice: DownloadableVoice): Promise<void> {
+const inFlight = new Map<string, Promise<void>>();
+
+/** Downloads one voice (a second call for the same voice waits for the first); throws if the file is partial. */
+export function downloadVoice(voice: DownloadableVoice): Promise<void> {
+  const existing = inFlight.get(voice.id);
+  if (existing) {
+    return existing;
+  }
+  const task = fetchVoice(voice).finally(() => inFlight.delete(voice.id));
+  inFlight.set(voice.id, task);
+  return task;
+}
+
+async function fetchVoice(voice: DownloadableVoice): Promise<void> {
   const dir = folder();
   if (!dir.exists) {
     dir.create({ intermediates: true });

@@ -26,6 +26,7 @@ import { BrandIntro, IntroAnimationContext } from '@/components/brand-intro';
 import { LinearGradient } from '@/components/ui/optional-native-views';
 import { initializeDatabase } from '@/core/database/migrations';
 import { setNativeImmersive } from '@/features/prayer/services/adhan-native';
+import { downloadMissingVoices } from '@/features/prayer/services/adhan-voice-sync';
 import { AdhanBridge } from '@/features/prayer/components/adhan-bridge';
 import { OfflineLibrary } from '@/features/reader/services/offline-library';
 import { useOfflineDownloadStore } from '@/features/reader/state/offline-download-store';
@@ -120,6 +121,17 @@ function AppLayout() {
       subscription.remove();
     };
   }, []);
+
+  // Fetch the adhan voices quietly a little after the intro, without blocking anything.
+  useEffect(() => {
+    if (!introFinished || Platform.OS === 'web') {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void downloadMissingVoices(database).catch(() => undefined);
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [database, introFinished]);
 
   useEffect(() => {
     if (!introFinished || Platform.OS === 'web' || !Updates.isEnabled) {
