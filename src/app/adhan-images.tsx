@@ -7,6 +7,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Spacing } from '@/constants/theme';
+import { toArabicNumbers } from '@/features/home/utils/format';
 import { GlassBackground, GlassCard, useGlassPalette } from '@/features/prayer/components/glass-kit';
 import { ADHAN_IMAGES } from '@/features/prayer/data/adhan-media';
 import {
@@ -64,14 +65,15 @@ export default function AdhanImagesScreen() {
             </View>
           </View>
           <View style={styles.grid}>
-            {ADHAN_IMAGES.map((image) => {
+            {ADHAN_IMAGES.map((image, index) => {
+              const label = image.place || `صورة ${toArabicNumbers(index + 1)}`;
               const hidden = settings.hiddenImages.includes(image.id);
               return (
                 <Pressable
                   key={image.id}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: !hidden }}
-                  accessibilityLabel={image.place}
+                  accessibilityLabel={label}
                   onPress={() => toggle(image.id)}
                   style={styles.cell}
                 >
@@ -83,7 +85,7 @@ export default function AdhanImagesScreen() {
                   <View style={[styles.badge, { backgroundColor: hidden ? 'rgba(0,0,0,0.6)' : glass.primary }]}>
                     <Ionicons name={hidden ? 'eye-off' : 'checkmark'} size={16} color="#fff" />
                   </View>
-                  <Text style={[styles.place, { color: glass.text }]}>{image.place}</Text>
+                  <Text style={[styles.place, { color: glass.text }]}>{label}</Text>
                 </Pressable>
               );
             })}
