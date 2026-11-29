@@ -4,9 +4,10 @@ import { useAudioPlayer } from 'expo-audio';
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { toArabicNumbers } from '@/features/home/utils/format';
 import { Spacing } from '@/constants/theme';
 import { GlassBackground, GlassCard, useGlassPalette } from '@/features/prayer/components/glass-kit';
 import {
@@ -17,7 +18,13 @@ import {
   syncPrayerBar,
 } from '@/features/prayer/services/prayer-bar';
 import { nativeAdhanStatus } from '@/features/prayer/services/adhan-native';
-import { MUEZZINS, type MuezzinId } from '@/features/prayer/data/adhan-media';
+import { FAJR_ADHAN, MUEZZINS, voiceName, type MuezzinId } from '@/features/prayer/data/adhan-media';
+import { DOWNLOADABLE_VOICES, type DownloadableVoice } from '@/features/prayer/data/adhan-voices';
+import {
+  downloadVoice,
+  downloadedVoicePath,
+  isVoiceDownloaded,
+} from '@/features/prayer/services/adhan-voice-files';
 import {
   ensureNotificationPermission,
   PRAYER_LABELS,
@@ -27,7 +34,9 @@ import {
   ADHAN_PRAYERS,
   DEFAULT_ADHAN_SETTINGS,
   loadAdhanSettings,
+  muezzinIdFor,
   saveAdhanSettings,
+  type AdhanPrayerId,
   type AdhanSettings,
 } from '@/features/prayer/services/adhan-settings';
 
@@ -56,7 +65,9 @@ export default function AdhanSettingsScreen() {
   const [barOn, setBarOn] = useState(true);
   const [barReport, setBarReport] = useState('');
   const [barChecking, setBarChecking] = useState(false);
-  const [previewing, setPreviewing] = useState<MuezzinId | null>(null);
+  const [previewing, setPreviewing] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<AdhanPrayerId | null>(null);
   const player = useAudioPlayer(null);
   const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -136,24 +147,54 @@ export default function AdhanSettingsScreen() {
     await apply({ ...settings, enabled: value });
   };
 
-  const preview = (id: MuezzinId) => {
-    if (previewing === id) {
+  const preview = (key: string, audio: number | { uri: string }) => {
+    if (previewing === key) {
       stopPreview();
       return;
     }
     stopPreview();
-    const entry = MUEZZINS.find((item) => item.id === id);
-    if (!entry) {
-      return;
-    }
     try {
-      player.replace(entry.audio);
+      player.replace(audio);
       player.play();
-      setPreviewing(id);
+      setPreviewing(key);
       stopTimer.current = setTimeout(stopPreview, PREVIEW_SECONDS * 1000);
     } catch {
       setNotice('تعذر تشغيل المعاينة.');
     }
+  };
+
+  const closeSheet = () => {
+    stopPreview();
+    setSheet(null);
+  };
+
+  // Fajr only offers voices that have a real Fajr adhan (with «الصلاة خير من النوم»).
+  type SheetOption = { id: string; name: string; audio: number | null; voice: DownloadableVoice | null };
+  const sheetOptions = (prayer: AdhanPrayerId): SheetOption[] =>
+    prayer === 'fajr'
+      ? [{ id: 'alafasy', name: 'مشاري راشد العفاسي', audio: FAJR_ADHAN.audio as number, voice: null }]
+      : [
+          ...MUEZZINS.map((entry) => ({ id: entry.id, name: entry.name, audio: entry.audio, voice: null })),
+          ...DOWNLOADABLE_VOICES.map((voice) => ({ id: voice.id, name: voice.name, audio: null, voice })),
+        ];
+
+  const choose = async (prayer: AdhanPrayerId, entry: SheetOption) => {
+    if (entry.voice && !isVoiceDownloaded(entry.voice.id)) {
+      if (downloading) {
+        return;
+      }
+      setDownloading(entry.id);
+      try {
+        await downloadVoice(entry.voice);
+      } catch {
+        setNotice('تعذر تحميل هذا الأذان. تأكد من الإنترنت وجرب مرة أخرى.');
+        setDownloading(null);
+        return;
+      }
+      setDownloading(null);
+      setNotice('');
+    }
+    await apply({ ...settings, prayerMuezzin: { ...settings.prayerMuezzin, [prayer]: entry.id } });
   };
 
   const nativeStatus = nativeAdhanStatus();
@@ -218,45 +259,6 @@ export default function AdhanSettingsScreen() {
 
           {notice ? <Text style={[styles.notice, { color: glass.gold }]}>{notice}</Text> : null}
 
-          <Text style={[styles.section, { color: glass.gold }]}>صوت المؤذن</Text>
-          {MUEZZINS.map((entry) => {
-            const on = settings.muezzin === entry.id;
-            return (
-              <Pressable
-                key={entry.id}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: on }}
-                onPress={() => void apply({ ...settings, muezzin: entry.id })}
-              >
-                <GlassCard palette={glass} active={on} style={styles.row}>
-                  <View style={[styles.radio, { borderColor: on ? glass.gold : glass.textSecondary }]}>
-                    {on ? <View style={[styles.radioDot, { backgroundColor: glass.gold }]} /> : null}
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`معاينة ${entry.name}`}
-                    onPress={() => preview(entry.id)}
-                    hitSlop={8}
-                    style={[styles.previewBtn, { borderColor: glass.cardBorder }]}
-                  >
-                    <Ionicons
-                      name={previewing === entry.id ? 'stop' : 'play'}
-                      size={14}
-                      color={glass.primary}
-                    />
-                    <Text style={[styles.previewText, { color: glass.primary }]}>
-                      {previewing === entry.id ? 'إيقاف' : 'معاينة'}
-                    </Text>
-                  </Pressable>
-                  <View style={styles.rowText}>
-                    <Text style={[styles.rowTitle, { color: glass.text }]}>{entry.name}</Text>
-                    <Text style={[styles.rowSub, { color: glass.textSecondary }]}>{entry.note}</Text>
-                  </View>
-                </GlassCard>
-              </Pressable>
-            );
-          })}
-
           <Text style={[styles.section, { color: glass.gold }]}>الصلوات</Text>
           {ADHAN_PRAYERS.map((id) => (
             <GlassCard key={id} palette={glass} style={[styles.row, styles.rowSmall]}>
@@ -268,7 +270,19 @@ export default function AdhanSettingsScreen() {
               />
               <View style={styles.rowText}>
                 <Text style={[styles.rowTitle, { color: glass.text }]}>{PRAYER_LABELS[id]}</Text>
+                <Text style={[styles.rowSub, { color: glass.textSecondary }]}>
+                  {id === 'fajr' ? 'مشاري راشد العفاسي' : voiceName(muezzinIdFor(settings, id))}
+                </Text>
               </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`صوت أذان ${PRAYER_LABELS[id]}`}
+                onPress={() => setSheet(id)}
+                hitSlop={8}
+                style={[styles.soundBtn, { backgroundColor: glass.chip, borderColor: glass.cardBorder }]}
+              >
+                <Ionicons name="volume-high" size={20} color={glass.gold} />
+              </Pressable>
             </GlassCard>
           ))}
 
@@ -295,9 +309,6 @@ export default function AdhanSettingsScreen() {
               <Ionicons name="chevron-back" size={20} color={glass.textSecondary} />
               <View style={styles.rowText}>
                 <Text style={[styles.rowTitle, { color: glass.text }]}>تجربة أذان الفجر الآن</Text>
-                <Text style={[styles.rowSub, { color: glass.textSecondary }]}>
-                  أذان الفجر فيه «الصلاة خير من النوم» ويُستخدم للفجر دائما
-                </Text>
               </View>
             </GlassCard>
           </Pressable>
@@ -362,6 +373,65 @@ export default function AdhanSettingsScreen() {
           ) : null}
         </ScrollView>
       </SafeAreaView>
+      <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={closeSheet}>
+        <Pressable style={styles.scrim} onPress={closeSheet} accessibilityLabel="إغلاق" />
+        {sheet ? (
+          <View style={[styles.sheet, { backgroundColor: glass.dark ? '#12463A' : '#F3F7F3', borderColor: glass.gold }]}>
+            <View style={styles.grab} />
+            <Text style={[styles.sheetTitle, { color: glass.text }]}>{`صوت أذان ${PRAYER_LABELS[sheet]}`}</Text>
+            <ScrollView style={styles.sheetList}>
+              {sheetOptions(sheet).map((entry) => {
+                const on = (sheet === 'fajr' ? 'alafasy' : muezzinIdFor(settings, sheet)) === entry.id;
+                return (
+                  <Pressable
+                    key={entry.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    onPress={() => void choose(sheet, entry)}
+                    style={[styles.opt, { borderBottomColor: glass.cardBorder }]}
+                  >
+                    <View style={[styles.radio, { borderColor: on ? glass.gold : glass.textSecondary }]}>
+                      {on ? <View style={[styles.radioDot, { backgroundColor: glass.gold }]} /> : null}
+                    </View>
+                    <Text style={[styles.optName, { color: glass.text }]}>{entry.name}</Text>
+                    {entry.voice && !isVoiceDownloaded(entry.voice.id) ? (
+                      <Text style={[styles.previewText, { color: glass.gold }]}>
+                        {downloading === entry.id
+                          ? 'جارٍ التحميل...'
+                          : `تحميل ${toArabicNumbers(Math.max(0.1, Math.round(entry.voice.bytes / 100000) / 10))} م.ب`}
+                      </Text>
+                    ) : (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`معاينة ${entry.name}`}
+                        onPress={() => {
+                          const audio = entry.voice
+                            ? { uri: `file://${downloadedVoicePath(entry.voice.id) ?? ''}` }
+                            : entry.audio;
+                          if (audio) {
+                            preview(`${sheet}-${entry.id}`, audio);
+                          }
+                        }}
+                        hitSlop={8}
+                        style={[styles.previewBtn, { borderColor: glass.cardBorder }]}
+                      >
+                        <Ionicons
+                          name={previewing === `${sheet}-${entry.id}` ? 'stop' : 'play'}
+                          size={14}
+                          color={glass.primary}
+                        />
+                        <Text style={[styles.previewText, { color: glass.primary }]}>
+                          {previewing === `${sheet}-${entry.id}` ? 'إيقاف' : 'معاينة'}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
+      </Modal>
     </GlassBackground>
   );
 }
@@ -393,6 +463,14 @@ const styles = StyleSheet.create({
   radioDot: { width: 10, height: 10, borderRadius: 5 },
   previewBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 99, borderWidth: 1 },
   previewText: { fontSize: 12 },
+  soundBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  scrim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' },
+  sheet: { borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: 1, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 26, maxHeight: '70%' },
+  grab: { alignSelf: 'center', width: 44, height: 4, borderRadius: 2, backgroundColor: 'rgba(128,128,128,0.5)', marginBottom: 10 },
+  sheetTitle: { fontSize: 18, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
+  sheetList: { flexGrow: 0 },
+  opt: { flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1 },
+  optName: { flex: 1, fontSize: 16, textAlign: 'right' },
   hint: { padding: 14, borderRadius: 18, gap: 6 },
   hintButtons: { flexDirection: 'row-reverse', gap: 8, marginTop: 6 },
   hintBtn: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 99 },

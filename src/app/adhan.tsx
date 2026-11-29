@@ -17,6 +17,7 @@ import { PRAYER_LABELS } from '@/features/prayer/services/adhan-scheduler';
 import {
   DEFAULT_ADHAN_SETTINGS,
   loadAdhanSettings,
+  muezzinIdFor,
   visibleImages,
   type AdhanPrayerId,
   type AdhanSettings,
@@ -34,7 +35,8 @@ export default function AdhanScreen() {
   const params = useLocalSearchParams<{ prayer?: string; via?: string }>();
   const [settings, setSettings] = useState<AdhanSettings>(DEFAULT_ADHAN_SETTINGS);
   const [place, setPlace] = useState('');
-  const muezzin = adhanFor(settings.muezzin, params.prayer);
+  const [settingsReady, setSettingsReady] = useState(false);
+  const muezzin = adhanFor(muezzinIdFor(settings, params.prayer), params.prayer);
   const player = useAudioPlayer(muezzin.audio);
   const status = useAudioPlayerStatus(player);
   const prayerLabel =
@@ -43,7 +45,10 @@ export default function AdhanScreen() {
       : null;
 
   useEffect(() => {
-    void loadAdhanSettings(database).then(setSettings);
+    void loadAdhanSettings(database).then((loaded) => {
+      setSettings(loaded);
+      setSettingsReady(true);
+    });
     void loadPrayerCity(database).then((city) => setPlace(city.name));
   }, [database]);
 
@@ -61,9 +66,9 @@ export default function AdhanScreen() {
   // service was already playing it, carry on from where it was.
   const started = useRef(false);
   useEffect(() => {
-    if (status.isLoaded && !started.current) {
+    if (settingsReady && status.isLoaded && !started.current) {
       started.current = true;
-      const resumeAt = takeOverNativeAdhan(muezzin.rawSound);
+      const resumeAt = takeOverNativeAdhan(muezzin.soundPath || muezzin.rawSound);
       if (resumeAt && resumeAt > 0.5) {
         void Promise.resolve(player.seekTo(resumeAt + 0.2))
           .catch(() => undefined)
@@ -72,7 +77,7 @@ export default function AdhanScreen() {
         player.play();
       }
     }
-  }, [player, status.isLoaded, muezzin.rawSound]);
+  }, [player, settingsReady, status.isLoaded, muezzin.rawSound, muezzin.soundPath]);
 
   const images = useMemo(() => visibleImages(settings), [settings]);
   const phraseIndex = phraseIndexAt(muezzin.phraseStarts, status.currentTime);
@@ -128,7 +133,7 @@ export default function AdhanScreen() {
         <View style={styles.center}>
           <View style={styles.goldLine} />
           <Text style={[styles.phrase, { fontFamily: calligraphy }]}>
-            {finished ? 'تقبّل الله صلاتكم' : muezzin.phrases[phraseIndex]}
+            {finished ? 'تقبّل الله صلاتكم' : (muezzin.phrases[phraseIndex] ?? muezzin.name)}
           </Text>
           <View style={styles.goldLine} />
         </View>
@@ -143,7 +148,9 @@ export default function AdhanScreen() {
             ))}
           </View>
           <Text style={styles.muezzin}>
-            {`${muezzin.name} · ${toArabicNumbers(phraseIndex + 1)} من ${toArabicNumbers(muezzin.phrases.length)}`}
+            {muezzin.phrases.length > 0
+              ? `${muezzin.name} · ${toArabicNumbers(phraseIndex + 1)} من ${toArabicNumbers(muezzin.phrases.length)}`
+              : muezzin.name}
           </Text>
         </View>
       </SafeAreaView>

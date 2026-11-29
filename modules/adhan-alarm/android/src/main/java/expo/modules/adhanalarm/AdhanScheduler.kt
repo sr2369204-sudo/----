@@ -41,6 +41,7 @@ object AdhanScheduler {
     intent.putExtra("body", item.optString("body"))
     intent.putExtra("channel", item.optString("channel"))
     intent.putExtra("sound", item.optString("sound"))
+    intent.putExtra("soundPath", item.optString("soundPath"))
     intent.putExtra("at", item.optLong("at"))
     return PendingIntent.getBroadcast(
       context,
