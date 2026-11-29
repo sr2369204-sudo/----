@@ -12,7 +12,10 @@ export type AdhanPrayerId = (typeof ADHAN_PRAYERS)[number];
 
 export type AdhanSettings = {
   enabled: boolean;
+  /** Default voice, used for any prayer without its own choice. */
   muezzin: MuezzinId;
+  /** Voice chosen per prayer. */
+  prayerMuezzin: Partial<Record<AdhanPrayerId, MuezzinId>>;
   prayers: Record<AdhanPrayerId, boolean>;
   /** Photos the user hid from the adhan screen. */
   hiddenImages: string[];
@@ -23,6 +26,7 @@ const KEY = 'adhan.settings';
 export const DEFAULT_ADHAN_SETTINGS: AdhanSettings = {
   enabled: false,
   muezzin: DEFAULT_MUEZZIN,
+  prayerMuezzin: {},
   prayers: { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true },
   hiddenImages: [],
 };
@@ -42,6 +46,11 @@ export async function loadAdhanSettings(database: SQLiteDatabase): Promise<Adhan
       muezzin: MUEZZINS.some((entry) => entry.id === saved.muezzin)
         ? (saved.muezzin as MuezzinId)
         : DEFAULT_MUEZZIN,
+      prayerMuezzin: Object.fromEntries(
+        Object.entries(saved.prayerMuezzin ?? {}).filter(([prayer, id]) =>
+          (ADHAN_PRAYERS as readonly string[]).includes(prayer) && MUEZZINS.some((entry) => entry.id === id),
+        ),
+      ) as AdhanSettings['prayerMuezzin'],
       prayers: { ...DEFAULT_ADHAN_SETTINGS.prayers, ...(saved.prayers ?? {}) },
       hiddenImages: Array.isArray(saved.hiddenImages) ? saved.hiddenImages : [],
     };
@@ -67,4 +76,10 @@ export async function saveAdhanSettings(
 export function visibleImages(settings: AdhanSettings) {
   const shown = ADHAN_IMAGES.filter((image) => !settings.hiddenImages.includes(image.id));
   return shown.length > 0 ? shown : ADHAN_IMAGES;
+}
+
+/** The voice for one prayer: its own choice, else the default voice. */
+export function muezzinIdFor(settings: AdhanSettings, prayer: string | null | undefined): MuezzinId {
+  const own = prayer ? settings.prayerMuezzin[prayer as AdhanPrayerId] : undefined;
+  return own ?? settings.muezzin;
 }

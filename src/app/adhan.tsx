@@ -17,6 +17,7 @@ import { PRAYER_LABELS } from '@/features/prayer/services/adhan-scheduler';
 import {
   DEFAULT_ADHAN_SETTINGS,
   loadAdhanSettings,
+  muezzinIdFor,
   visibleImages,
   type AdhanPrayerId,
   type AdhanSettings,
@@ -34,7 +35,7 @@ export default function AdhanScreen() {
   const params = useLocalSearchParams<{ prayer?: string; via?: string }>();
   const [settings, setSettings] = useState<AdhanSettings>(DEFAULT_ADHAN_SETTINGS);
   const [place, setPlace] = useState('');
-  const muezzin = adhanFor(settings.muezzin, params.prayer);
+  const muezzin = adhanFor(muezzinIdFor(settings, params.prayer), params.prayer);
   const player = useAudioPlayer(muezzin.audio);
   const status = useAudioPlayerStatus(player);
   const prayerLabel =

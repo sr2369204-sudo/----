@@ -10,6 +10,7 @@ import {
 import { adhanFor, FAJR_ADHAN, MUEZZINS } from '@/features/prayer/data/adhan-media';
 import {
   ADHAN_PRAYERS,
+  muezzinIdFor,
   loadAdhanSettings,
   type AdhanPrayerId,
 } from '@/features/prayer/services/adhan-settings';
@@ -136,8 +137,8 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
     prayer,
     title: `حان الآن موعد أذان ${PRAYER_LABELS[prayer]}`,
     body: city.name,
-    channel: channelFor(prayer === 'fajr' ? 'fajr' : settings.muezzin),
-    sound: adhanFor(settings.muezzin, prayer).rawSound,
+    channel: channelFor(prayer === 'fajr' ? 'fajr' : muezzinIdFor(settings, prayer)),
+    sound: adhanFor(muezzinIdFor(settings, prayer), prayer).rawSound,
     at: at.getTime(),
   }));
   if (scheduleNativeAdhan(nativeItems)) {
@@ -152,14 +153,14 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
       content: {
         title: `حان الآن موعد أذان ${PRAYER_LABELS[prayer]}`,
         body: city.name,
-        sound: adhanFor(settings.muezzin, prayer).rawSound,
+        sound: adhanFor(muezzinIdFor(settings, prayer), prayer).rawSound,
         priority: Notifications.AndroidNotificationPriority.MAX,
         data: { type: 'adhan', prayer, at: at.getTime() },
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: at,
-        channelId: channelFor(prayer === 'fajr' ? 'fajr' : settings.muezzin),
+        channelId: channelFor(prayer === 'fajr' ? 'fajr' : muezzinIdFor(settings, prayer)),
       },
     });
     count += 1;
