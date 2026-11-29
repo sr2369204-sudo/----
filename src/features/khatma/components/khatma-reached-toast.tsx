@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
 import { toArabicNumbers } from '@/features/home/utils/format';
@@ -40,6 +40,7 @@ const MILESTONES: { at: number; label: string }[] = [
   { at: 0.75, label: 'ثلاثة أرباع الختمة' },
 ];
 
+const TODAY_GREEN = '#7FD1AE';
 const BALLOONS = 30;
 const BALLOON_COLORS = [KHATMA_GOLD, KHATMA_GOLD_LIGHT, '#FFF9EA', '#7FD1AE', '#2A8563', '#E8A87C'];
 
@@ -59,13 +60,27 @@ function percentLabel(fraction: number): string {
  * driver from two shared values, with no per-frame state updates, so it stays
  * smooth. Render it with `key={event.id}` so every mark plays it again.
  */
-export function KhatmaReachedToast({ event, onDone }: { event: KhatmaReachedEvent; onDone: () => void }) {
+export function KhatmaReachedToast({
+  event,
+  onDone,
+  onUndo,
+}: {
+  event: KhatmaReachedEvent;
+  onDone: () => void;
+  /** Takes back this mark. The box closes after it. */
+  onUndo: () => void;
+}) {
   const { width, height } = useWindowDimensions();
   const total = Math.max(1, event.total);
   const [pop] = useState(() => new Animated.Value(0));
   const [float] = useState(() => new Animated.Value(0));
   const [ring] = useState(() => new Animated.Value(event.from / total));
   const [swap] = useState(() => new Animated.Value(0));
+  const todayBefore = Math.max(0, event.todayDone - (event.to - event.from));
+  const [todayRing] = useState(
+    () => new Animated.Value(event.perDay > 0 ? Math.min(1, todayBefore / event.perDay) : 0),
+  );
+  const [closing, setClosing] = useState(false);
   const [balloons] = useState(() =>
     Array.from({ length: BALLOONS }, (_, i) => {
       const lane = (i * 0.618034) % 1;
@@ -89,6 +104,12 @@ export function KhatmaReachedToast({ event, onDone }: { event: KhatmaReachedEven
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
+        Animated.timing(todayRing, {
+          toValue: event.perDay > 0 ? Math.min(1, event.todayDone / event.perDay) : 0,
+          duration: 1100,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
         Animated.sequence([
           Animated.delay(800),
           Animated.timing(swap, { toValue: 1, duration: 300, useNativeDriver: true }),
@@ -99,23 +120,23 @@ export function KhatmaReachedToast({ event, onDone }: { event: KhatmaReachedEven
           easing: Easing.linear,
           useNativeDriver: true,
         }),
-        Animated.sequence([
-          Animated.delay(3300),
-          Animated.timing(pop, { toValue: 0, duration: 300, useNativeDriver: true }),
-        ]),
       ]),
     ]);
-    animation.start(({ finished }) => {
-      if (finished) {
-        onDone();
-      }
-    });
+    animation.start();
     return () => animation.stop();
-  }, [event.to, total, ring, onDone, pop, float, swap]);
+  }, [event.to, event.perDay, event.todayDone, total, ring, todayRing, pop, float, swap]);
+
+  // The box stays until a tap anywhere closes it.
+  const dismiss = () => {
+    if (closing) {
+      return;
+    }
+    setClosing(true);
+    Animated.timing(pop, { toValue: 0, duration: 220, useNativeDriver: true }).start(() => onDone());
+  };
 
   const remaining = Math.max(0, Math.round((total - event.to) * 1000) / 1000);
   const finished = remaining === 0;
-  const gained = event.to - event.from;
   const milestone = [...MILESTONES]
     .reverse()
     .find((entry) => event.from / total < entry.at && event.to / total >= entry.at);
@@ -127,14 +148,15 @@ export function KhatmaReachedToast({ event, onDone }: { event: KhatmaReachedEven
       ? 'ما شاء الله، أتممت ورد اليوم'
       : KHATMA_KIND_TEXT[event.kind].headline(toArabicNumbers(event.page));
   const todayRatio = event.perDay > 0 ? Math.min(1, event.todayDone / event.perDay) : 0;
+  const todayRatioBefore = event.perDay > 0 ? Math.min(1, todayBefore / event.perDay) : 0;
   const travel = height / 2 + 90;
 
   return (
-    <View pointerEvents="none" style={styles.overlay}>
+    <Pressable accessibilityRole="button" accessibilityLabel="إغلاق" onPress={dismiss} style={styles.overlay}>
       <Animated.View
         style={[styles.veil, { opacity: pop.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }) }]}
       />
-      <View style={styles.balloonLayer} renderToHardwareTextureAndroid>
+      <View pointerEvents="none" style={styles.balloonLayer} renderToHardwareTextureAndroid>
         {balloons.map((balloon, index) => {
           const t0 = balloon.start;
           return (
@@ -189,52 +211,77 @@ export function KhatmaReachedToast({ event, onDone }: { event: KhatmaReachedEven
             <Text style={styles.badgeText}>وصلت {milestone.label}</Text>
           </View>
         ) : null}
-        <KhatmaRing progress={ring} size={132} thickness={11}>
-          <Animated.Text
-            style={[
-              styles.percent,
-              styles.percentOld,
-              { opacity: swap.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) },
-            ]}
-          >
-            {percentLabel(event.from / total)}
-          </Animated.Text>
-          <Animated.Text
-            style={[
-              styles.percent,
-              styles.percentNew,
-              {
-                opacity: swap,
-                transform: [{ scale: swap.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }) }],
-              },
-            ]}
-          >
-            {percentLabel(event.to / total)}
-          </Animated.Text>
-        </KhatmaRing>
+        <View style={styles.ringsRow}>
+          <View style={styles.ringBox}>
+            <KhatmaRing progress={ring} size={112} thickness={10}>
+              <Animated.Text
+                style={[
+                  styles.percent,
+                  styles.percentOld,
+                  { opacity: swap.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) },
+                ]}
+              >
+                {percentLabel(event.from / total)}
+              </Animated.Text>
+              <Animated.Text
+                style={[
+                  styles.percent,
+                  styles.percentNew,
+                  {
+                    opacity: swap,
+                    transform: [{ scale: swap.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }) }],
+                  },
+                ]}
+              >
+                {percentLabel(event.to / total)}
+              </Animated.Text>
+            </KhatmaRing>
+            <Text style={styles.ringTitle}>الختمة</Text>
+            <Text style={styles.ringCaption}>
+              {formatPagesAr(event.to)} من {toArabicNumbers(total)} صفحة
+            </Text>
+          </View>
+          {event.perDay > 0 ? (
+            <View style={styles.ringBox}>
+              <KhatmaRing progress={todayRing} size={112} thickness={10} color={TODAY_GREEN}>
+                <Animated.Text
+                  style={[
+                    styles.percent,
+                    styles.percentOld,
+                    { opacity: swap.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) },
+                  ]}
+                >
+                  {percentLabel(todayRatioBefore)}
+                </Animated.Text>
+                <Animated.Text
+                  style={[
+                    styles.percent,
+                    styles.percentNew,
+                    {
+                      opacity: swap,
+                      transform: [{ scale: swap.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }) }],
+                    },
+                  ]}
+                >
+                  {percentLabel(todayRatio)}
+                </Animated.Text>
+              </KhatmaRing>
+              <Text style={styles.ringTitle}>ورد النهارده</Text>
+              <Text style={styles.ringCaption}>
+                {formatPagesAr(Math.min(event.todayDone, event.perDay))} من {perDayLabel(event.perDay)}
+              </Text>
+            </View>
+          ) : null}
+        </View>
         <Text style={styles.headline}>{headline}</Text>
         <Text style={styles.encourage}>{encouragement}</Text>
-        <View style={styles.numbers}>
-          <Ionicons name="checkmark-circle" size={16} color={KHATMA_GOLD} />
-          <Text style={styles.number}>
-            {gained > 0 ? `+${formatPagesAr(gained)} صفحة · ` : ''}تم{' '}
-            <Text style={styles.numberStrong}>{formatPagesAr(event.to)}</Text> · باقي{' '}
-            <Text style={styles.numberStrong}>{formatPagesAr(remaining)}</Text>
-          </Text>
-        </View>
-        {event.perDay > 0 ? (
-          <View style={styles.todayRow}>
-            <Text style={styles.todayText}>
-              ورد اليوم {formatPagesAr(Math.min(event.todayDone, event.perDay))} من{' '}
-              {perDayLabel(event.perDay)}
-            </Text>
-            <View style={styles.todayTrack}>
-              <View style={[styles.todayFill, { width: `${todayRatio * 100}%` }]} />
-            </View>
-          </View>
-        ) : null}
+        <Pressable accessibilityRole="button" onPress={onUndo} style={styles.undo}>
+          <Ionicons name="arrow-undo" size={16} color="#F3DDA6" />
+          <Text style={styles.undoText}>تراجع عن تسجيل صفحة {toArabicNumbers(event.page)}</Text>
+        </Pressable>
+        <Text style={styles.hint}>اضغط في أي مكان عشان تقفل</Text>
       </Animated.View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -271,22 +318,27 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   badgeText: { fontSize: TypeScale.caption, fontWeight: '900', color: '#0B3D2E' },
-  percent: { fontSize: 28, fontWeight: '900', color: '#FFF9EA', textAlign: 'center' },
+  percent: { fontSize: 22, fontWeight: '900', color: '#FFF9EA', textAlign: 'center' },
   percentOld: { position: 'absolute' },
   percentNew: { position: 'absolute' },
   headline: { fontSize: 22, fontWeight: '900', color: '#FFF9EA', textAlign: 'center' },
   encourage: { fontSize: TypeScale.body, color: KHATMA_GOLD_LIGHT, textAlign: 'center', lineHeight: 24 },
-  numbers: { flexDirection: 'row-reverse', alignItems: 'center', gap: 6 },
-  number: { fontSize: TypeScale.label, color: 'rgba(239, 248, 243, 0.88)', textAlign: 'center' },
-  numberStrong: { color: KHATMA_GOLD_LIGHT, fontWeight: '900' },
-  todayRow: { gap: 6, alignSelf: 'stretch' },
-  todayText: { fontSize: TypeScale.caption, color: 'rgba(239, 248, 243, 0.8)', textAlign: 'center' },
-  todayTrack: {
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    overflow: 'hidden',
+  ringsRow: { flexDirection: 'row-reverse', justifyContent: 'space-around', alignSelf: 'stretch', gap: 8 },
+  ringBox: { alignItems: 'center', gap: 4, flex: 1 },
+  ringTitle: { fontSize: TypeScale.label, fontWeight: '900', color: '#FFF9EA', textAlign: 'center' },
+  ringCaption: { fontSize: TypeScale.caption, color: 'rgba(239, 248, 243, 0.8)', textAlign: 'center' },
+  undo: {
+    alignSelf: 'stretch',
     flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(216, 181, 109, 0.75)',
+    borderRadius: Radius.pill,
+    paddingVertical: 10,
+    backgroundColor: 'rgba(255,255,255,0.07)',
   },
-  todayFill: { height: '100%', borderRadius: 4, backgroundColor: KHATMA_GOLD },
+  undoText: { color: '#FFF9EA', fontWeight: '800', fontSize: TypeScale.label },
+  hint: { fontSize: TypeScale.caption, color: 'rgba(243, 221, 166, 0.7)', textAlign: 'center' },
 });
