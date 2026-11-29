@@ -9,6 +9,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Spacing } from '@/constants/theme';
 import { GlassBackground, GlassCard, useGlassPalette } from '@/features/prayer/components/glass-kit';
+import {
+  loadPrayerBarEnabled,
+  savePrayerBarEnabled,
+  syncPrayerBar,
+} from '@/features/prayer/services/prayer-bar';
 import { nativeAdhanStatus } from '@/features/prayer/services/adhan-native';
 import { MUEZZINS, type MuezzinId } from '@/features/prayer/data/adhan-media';
 import {
@@ -46,12 +51,14 @@ export default function AdhanSettingsScreen() {
   const database = useSQLiteContext();
   const [settings, setSettings] = useState<AdhanSettings>(DEFAULT_ADHAN_SETTINGS);
   const [notice, setNotice] = useState('');
+  const [barOn, setBarOn] = useState(true);
   const [previewing, setPreviewing] = useState<MuezzinId | null>(null);
   const player = useAudioPlayer(null);
   const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     void loadAdhanSettings(database).then(setSettings);
+    void loadPrayerBarEnabled(database).then(setBarOn);
   }, [database]);
 
   const stopPreview = useCallback(() => {
@@ -82,6 +89,22 @@ export default function AdhanSettingsScreen() {
     } catch (error) {
       console.error('تعذر حفظ إعدادات الأذان.', error);
       setNotice('تعذر حفظ الإعدادات.');
+    }
+  };
+
+  const toggleBar = async (value: boolean) => {
+    setBarOn(value);
+    try {
+      await savePrayerBarEnabled(database, value);
+      const shown = await syncPrayerBar(database);
+      setNotice(
+        value && !shown && Platform.OS === 'android'
+          ? 'تعذر إظهار شريط الصلاة: اسمح بالإشعارات للتطبيق من إعدادات الهاتف.'
+          : '',
+      );
+    } catch (error) {
+      console.error('تعذر حفظ إعداد شريط الصلاة.', error);
+      setNotice('تعذر حفظ الإعداد.');
     }
   };
 
@@ -146,6 +169,18 @@ export default function AdhanSettingsScreen() {
               </Text>
             </View>
           </GlassCard>
+
+          {Platform.OS === 'android' ? (
+            <GlassCard palette={glass} style={styles.row}>
+              <Switch value={barOn} onValueChange={(v) => void toggleBar(v)} />
+              <View style={styles.rowText}>
+                <Text style={[styles.rowTitle, { color: glass.text }]}>شريط الصلاة في الإشعارات</Text>
+                <Text style={[styles.rowSub, { color: glass.textSecondary }]}>
+                  الصلاة القادمة بعدّ تنازلي، وما مضى من الصلاة السابقة، والتاريخ الهجري
+                </Text>
+              </View>
+            </GlassCard>
+          ) : null}
 
           {notice ? <Text style={[styles.notice, { color: glass.gold }]}>{notice}</Text> : null}
 

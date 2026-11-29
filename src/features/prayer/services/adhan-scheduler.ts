@@ -14,6 +14,7 @@ import {
   type AdhanPrayerId,
 } from '@/features/prayer/services/adhan-settings';
 import { prayerTimesForDay } from '@/features/prayer/services/prayer-engine';
+import { syncPrayerBar } from '@/features/prayer/services/prayer-bar';
 import { loadPrayerCity } from '@/features/prayer/services/prayer-settings';
 
 export const PRAYER_LABELS: Record<AdhanPrayerId, string> = {
@@ -95,6 +96,9 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
   if (Platform.OS === 'web') {
     return 0;
   }
+  await syncPrayerBar(database).catch((error) => {
+    console.error('تعذر ضبط شريط الصلاة.', error);
+  });
   const settings = await loadAdhanSettings(database);
   await cancelAdhanNotifications();
   cancelNativeAdhan();

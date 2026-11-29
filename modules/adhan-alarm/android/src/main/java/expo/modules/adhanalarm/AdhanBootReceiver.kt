@@ -11,5 +11,10 @@ class AdhanBootReceiver : BroadcastReceiver() {
     } catch (e: Throwable) {
       // The app puts the alarms back the next time it is opened.
     }
+    try {
+      PrayerBar.refresh(context)
+    } catch (e: Throwable) {
+      // The app puts the bar back the next time it is opened.
+    }
   }
 }

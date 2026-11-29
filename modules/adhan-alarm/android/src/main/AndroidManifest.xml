@@ -4,6 +4,9 @@
       android:name="expo.modules.adhanalarm.AdhanAlarmReceiver"
       android:exported="false" />
     <receiver
+      android:name="expo.modules.adhanalarm.PrayerBarReceiver"
+      android:exported="false" />
+    <receiver
       android:name="expo.modules.adhanalarm.AdhanBootReceiver"
       android:exported="true">
       <intent-filter>

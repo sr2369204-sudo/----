@@ -5,6 +5,8 @@ type NativeAdhan = {
   schedule(json: string): string;
   cancelAll(): boolean;
   status(): string;
+  showBar(json: string): boolean;
+  hideBar(): boolean;
 };
 
 export type NativeAdhanItem = {
@@ -61,5 +63,22 @@ export function nativeAdhanStatus(): { exact: boolean; fullScreen: boolean } | n
     return raw ? (JSON.parse(raw) as { exact: boolean; fullScreen: boolean }) : null;
   } catch {
     return null;
+  }
+}
+
+/** Shows or updates the prayer notification; false means it could not be shown. */
+export function showNativePrayerBar(json: string): boolean {
+  try {
+    return native?.showBar(json) === true;
+  } catch {
+    return false;
+  }
+}
+
+export function hideNativePrayerBar(): void {
+  try {
+    native?.hideBar();
+  } catch {
+    // Module unavailable or nothing shown.
   }
 }

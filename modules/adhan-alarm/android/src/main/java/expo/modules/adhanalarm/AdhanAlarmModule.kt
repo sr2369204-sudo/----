@@ -29,6 +29,27 @@ class AdhanAlarmModule : Module() {
       true
     }
 
+    Function("showBar") { json: String ->
+      val ctx = context
+      if (ctx == null) {
+        false
+      } else {
+        try {
+          PrayerBar.show(ctx, json)
+        } catch (e: Throwable) {
+          false
+        }
+      }
+    }
+
+    Function("hideBar") {
+      val ctx = context
+      if (ctx != null) {
+        PrayerBar.hide(ctx)
+      }
+      true
+    }
+
     Function("status") {
       val ctx = context
       if (ctx == null) "" else AdhanScheduler.status(ctx)
