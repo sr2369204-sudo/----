@@ -243,9 +243,8 @@ object PrayerBar {
       views.setTextViewText(dots[i], "●")
       views.setTextColor(dots[i], colorOf(found.id))
       views.setTextViewText(names[i], found.name)
-      views.setTextColor(names[i], if (isNext) Color.WHITE else Color.parseColor("#B8FFFFFF"))
       views.setTextViewText(times[i], arabicTime(found.at))
-      views.setTextColor(times[i], if (isNext) Color.parseColor("#F0D79A") else Color.parseColor("#B8FFFFFF"))
+      if (isNext) views.setTextColor(times[i], colorOf(found.id))
     }
   }
 
