@@ -173,6 +173,25 @@ function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
+/** First and last Mushaf page of each surah. Same numbers as data/surah-start-pages.ts (a test keeps them equal); copied here so this file has no imports to resolve. */
+const SURAH_FIRST_PAGE: readonly number[] = [
+  1, 2, 50, 77, 106, 128, 151, 177, 187, 208, 221, 235, 249, 255, 262, 267, 282, 293, 305, 312, 322, 332,
+  342, 350, 359, 367, 377, 385, 396, 404, 411, 415, 418, 428, 434, 440, 446, 453, 458, 467, 477, 483, 489, 496,
+  499, 502, 507, 511, 515, 518, 520, 523, 526, 528, 531, 534, 537, 542, 545, 549, 551, 553, 554, 556, 558, 560,
+  562, 564, 566, 568, 570, 572, 574, 575, 577, 578, 580, 582, 583, 585, 586, 587, 587, 589, 590, 591, 591, 592,
+  593, 594, 595, 595, 596, 596, 597, 597, 598, 598, 599, 599, 600, 600, 601, 601, 601, 602, 602, 602, 603, 603,
+  603, 604, 604, 604,
+];
+const SURAH_LAST_PAGE: readonly number[] = [
+  1, 49, 76, 106, 127, 150, 176, 186, 207, 221, 235, 248, 255, 261, 267, 281, 293, 304, 312, 321, 331, 341,
+  349, 359, 366, 376, 385, 396, 404, 410, 414, 417, 427, 434, 440, 445, 452, 458, 467, 476, 482, 489, 495, 498,
+  502, 506, 510, 515, 517, 520, 523, 525, 528, 531, 534, 537, 541, 545, 548, 551, 552, 554, 555, 557, 559, 561,
+  564, 566, 568, 570, 571, 573, 575, 577, 578, 580, 581, 583, 584, 585, 586, 587, 589, 589, 590, 591, 592, 592,
+  594, 594, 595, 596, 596, 596, 597, 597, 598, 599, 599, 600, 600, 600, 601, 601, 601, 602, 602, 602, 603, 603,
+  603, 604, 604, 604,
+];
+export const KHATMA_SURAH_PAGES = { first: SURAH_FIRST_PAGE, last: SURAH_LAST_PAGE };
+
 const AYAH_STARTS: readonly number[] = (() => {
   const starts: number[] = [];
   let total = 0;
@@ -183,27 +202,180 @@ const AYAH_STARTS: readonly number[] = (() => {
   return starts;
 })();
 
+/** Page each ayah starts on, by global ayah number (index 0 unused), and the share of its page each ayah is worth. */
+type AyahTables = { pageOf: Uint16Array; weight: Float64Array };
+let ayahTables: AyahTables | null = null;
+
+function getAyahTables(): AyahTables {
+  if (ayahTables) {
+    return ayahTables;
+  }
+  const pageOf = new Uint16Array(6238);
+  const onPage = new Uint16Array(MUSHAF_PAGES + 2);
+  for (let page = 1; page <= MUSHAF_PAGES; page += 1) {
+    const first = PAGE_FIRST_AYAH[page - 1];
+    const next = page < MUSHAF_PAGES ? PAGE_FIRST_AYAH[page] : 6237;
+    for (let id = first; id < next; id += 1) {
+      pageOf[id] = page;
+    }
+    onPage[page] = next - first;
+  }
+  // Every ayah is worth an equal part of its page. A page where no ayah starts (one long ayah
+  // runs through it) is added to the ayah that runs through it, so all pages add up to 604.
+  const weight = new Float64Array(6238);
+  for (let id = 1; id <= 6236; id += 1) {
+    weight[id] = 1 / onPage[pageOf[id]];
+  }
+  for (let page = 1; page <= MUSHAF_PAGES; page += 1) {
+    if (onPage[page] === 0 && PAGE_FIRST_AYAH[page - 1] > 1) {
+      weight[PAGE_FIRST_AYAH[page - 1] - 1] += 1;
+    }
+  }
+  ayahTables = { pageOf, weight };
+  return ayahTables;
+}
+
+function ayahId(ayah: KhatmaAyah): number | null {
+  const count = SURAH_AYAH_COUNTS[ayah.surahNumber - 1];
+  if (count === undefined || ayah.ayahNumber < 1 || ayah.ayahNumber > count) {
+    return null;
+  }
+  return AYAH_STARTS[ayah.surahNumber - 1] + ayah.ayahNumber;
+}
+
+function surahOfId(id: number): number {
+  let surah = 1;
+  for (let i = 0; i < AYAH_STARTS.length; i += 1) {
+    if (AYAH_STARTS[i] < id) {
+      surah = i + 1;
+    }
+  }
+  return surah;
+}
+
+function ayahOfId(id: number): KhatmaAyah {
+  const surah = surahOfId(id);
+  return { surahNumber: surah, ayahNumber: id - AYAH_STARTS[surah - 1] };
+}
+
 /**
  * Where an ayah sits on its Mushaf page: the page it starts on and the part of
  * that page that is finished once the ayah is read (0..1, 1 for the last ayah
  * that starts on the page). Null for an ayah that does not exist.
  */
 export function ayahPosition(ayah: KhatmaAyah): { page: number; fraction: number } | null {
-  const count = SURAH_AYAH_COUNTS[ayah.surahNumber - 1];
-  if (count === undefined || ayah.ayahNumber < 1 || ayah.ayahNumber > count) {
+  const id = ayahId(ayah);
+  if (id === null) {
     return null;
   }
-  const id = AYAH_STARTS[ayah.surahNumber - 1] + ayah.ayahNumber;
-  let page = 1;
-  for (let i = 0; i < PAGE_FIRST_AYAH.length; i += 1) {
-    if (PAGE_FIRST_AYAH[i] <= id) {
-      page = i + 1;
-    }
-  }
+  const page = getAyahTables().pageOf[id];
   const first = PAGE_FIRST_AYAH[page - 1];
   const next = page < MUSHAF_PAGES ? PAGE_FIRST_AYAH[page] : 6237;
   const onPage = next - first;
   return { page, fraction: onPage <= 0 ? 1 : Math.min(1, (id - first + 1) / onPage) };
+}
+
+/**
+ * The order of a reversed khatma: surahs from the highest down, and inside each surah
+ * the ayahs from the first to the last. `cum[i]` is how many pages are done once
+ * `ids[i]` is finished (an ayah is worth its share of its page, scaled so the whole
+ * khatma adds up to `total`, a whole number of pages).
+ */
+export type ReverseSequence = { ids: number[]; cum: number[]; total: number; index: Map<number, number> };
+
+const sequenceCache = new Map<string, ReverseSequence>();
+
+export function reverseSequence(startPage: number, endPage: number): ReverseSequence {
+  const key = `${startPage}-${endPage}`;
+  const cached = sequenceCache.get(key);
+  if (cached) {
+    return cached;
+  }
+  const { pageOf, weight } = getAyahTables();
+  const wraps = endPage > startPage;
+  let top = 114;
+  let inRange: (id: number) => boolean;
+  if (!wraps) {
+    // The top surah is the one that ends on the start page. When none ends there the khatma
+    // starts in the middle of a surah: everything up to the last ayah that starts on that page.
+    let highId = 6236;
+    let ends = 0;
+    for (let s = 1; s <= 114; s += 1) {
+      if (SURAH_LAST_PAGE[s - 1] === startPage) {
+        ends = s;
+      }
+    }
+    if (ends > 0) {
+      highId = AYAH_STARTS[ends - 1] + SURAH_AYAH_COUNTS[ends - 1];
+    } else {
+      const next = startPage < MUSHAF_PAGES ? PAGE_FIRST_AYAH[startPage] : 6237;
+      highId = next - 1;
+    }
+    // The bottom surah is the first one that starts on the end page, otherwise the first ayah on that page.
+    let lowId = PAGE_FIRST_AYAH[endPage - 1];
+    for (let s = 114; s >= 1; s -= 1) {
+      if (SURAH_FIRST_PAGE[s - 1] === endPage) {
+        lowId = AYAH_STARTS[s - 1] + 1;
+      }
+    }
+    top = surahOfId(highId);
+    inRange = (id) => id >= lowId && id <= highId;
+  } else {
+    // A range that wraps past page 604 (rare): the pages from the start page going down, then round.
+    const span = pageToDone(startPage, endPage, true);
+    const last = PAGE_FIRST_AYAH[startPage - 1];
+    const next = startPage < MUSHAF_PAGES ? PAGE_FIRST_AYAH[startPage] : 6237;
+    top = surahOfId(Math.max(last, next - 1));
+    inRange = (id) => pageToDone(startPage, pageOf[id], true) <= span;
+  }
+  const order: number[] = [];
+  for (let i = 0; i < 114; i += 1) {
+    order.push(((top - 1 - i + 114) % 114) + 1);
+  }
+  const ids: number[] = [];
+  for (const surah of order) {
+    for (let a = 1; a <= SURAH_AYAH_COUNTS[surah - 1]; a += 1) {
+      const id = AYAH_STARTS[surah - 1] + a;
+      if (inRange(id)) {
+        ids.push(id);
+      }
+    }
+  }
+  let raw = 0;
+  for (const id of ids) {
+    raw += weight[id];
+  }
+  const total = Math.max(1, Math.round(raw));
+  const scale = raw > 0 ? total / raw : 1;
+  const cum: number[] = [];
+  let run = 0;
+  ids.forEach((id, i) => {
+    run += weight[id] * scale;
+    cum.push(i === ids.length - 1 ? total : round3(run));
+  });
+  const index = new Map<number, number>();
+  ids.forEach((id, i) => index.set(id, i));
+  const sequence = { ids, cum, total, index };
+  if (sequenceCache.size > 40) {
+    sequenceCache.clear();
+  }
+  sequenceCache.set(key, sequence);
+  return sequence;
+}
+
+/** How many ayahs of a reversed khatma are done when `done` pages are. */
+function reverseDoneCount(sequence: ReverseSequence, done: number): number {
+  let lo = 0;
+  let hi = sequence.cum.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sequence.cum[mid] <= done + 0.0005) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
 }
 
 /** Rounds a page count to one decimal for showing (4.5, 12). Never shows a part of a page as a whole page. */
@@ -241,12 +413,33 @@ export function doneToPage(startPage: number, done: number, reverse = false): nu
 
 /** True when `page` is already inside the part of the khatma that is done. */
 export function khatmaCoversPage(khatma: Khatma, page: number): boolean {
+  if (khatma.reverse) {
+    // Reversed: the page is covered when every ayah that starts on it (and is in the khatma) is done.
+    const sequence = reverseSequence(khatma.startPage, khatma.endPage);
+    const doneCount = reverseDoneCount(sequence, khatma.done);
+    const first = PAGE_FIRST_AYAH[page - 1];
+    const next = page < MUSHAF_PAGES ? PAGE_FIRST_AYAH[page] : 6237;
+    let any = false;
+    for (let id = first; id < next; id += 1) {
+      const at = sequence.index.get(id);
+      if (at !== undefined) {
+        any = true;
+        if (at >= doneCount) {
+          return false;
+        }
+      }
+    }
+    return any;
+  }
   const target = pageToDone(khatma.startPage, page, khatma.reverse);
   return target <= khatmaTotal(khatma) && khatma.done >= target;
 }
 
 /** Pages in the khatma. A range that ends before it starts wraps past page 604. */
 export function khatmaTotal(khatma: Pick<Khatma, 'startPage' | 'endPage' | 'reverse'>): number {
+  if (khatma.reverse) {
+    return reverseSequence(khatma.startPage, khatma.endPage).total;
+  }
   return pageToDone(khatma.startPage, khatma.endPage, khatma.reverse);
 }
 
@@ -387,7 +580,7 @@ function rollDay(khatma: Khatma, today: string): Khatma {
 
 export type ReachResult =
   | { kind: 'advanced'; khatma: Khatma; from: number; to: number; page: number }
-  | { kind: 'unchanged'; khatma: Khatma; reason: 'same' | 'earlier' | 'outside' };
+  | { kind: 'unchanged'; khatma: Khatma; reason: 'same' | 'earlier' | 'outside' | 'needs-ayah' };
 
 /**
  * The reader taps "reached here" on a Mushaf page. Everything from the start
@@ -403,12 +596,41 @@ export function markReached(
   ayah: KhatmaAyah | null = null,
 ): ReachResult {
   const rolled = rollDay(khatma, today);
+  if (rolled.reverse) {
+    // Reversed khatma: surahs go down, ayahs inside a surah go forward, so only an ayah says where
+    // the reader is. The ayah decides, the page shown does not.
+    if (ayah === null) {
+      return { kind: 'unchanged', khatma: rolled, reason: 'needs-ayah' };
+    }
+    const id = ayahId(ayah);
+    const sequence = reverseSequence(rolled.startPage, rolled.endPage);
+    const at = id === null ? undefined : sequence.index.get(id);
+    if (id === null || at === undefined) {
+      return { kind: 'unchanged', khatma: rolled, reason: 'outside' };
+    }
+    const reached = sequence.cum[at];
+    if (reached > rolled.done + 0.0005) {
+      return {
+        kind: 'advanced',
+        khatma: {
+          ...rolled,
+          done: reached,
+          lastAyah: ayah,
+          log: pruneLog({ ...rolled.log, [today]: round3((rolled.log[today] ?? 0) + (reached - rolled.done)) }, today),
+        },
+        from: rolled.done,
+        to: reached,
+        page: getAyahTables().pageOf[id],
+      };
+    }
+    return { kind: 'unchanged', khatma: rolled, reason: Math.abs(reached - rolled.done) <= 0.0005 ? 'same' : 'earlier' };
+  }
   const wholePage = pageToDone(rolled.startPage, clampPage(pageNumber), rolled.reverse);
   if (wholePage > khatmaTotal(rolled)) {
     return { kind: 'unchanged', khatma: rolled, reason: 'outside' };
   }
-  // An ayah on this page counts only the part of the page up to it (also in a reversed khatma, where pages go down but ayahs inside a page go forward). A
-  // missing ayah or an ayah of another page counts the whole page, as before.
+  // An ayah on this page counts only the part of the page up to it. A missing ayah or an
+  // ayah of another page counts the whole page, as before.
   const position = ayah ? ayahPosition(ayah) : null;
   const partial = position !== null && position.page === clampPage(pageNumber) ? position.fraction : 1;
   const target = round3(wholePage - 1 + partial);
@@ -475,6 +697,18 @@ export function khatmaStatus(khatma: Khatma, today: string): KhatmaStatus {
   const projectedDays = remaining === 0 ? 0 : pace > 0 ? Math.ceil(remaining / pace) : null;
   const projectedFinish = projectedDays === null ? null : addDays(today, projectedDays);
   const goalDay = addDays(khatma.startDate, khatma.targetDays - 1);
+  let reachedPage: number | null;
+  let nextPage: number;
+  if (rolled.reverse) {
+    const sequence = reverseSequence(rolled.startPage, rolled.endPage);
+    const doneCount = reverseDoneCount(sequence, done);
+    const { pageOf } = getAyahTables();
+    reachedPage = doneCount > 0 ? pageOf[sequence.ids[doneCount - 1]] : null;
+    nextPage = pageOf[sequence.ids[Math.min(doneCount, sequence.ids.length - 1)]];
+  } else {
+    reachedPage = done > 0 ? doneToPage(rolled.startPage, Math.ceil(done), false) : null;
+    nextPage = doneToPage(rolled.startPage, Math.min(total, Math.floor(done) + 1), false);
+  }
   return {
     total,
     done,
@@ -490,11 +724,11 @@ export function khatmaStatus(khatma: Khatma, today: string): KhatmaStatus {
     streak,
     projectedFinish,
     onPace: projectedFinish !== null && projectedFinish <= goalDay,
-    juz: done > 0 ? juzOfPage(doneToPage(rolled.startPage, Math.ceil(done), rolled.reverse)) : null,
+    juz: reachedPage === null ? null : juzOfPage(reachedPage),
     finished: remaining === 0,
     // Inside a page (part of it read) the next page to open is that same page.
-    nextPage: doneToPage(rolled.startPage, Math.min(total, Math.floor(done) + 1), rolled.reverse),
-    reachedPage: done > 0 ? doneToPage(rolled.startPage, Math.ceil(done), rolled.reverse) : null,
+    nextPage,
+    reachedPage,
   };
 }
 
@@ -575,7 +809,7 @@ export function replaceKhatmaInList(list: KhatmaList, id: string, khatma: Khatma
 
 /** True when `page` lies inside the khatma's page range (done or not yet done). */
 export function khatmaRangeHasPage(khatma: Khatma, page: number): boolean {
-  return pageToDone(khatma.startPage, page, khatma.reverse) <= khatmaTotal(khatma);
+  return pageToDone(khatma.startPage, page, khatma.reverse) <= pageToDone(khatma.startPage, khatma.endPage, khatma.reverse);
 }
 
 /** Takes back the last "reached here" mark of one khatma. Returns the list unchanged when there is nothing to undo. */

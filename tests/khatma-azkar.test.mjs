@@ -206,37 +206,84 @@ test('multi khatma: legacy migration shape, range check, mark and undo', async (
   assert.equal(list.items.length, k.MAX_KHATMAS);
 });
 
-test('reverse khatma: Fussilat down to Al-Fatiha, progress, range check, undo, wrap', async () => {
+test('reverse khatma: surahs go down, ayahs inside a surah go forward', async () => {
   const k = await import('../src/features/khatma/services/khatma.ts');
-  const r = k.startKhatma('2026-01-01', 10, { kind: 'memorization', startPage: 480, endPage: 1, reverse: true });
-  assert.equal(k.khatmaTotal(r), 480);
-  assert.equal(k.khatmaRangeHasPage(r, 480), true);
-  assert.equal(k.khatmaRangeHasPage(r, 1), true);
-  assert.equal(k.khatmaRangeHasPage(r, 481), false);
-  assert.equal(k.khatmaCoversPage(r, 480), false);
-  const a = k.markReached(r, 470, '2026-01-01');
+  const r = k.startKhatma('2026-01-01', 30, { kind: 'memorization', startPage: surahEndPage(41), endPage: 1, reverse: true });
+  assert.equal(k.khatmaTotal(r), 482);
+  const seq = k.reverseSequence(r.startPage, r.endPage);
+  // starts at Fussilat 41:1, ends at Al-Fatiha 1:7, surah 41 then 40 then 39
+  assert.deepEqual(k.ayahPosition({ surahNumber: 41, ayahNumber: 1 }).page, 477);
+  assert.equal(seq.ids[0], 4219);
+  assert.equal(seq.ids.at(-1), 7);
+  assert.equal(seq.ids[1], 4220);
+  assert.equal(seq.cum.at(-1), 482);
+  assert.equal(seq.ids.length, 4272);
+  assert.equal(k.khatmaStatus(r, '2026-01-01').nextPage, 477);
+  assert.equal(k.khatmaStatus(r, '2026-01-01').perDay, 17);
+  // A page-only mark means nothing here: it needs an ayah. An ayah outside the range is refused.
+  assert.equal(k.markReached(r, 477, '2026-01-01').reason, 'needs-ayah');
+  assert.equal(k.markReached(r, 483, '2026-01-01', { surahNumber: 42, ayahNumber: 1 }).reason, 'outside');
+  // finishing Fussilat (54 ayahs) is about 6 pages; the next ayah is 40:1
+  const a = k.markReached(r, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 54 });
   assert.equal(a.kind, 'advanced');
-  assert.equal(a.khatma.done, 11);
-  assert.equal(k.khatmaStatus(a.khatma, '2026-01-01').reachedPage, 470);
-  assert.equal(k.khatmaStatus(a.khatma, '2026-01-01').nextPage, 469);
-  assert.equal(k.khatmaCoversPage(a.khatma, 475), true);
-  assert.equal(k.khatmaCoversPage(a.khatma, 460), false);
-  // going back up the Mushaf changes nothing
-  assert.equal(k.markReached(a.khatma, 475, '2026-01-01').kind, 'unchanged');
-  assert.equal(k.markReached(r, 481, '2026-01-01').kind, 'unchanged');
-  // round trip keeps the direction
-  const back = k.parseKhatma(k.serializeKhatma(a.khatma));
+  assert.ok(a.khatma.done > 5.5 && a.khatma.done < 6.5);
+  const sa = k.khatmaStatus(a.khatma, '2026-01-01');
+  assert.equal(sa.reachedPage, 482);
+  assert.equal(sa.nextPage, 467);
+  assert.equal(k.khatmaCoversPage(a.khatma, 480), true);
+  assert.equal(k.khatmaCoversPage(a.khatma, 470), false);
+  // Ghafir (40) from its first ayah: counts forward, an earlier ayah or the same one changes nothing
+  const b = k.markReached(a.khatma, 467, '2026-01-01', { surahNumber: 40, ayahNumber: 20 });
+  assert.equal(b.kind, 'advanced');
+  assert.ok(b.khatma.done > a.khatma.done);
+  assert.equal(k.markReached(b.khatma, 467, '2026-01-01', { surahNumber: 40, ayahNumber: 20 }).reason, 'same');
+  assert.equal(k.markReached(b.khatma, 467, '2026-01-01', { surahNumber: 40, ayahNumber: 5 }).reason, 'earlier');
+  assert.equal(k.markReached(b.khatma, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 3 }).reason, 'earlier');
+  // undo goes back exactly
+  let list = k.addKhatmaToList(k.EMPTY_KHATMA_LIST, r);
+  const id = list.items[0].id;
+  list = k.replaceKhatmaInList(list, id, a.khatma, r);
+  assert.equal(k.undoKhatmaMark(list, id).items[0].khatma.done, 0);
+  // the page range check stays by page
+  assert.equal(k.khatmaRangeHasPage(r, 482), true);
+  assert.equal(k.khatmaRangeHasPage(r, 483), false);
+  // save/load and restart keep the direction
+  const back = k.parseKhatma(k.serializeKhatma(b.khatma));
   assert.equal(back.reverse, true);
+  assert.equal(back.done, b.khatma.done);
   assert.equal(k.restartKhatma(back, '2026-02-01').reverse, true);
-  // whole mushaf reversed from page 604, and wrapping from a middle page
+  // an older reverse khatma (page counts) loads and keeps its amount
+  const old = k.parseKhatma(JSON.stringify({ startDate: '2026-01-01', targetDays: 10, startPage: 482, endPage: 1, reverse: true, done: 11 }));
+  assert.equal(old.done, 11);
+  // whole mushaf reversed: 114 down to 1, 604 pages, ends at 1:7
   const full = k.startKhatma('2026-01-01', 30, { startPage: 604, endPage: 1, reverse: true });
   assert.equal(k.khatmaTotal(full), 604);
-  const mid = k.startKhatma('2026-01-01', 30, { startPage: 10, endPage: 11, reverse: true });
-  assert.equal(k.khatmaTotal(mid), 604);
-  assert.equal(k.doneToPage(10, 11, true), 604);
+  const fs = k.reverseSequence(604, 1);
+  assert.equal(fs.ids.length, 6236);
+  assert.equal(fs.ids[0], 6231); // 114:1
+  assert.equal(fs.ids.at(-1), 7);
+  // a juz: Juz 30 (pages 582-604) is 78 to 114 in descending surah order, whole surahs
+  const juz30 = k.reverseSequence(604, 582);
+  assert.equal(juz30.ids.length, 564);
+  assert.equal(juz30.total, 23);
+  // a range that cuts a surah in the middle: pages 186..177 start inside surah 8 (ends 186) and stop at its start
+  const cut = k.reverseSequence(176, 151);
+  assert.ok(cut.ids.length > 0);
+  // two surahs sharing a page: 9 ends on 187 where 10 starts; the range that ends at surah 9 leaves 10 out
+  const nine = k.reverseSequence(surahEndPage(9), surahStartPage(9));
+  assert.equal(nine.ids[0], 1 + 0 + [7, 286, 200, 176, 120, 165, 206, 75].reduce((a, b) => a + b, 0));
+  assert.equal(nine.ids.length, 129);
   // forward khatmas are unchanged
   assert.equal(k.pageToDone(5, 7), 3);
   assert.equal(k.doneToPage(5, 3), 7);
+});
+
+test('khatma surah page tables match the surah data file', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  assert.deepEqual([...k.KHATMA_SURAH_PAGES.first], [...SURAH_START_PAGES]);
+  for (let s = 1; s <= 114; s += 1) {
+    assert.equal(k.KHATMA_SURAH_PAGES.last[s - 1], surahEndPage(s));
+  }
 });
 
 test('adhan photo groups: defaults, per-prayer images, reorder, add/remove, migration', async () => {
@@ -319,18 +366,6 @@ test('no day limit, a share under one page, and marking by ayah', async () => {
   const id = list.items[0].id;
   list = k.replaceKhatmaInList(list, id, mid.khatma, long);
   assert.equal(k.undoKhatmaMark(list, id).items[0].khatma.done, 0);
-  // reverse khatmas count by ayah too
-  const rev = k.startKhatma('2026-01-01', 30, { startPage: 480, endPage: 1, reverse: true });
-  // pages go down, ayahs inside a page go forward: 41:5 is 5 of 11 ayahs of page 477 (the 4th page from 480)
-  const revAyah = k.markReached(rev, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 5 });
-  assert.equal(revAyah.kind, 'advanced');
-  assert.ok(Math.abs(revAyah.khatma.done - (3 + 5 / 11)) < 0.001);
-  const revNext = k.markReached(revAyah.khatma, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 8 });
-  assert.ok(revNext.khatma.done > revAyah.khatma.done && revNext.khatma.done < 4);
-  assert.equal(k.markReached(revAyah.khatma, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 2 }).reason, 'earlier');
-  assert.equal(k.khatmaStatus(revAyah.khatma, '2026-01-01').reachedPage, 477);
-  assert.equal(k.khatmaStatus(revAyah.khatma, '2026-01-01').nextPage, 477);
-  assert.equal(k.markReached(rev, 470, '2026-01-01', { surahNumber: 41, ayahNumber: 3 }).khatma.done, 11);
   // a daily share of a page or more is still a whole number of pages
   assert.equal(k.khatmaStatus(k.startKhatma('2026-01-01', 30), '2026-01-01').perDay, 21);
   assert.equal(k.khatmaStatus(k.startKhatma('2026-01-01', 365), '2026-01-01').perDay, 2);
