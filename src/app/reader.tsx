@@ -804,8 +804,10 @@ export default function ReaderScreen() {
     }
     queryClient.setQueryData(['khatmas'], result.list);
     if (result.kind === 'unchanged') {
-      return result.reason === 'outside'
-        ? 'الصفحة دي برّه نطاق الختمة.'
+      return result.reason === 'needs-ayah'
+        ? 'الختمة العكسية بتتحسب بالآية: اضغط على الآية اللي وقفت عندها وبعدين "وصلت هنا".'
+        : result.reason === 'outside'
+        ? 'الصفحة أو الآية دي برّه نطاق الختمة.'
         : result.reason === 'same'
           ? 'الصفحة دي متسجلة بالفعل.'
           : 'وصلت لصفحة أبعد من دي بالفعل.';
