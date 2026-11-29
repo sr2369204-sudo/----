@@ -41,10 +41,11 @@ import {
   type KhatmaKind,
 } from '@/features/khatma/services/khatma';
 import {
+  dailyShareParts,
   dayMonthLabel,
   formatPagesAr,
   khatmaRangeLabel,
-  perDayLabel,
+  perDayParts,
   surahLabel,
   weekdayName,
 } from '@/features/khatma/utils/khatma-labels';
@@ -161,7 +162,7 @@ export default function KhatmaScreen() {
   };
 
   const plannedTotal = range ? khatmaTotal(range) : 0;
-  const plannedPerDay = range ? Math.ceil(plannedTotal / days) : 0;
+  const plannedShare = range ? dailyShareParts(plannedTotal, days) : null;
 
   const persist = useCallback(
     async (next: KhatmaList) => {
@@ -583,8 +584,8 @@ export default function KhatmaScreen() {
                   </View>
                   <View style={styles.summaryDivider} />
                   <View style={styles.summaryStat}>
-                    <Text style={styles.summaryNumber}>{toArabicNumbers(plannedPerDay)}</Text>
-                    <Text style={styles.summaryLabel}>صفحة كل يوم</Text>
+                    <Text style={styles.summaryNumber}>{plannedShare?.value}</Text>
+                    <Text style={styles.summaryLabel}>{plannedShare?.unit}</Text>
                   </View>
                 </View>
               ) : (
@@ -629,7 +630,8 @@ export default function KhatmaScreen() {
               <Tile
                 icon="today-outline"
                 label="ورد اليوم"
-                value={perDayLabel(status.perDay)}
+                value={perDayParts(status.perDay).main}
+                sub={perDayParts(status.perDay).sub}
               />
               <Tile
                 icon="checkmark-done-outline"
@@ -807,16 +809,19 @@ function Tile({
   icon,
   label,
   value,
+  sub = null,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   value: string;
+  sub?: string | null;
 }) {
   const colors = useTheme();
   return (
     <View style={[styles.tile, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       <Ionicons name={icon} size={18} color={KHATMA_GOLD} />
       <Text style={[styles.statValue, { color: colors.text }]}>{value}</Text>
+      {sub ? <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{sub}</Text> : null}
       <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{label}</Text>
     </View>
   );

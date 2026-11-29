@@ -13,7 +13,7 @@ import {
   KhatmaPercentRing,
 } from '@/features/khatma/components/khatma-ring';
 import { KHATMA_KIND_TEXT, khatmaStatus, type Khatma } from '@/features/khatma/services/khatma';
-import { formatPagesAr, khatmaRangeLabel, perDayLabel, surahLabel } from '@/features/khatma/utils/khatma-labels';
+import { formatPagesAr, khatmaRangeLabel, perDayParts, surahLabel } from '@/features/khatma/utils/khatma-labels';
 
 type Props = {
   khatma: Khatma | null;
@@ -76,7 +76,7 @@ export function KhatmaHomeCard({ khatma, loading, count = 0, today }: Props) {
                   ? 'ما شاء الله، ختمت'
                   : status.todayLeft === 0
                     ? 'ما شاء الله، أتممت ورد اليوم'
-                    : `ورد اليوم: باقي ${formatPagesAr(status.todayLeft)} من ${perDayLabel(status.perDay)}`}
+                    : `ورد اليوم: باقي ${formatPagesAr(status.todayLeft)} من ${perDayParts(status.perDay).main}`}
               </Text>
             </View>
           </>
