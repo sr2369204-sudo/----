@@ -52,8 +52,13 @@ export type Khatma = {
   targetDays: number;
   /** Mushaf page where the khatma starts, e.g. 2 for Al-Baqarah. It wraps past page 604 back to 1. */
   startPage: number;
-  /** Last Mushaf page of the khatma. 604 for a full khatma. */
+  /** Last Mushaf page of the khatma. 604 for a full khatma (1 for a reversed one). */
   endPage: number;
+  /**
+   * True when the khatma goes backwards, e.g. memorising from Fussilat down to Al-Fatiha.
+   * Then `startPage` is the highest page, pages count down, and it wraps from 1 to 604.
+   */
+  reverse?: boolean;
   /** Pages done so far counted from `startPage`, 0..total. */
   done: number;
   /** Day the `todayBase` below belongs to. */
@@ -123,24 +128,26 @@ export function daysBetween(from: string, to: string): number {
 }
 
 /** How many pages are done once `page` is reached, counting from `startPage` and wrapping. */
-export function pageToDone(startPage: number, page: number): number {
-  return ((((page - startPage) % MUSHAF_PAGES) + MUSHAF_PAGES) % MUSHAF_PAGES) + 1;
+export function pageToDone(startPage: number, page: number, reverse = false): number {
+  const gap = reverse ? startPage - page : page - startPage;
+  return (((gap % MUSHAF_PAGES) + MUSHAF_PAGES) % MUSHAF_PAGES) + 1;
 }
 
 /** The Mushaf page that is `done` pages after the start (done >= 1). */
-export function doneToPage(startPage: number, done: number): number {
-  return ((startPage - 1 + done - 1) % MUSHAF_PAGES) + 1;
+export function doneToPage(startPage: number, done: number, reverse = false): number {
+  const index = reverse ? startPage - 1 - (done - 1) : startPage - 1 + done - 1;
+  return ((((index % MUSHAF_PAGES) + MUSHAF_PAGES) % MUSHAF_PAGES)) + 1;
 }
 
 /** True when `page` is already inside the part of the khatma that is done. */
 export function khatmaCoversPage(khatma: Khatma, page: number): boolean {
-  const target = pageToDone(khatma.startPage, page);
+  const target = pageToDone(khatma.startPage, page, khatma.reverse);
   return target <= khatmaTotal(khatma) && khatma.done >= target;
 }
 
 /** Pages in the khatma. A range that ends before it starts wraps past page 604. */
-export function khatmaTotal(khatma: Pick<Khatma, 'startPage' | 'endPage'>): number {
-  return pageToDone(khatma.startPage, khatma.endPage);
+export function khatmaTotal(khatma: Pick<Khatma, 'startPage' | 'endPage' | 'reverse'>): number {
+  return pageToDone(khatma.startPage, khatma.endPage, khatma.reverse);
 }
 
 /** Page where each juz (1..30) starts on the Madani Mushaf. Some juz begin mid-page (7, 11, 26); the page they begin on is listed. */
@@ -201,6 +208,7 @@ export function startKhatma(
   targetDays: number,
   options: {
     kind?: KhatmaKind;
+    reverse?: boolean;
     startPage?: number;
     endPage?: number;
     done?: number;
@@ -209,9 +217,11 @@ export function startKhatma(
 ): Khatma {
   const startPage = clampPage(options.startPage ?? 1);
   const endPage = clampPage(options.endPage ?? MUSHAF_PAGES);
-  const done = Math.min(clampDone(options.done ?? 0), khatmaTotal({ startPage, endPage }));
+  const reverse = options.reverse === true;
+  const done = Math.min(clampDone(options.done ?? 0), khatmaTotal({ startPage, endPage, reverse }));
   return {
     kind: options.kind ?? 'reading',
+    ...(reverse ? { reverse } : {}),
     startDate: today,
     targetDays: Math.max(1, Math.min(365, Math.round(targetDays))),
     startPage,
@@ -239,10 +249,12 @@ export function parseKhatma(value: string | null): Khatma | null {
     const kind: KhatmaKind = p.kind === 'memorization' || p.kind === 'review' ? p.kind : 'reading';
     const startPage = Number.isInteger(p.startPage) ? clampPage(p.startPage as number) : 1;
     const endPage = Number.isInteger(p.endPage) ? clampPage(p.endPage as number) : MUSHAF_PAGES;
-    const total = khatmaTotal({ startPage, endPage });
+    const reverse = p.reverse === true;
+    const total = khatmaTotal({ startPage, endPage, reverse });
     const done = Math.min(Number.isInteger(rawDone) ? clampDone(rawDone as number) : 0, total);
     return {
       kind,
+      ...(reverse ? { reverse } : {}),
       startDate: p.startDate,
       targetDays: p.targetDays as number,
       startPage,
@@ -291,7 +303,7 @@ export function markReached(
   ayah: KhatmaAyah | null = null,
 ): ReachResult {
   const rolled = rollDay(khatma, today);
-  const target = pageToDone(rolled.startPage, clampPage(pageNumber));
+  const target = pageToDone(rolled.startPage, clampPage(pageNumber), rolled.reverse);
   if (target > khatmaTotal(rolled)) {
     return { kind: 'unchanged', khatma: rolled, reason: 'outside' };
   }
@@ -367,10 +379,10 @@ export function khatmaStatus(khatma: Khatma, today: string): KhatmaStatus {
     streak,
     projectedFinish,
     onPace: projectedFinish !== null && projectedFinish <= goalDay,
-    juz: done > 0 ? juzOfPage(doneToPage(rolled.startPage, done)) : null,
+    juz: done > 0 ? juzOfPage(doneToPage(rolled.startPage, done, rolled.reverse)) : null,
     finished: remaining === 0,
-    nextPage: doneToPage(rolled.startPage, Math.min(total, done + 1)),
-    reachedPage: done > 0 ? doneToPage(rolled.startPage, done) : null,
+    nextPage: doneToPage(rolled.startPage, Math.min(total, done + 1), rolled.reverse),
+    reachedPage: done > 0 ? doneToPage(rolled.startPage, done, rolled.reverse) : null,
   };
 }
 
@@ -451,7 +463,7 @@ export function replaceKhatmaInList(list: KhatmaList, id: string, khatma: Khatma
 
 /** True when `page` lies inside the khatma's page range (done or not yet done). */
 export function khatmaRangeHasPage(khatma: Khatma, page: number): boolean {
-  return pageToDone(khatma.startPage, page) <= khatmaTotal(khatma);
+  return pageToDone(khatma.startPage, page, khatma.reverse) <= khatmaTotal(khatma);
 }
 
 /** Takes back the last "reached here" mark of one khatma. Returns the list unchanged when there is nothing to undo. */
@@ -533,6 +545,7 @@ export function restartKhatma(khatma: Khatma, today: string): Khatma {
   const finished = khatma.done >= khatmaTotal(khatma) ? 1 : 0;
   return startKhatma(today, khatma.targetDays, {
     kind: khatma.kind,
+    reverse: khatma.reverse,
     startPage: khatma.startPage,
     endPage: khatma.endPage,
     completed: khatma.completed + finished,
