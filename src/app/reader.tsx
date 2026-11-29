@@ -10,6 +10,7 @@ import {
 } from '@/features/khatma/components/khatma-reached-toast';
 import {
   khatmaCoversPage,
+  khatmaHasanat,
   khatmaRangeHasPage,
   undoKhatmaMarkSaved,
   khatmaStatus,
@@ -816,6 +817,7 @@ export default function ReaderScreen() {
       kind: result.khatma.kind,
       todayDone: status.todayDone,
       perDay: status.perDay,
+      hasanat: khatmaHasanat(result.khatma),
     });
     // Hide the word/ayah options so only the celebration shows.
     useReaderSelectionStore.getState().clearSelection();

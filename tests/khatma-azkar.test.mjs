@@ -377,3 +377,37 @@ test('a daily share under a page is shown as ayahs, never rounded up to a page',
   assert.equal(k.ayahsForPages(0.001), 1);
   assert.equal(k.ayahsForPages(0.5), 5);
 });
+
+test('hasanat: letters per ayah, ten per letter, Instagram-style counts', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  // whole mushaf: about 334 thousand letters
+  const full = k.startKhatma('2026-01-01', 30, { done: 604 });
+  const letters = k.khatmaLetters(full);
+  assert.ok(letters > 320_000 && letters < 345_000, String(letters));
+  assert.equal(k.khatmaHasanat(full), letters * 10);
+  // nothing read, nothing counted; page 1 only is the Fatiha (about 140 letters)
+  assert.equal(k.khatmaLetters(k.startKhatma('2026-01-01', 30)), 0);
+  const first = k.khatmaLetters(k.startKhatma('2026-01-01', 30, { done: 1 }));
+  assert.ok(first > 120 && first < 160, String(first));
+  // part of a page counts part of its letters; more done never means fewer letters
+  const part = k.markReached(k.startKhatma('2026-01-01', 30), 2, '2026-01-01', { surahNumber: 2, ayahNumber: 3 }).khatma;
+  const a = k.khatmaLetters(part);
+  assert.ok(a > first && a < k.khatmaLetters(k.startKhatma('2026-01-01', 30, { done: 2 })));
+  // a khatma that starts mid-mushaf counts from its own start
+  assert.ok(k.khatmaLetters(k.startKhatma('2026-01-01', 30, { startPage: 604, endPage: 1, done: 2 })) > 0);
+  // reverse khatma: Fussilat finished = the letters of surah 41 and nothing else
+  const rev = k.startKhatma('2026-01-01', 30, { startPage: 482, endPage: 1, reverse: true });
+  const done41 = k.markReached(rev, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 54 }).khatma;
+  const l41 = k.khatmaLetters(done41);
+  assert.ok(l41 > 3000 && l41 < 4500, String(l41));
+  // counts
+  assert.deepEqual(k.abbreviateCount(850), { value: 850, unit: '' });
+  assert.deepEqual(k.abbreviateCount(2000), { value: 2, unit: 'ألف' });
+  assert.deepEqual(k.abbreviateCount(2599), { value: 2.5, unit: 'ألف' });
+  assert.deepEqual(k.abbreviateCount(10_000), { value: 10, unit: 'ألف' });
+  assert.deepEqual(k.abbreviateCount(900_000), { value: 900, unit: 'ألف' });
+  assert.deepEqual(k.abbreviateCount(999_999), { value: 999, unit: 'ألف' });
+  assert.deepEqual(k.abbreviateCount(1_000_000), { value: 1, unit: 'مليون' });
+  assert.deepEqual(k.abbreviateCount(1_670_000), { value: 1.6, unit: 'مليون' });
+  assert.deepEqual(k.abbreviateCount(12_300_000), { value: 12, unit: 'مليون' });
+});

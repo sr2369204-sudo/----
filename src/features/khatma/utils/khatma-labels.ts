@@ -1,6 +1,6 @@
 import { toArabicNumbers } from '@/features/home/utils/format';
 import { SURAH_END_PAGES, SURAH_START_PAGES } from '@/features/khatma/data/surah-start-pages';
-import { ayahsForPages, khatmaTotal, MUSHAF_PAGES, roundPagesForDisplay, type Khatma } from '@/features/khatma/services/khatma';
+import { abbreviateCount, ayahsForPages, khatmaTotal, MUSHAF_PAGES, roundPagesForDisplay, type Khatma } from '@/features/khatma/services/khatma';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
 
 function surahName(number: number): string {
@@ -99,4 +99,13 @@ export function perDayLabel(perDay: number): string {
   const ayahText = ayahs === 1 ? 'آية' : ayahs <= 10 ? `${toArabicNumbers(ayahs)} آيات` : `${toArabicNumbers(ayahs)} آية`;
   const everyDays = Math.round(1 / perDay);
   return everyDays >= 2 ? `حوالي ${ayahText} (صفحة كل ${toArabicNumbers(everyDays)} أيام)` : `حوالي ${ayahText}`;
+}
+
+/** "٨٥٠ حسنة", "٢ ألف حسنة", "١٫٦ مليون حسنة". */
+export function hasanatLabel(count: number): string {
+  const { value, unit } = abbreviateCount(count);
+  const digits = String(value)
+    .replace(/[0-9]/g, (digit) => '٠١٢٣٤٥٦٧٨٩'[Number(digit)])
+    .replace('.', '٫');
+  return unit ? `${digits} ${unit} حسنة` : `${digits} حسنة`;
 }
