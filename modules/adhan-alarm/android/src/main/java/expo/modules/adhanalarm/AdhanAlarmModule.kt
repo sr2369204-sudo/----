@@ -80,6 +80,22 @@ class AdhanAlarmModule : Module() {
       true
     }
 
+    Function("setImmersive") { enable: Boolean ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        false
+      } else {
+        activity.runOnUiThread {
+          try {
+            Immersive.apply(activity, enable)
+          } catch (e: Throwable) {
+            // The navigation bar simply stays as it is.
+          }
+        }
+        true
+      }
+    }
+
     Function("status") {
       val ctx = context
       if (ctx == null) "" else AdhanScheduler.status(ctx)

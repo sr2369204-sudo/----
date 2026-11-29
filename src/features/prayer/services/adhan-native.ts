@@ -12,6 +12,7 @@ type NativeAdhan = {
   adhanPlayback(): string;
   stopAdhan(): boolean;
   recordScreen(via: string, prayer: string): boolean;
+  setImmersive(enable: boolean): boolean;
 };
 
 export type NativeAdhanItem = {
@@ -159,5 +160,14 @@ export function recordNativeAdhanScreen(via: string, prayer: string): void {
     native?.recordScreen(via, prayer);
   } catch {
     // Diagnostics only.
+  }
+}
+
+/** Hides (or shows) the Android navigation bar; false when the build has no native module. */
+export function setNativeImmersive(enable: boolean): boolean {
+  try {
+    return native?.setImmersive(enable) === true;
+  } catch {
+    return false;
   }
 }
