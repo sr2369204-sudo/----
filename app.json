@@ -2,7 +2,7 @@
   "expo": {
     "name": "المصحف الشريف",
     "slug": "mushaf",
-    "version": "1.0.2",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "mushaf",
@@ -25,7 +25,13 @@
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.MODIFY_AUDIO_SETTINGS",
-        "android.permission.REQUEST_INSTALL_PACKAGES"
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.USE_FULL_SCREEN_INTENT",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.WAKE_LOCK",
+        "android.permission.ACCESS_COARSE_LOCATION"
       ],
       "package": "com.mohamedsaeed7.mushaf"
     },
@@ -55,7 +61,28 @@
           "recordAudioAndroid": true,
           "enableBackgroundPlayback": false
         }
-      ]
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#0E7A57",
+          "sounds": [
+            "./assets/adhan/adhan_calm.ogg",
+            "./assets/adhan/adhan_madinah.ogg",
+            "./assets/adhan/adhan_makkah.ogg",
+            "./assets/adhan/adhan_alafasy.ogg",
+            "./assets/adhan/adhan_fajr_alafasy.ogg"
+          ]
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "يستخدم التطبيق موقعك مرة واحدة لحساب مواقيت الصلاة على جهازك، ولا يُرسل لأي جهة."
+        }
+      ],
+      "./plugins/with-adhan-activity.js"
     ],
     "experiments": {
       "typedRoutes": true,
@@ -70,7 +97,12 @@
         "معنى الكلمة في ورقة صغيرة، ومعنى لكل كلمة في القرآن من مركز تفسير للدراسات القرآنية، وتتنقل بين الكلمات باللمس.",
         "إصلاح المشغل: ضغطة واحدة تخفي المشغل وشريط الأزرار معًا، والضغط المطوّل ما يظهر الشريط.",
         "تتبع الآية أثناء التلاوة مع 20 قارئًا جديدًا وياسر الدوسري وإبراهيم الدوسري وبندر بليلة.",
-        "شاشتا المواقيت والمناسبات بتصميم جديد زجاجي هادئ، فاتح وداكن، وعدّاد دائري للصلاة القادمة والمناسبة القادمة."
+        "شاشتا المواقيت والمناسبات بتصميم جديد زجاجي هادئ، فاتح وداكن، وعدّاد دائري للصلاة القادمة والمناسبة القادمة.",
+        "أذان بصوت كامل يعمل والشاشة مقفولة، مع شاشة أذان بالآيات والصور، واختيار المؤذن.",
+        "أذان خاص بالفجر بصوت مشاري العفاسي فيه «الصلاة خير من النوم».",
+        "شريط في الإشعارات بالصلاة القادمة والوقت من آخر صلاة والتاريخ الهجري.",
+        "إخفاء شريط التنقل في أندرويد، ويظهر بسحبة من أسفل الشاشة.",
+        "المواقيت: صندوق الصلاة القادمة مع الوقت منذ الصلاة السابقة، والمناسبات برقم كبير وشريط تقدم."
       ],
       "eas": {
         "projectId": "a06ed7ab-9c05-41a7-9833-492a0821f2dd"

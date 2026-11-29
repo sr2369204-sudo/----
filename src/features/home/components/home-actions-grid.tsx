@@ -60,8 +60,8 @@ export function HomeActionsGrid({ savedWordsCount }: { savedWordsCount?: number 
     },
     {
       id: 'prayer-times',
-      label: 'المواقيت',
-      sublabel: 'الصلاة',
+      label: 'الصلاة',
+      sublabel: 'المواقيت',
       icon: 'time',
       color: '#3E7C59',
       href: '/prayer-times',

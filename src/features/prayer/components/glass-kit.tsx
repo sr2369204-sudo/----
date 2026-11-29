@@ -130,7 +130,7 @@ export function GlassCard({
 
 /**
  * Countdown / next-occasion box: gradient glass, gold hairline, a very faint
- * round pattern. Children are laid out by the caller.
+ * round pattern. Children are stacked in a column; the caller lays them out.
  */
 export function HeroBox({
   palette,
@@ -170,5 +170,5 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   heroPattern: { ...(StyleSheet.absoluteFill as object), alignItems: 'center', justifyContent: 'center' },
-  heroBody: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
+  heroBody: { flex: 1, paddingHorizontal: 14, paddingBottom: 12 },
 });

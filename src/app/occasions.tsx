@@ -1,12 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, Link } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useMemo } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
 import { toArabicNumbers } from '@/features/home/utils/format';
-import { KhatmaRing } from '@/features/khatma/components/khatma-ring';
 import {
   GlassBackground,
   GlassCard,
@@ -50,6 +49,8 @@ function daysUntil(target: Date, today: Date): number {
   return Math.round((b - a) / 86_400_000);
 }
 
+const SEGMENTS = 20;
+
 type OccasionEntry = {
   id: string;
   name: string;
@@ -90,7 +91,7 @@ export default function OccasionsScreen() {
     const gap = previous ? daysUntil(next.date, previous.date) : 120;
     return Math.min(1, Math.max(0.04, 1 - next.days / Math.max(gap, 1)));
   }, [next, previous]);
-  const [ringProgress] = useState(() => new Animated.Value(ringFraction));
+  const filled = Math.round(ringFraction * SEGMENTS);
   const rest = entries.filter((entry) => entry.id !== next?.id);
 
   return (
@@ -119,26 +120,40 @@ export default function OccasionsScreen() {
           <View style={styles.gap} />
 
           {next ? (
-            <HeroBox palette={glass} height={190}>
-              <KhatmaRing
-                progress={ringProgress}
-                size={150}
-                thickness={8}
-                trackColor={glass.ringTrack}
-                color={glass.ringColor}
-              >
-                <Text style={[styles.ringNumber, { color: glass.heroText }]}>
-                  {next.days === 0 ? 'اليوم' : toArabicNumbers(next.days)}
+            <HeroBox palette={glass} height={176}>
+              <View style={styles.heroRow}>
+                <View style={styles.heroText}>
+                  <Text style={[styles.heroLabel, { color: glass.heroSub }]}>المناسبة القادمة</Text>
+                  <Text style={[styles.heroName, { color: glass.heroText }]}>{next.name}</Text>
+                  <Text style={[styles.heroDate, { color: glass.heroText }]}>
+                    {next.hijriLabel} · {formatGregorian(next.date)}
+                  </Text>
+                </View>
+                <View style={styles.heroNumber}>
+                  <Text style={[styles.bigNumber, { color: glass.heroText }]}>
+                    {next.days === 0 ? 'اليوم' : toArabicNumbers(next.days)}
+                  </Text>
+                  {next.days === 0 ? null : (
+                    <Text style={[styles.bigUnit, { color: glass.heroSub }]}>يوم متبقٍ</Text>
+                  )}
+                </View>
+              </View>
+              <View style={styles.segments}>
+                {Array.from({ length: SEGMENTS }, (_, index) => (
+                  <View
+                    key={index}
+                    style={[
+                      styles.segment,
+                      { backgroundColor: index < filled ? glass.ringColor : glass.ringTrack },
+                    ]}
+                  />
+                ))}
+              </View>
+              <View style={styles.segmentLabels}>
+                <Text style={[styles.segmentLabel, { color: glass.heroText }]}>
+                  {previous ? previous.hijriLabel : ''}
                 </Text>
-                {next.days === 0 ? null : (
-                  <Text style={[styles.ringUnit, { color: glass.heroSub }]}>يوم</Text>
-                )}
-              </KhatmaRing>
-              <View style={styles.heroText}>
-                <Text style={[styles.heroLabel, { color: glass.heroSub }]}>المناسبة القادمة</Text>
-                <Text style={[styles.heroName, { color: glass.heroText }]}>{next.name}</Text>
-                <Text style={[styles.heroDate, { color: glass.heroText }]}>{next.hijriLabel}</Text>
-                <Text style={[styles.heroDate, { color: glass.heroText }]}>{formatGregorian(next.date)}</Text>
+                <Text style={[styles.segmentLabel, { color: glass.heroText }]}>{next.hijriLabel}</Text>
               </View>
             </HeroBox>
           ) : null}
@@ -149,28 +164,18 @@ export default function OccasionsScreen() {
               palette={glass}
               style={[styles.card, entry.passed && styles.cardPassed]}
             >
-              <View style={[styles.dayChip, { backgroundColor: glass.chip, borderColor: glass.cardBorder }]}>
-                {entry.passed ? (
-                  <>
-                    <Text style={[styles.chipDash, { color: glass.textSecondary }]}>—</Text>
-                    <Text style={[styles.chipUnit, { color: glass.textSecondary }]}>مرّت</Text>
-                  </>
-                ) : (
-                  <>
-                    <Text style={[styles.chipNumber, { color: glass.primary }]}>
-                      {toArabicNumbers(entry.days)}
-                    </Text>
-                    <Text style={[styles.chipUnit, { color: glass.textSecondary }]}>
-                      {entry.days === 0 ? 'اليوم' : 'يوم'}
-                    </Text>
-                  </>
-                )}
-              </View>
+              <View style={[styles.edge, { backgroundColor: glass.primary }]} />
               <View style={styles.cardText}>
                 <Text style={[styles.name, { color: glass.text }]}>{entry.name}</Text>
-                <Text style={[styles.hijri, { color: glass.gold }]}>{entry.hijriLabel}</Text>
                 <Text style={[styles.date, { color: glass.textSecondary }]}>
+                  <Text style={{ color: glass.gold }}>{entry.hijriLabel}</Text>
+                  {' · '}
                   {formatGregorian(entry.date)}
+                </Text>
+              </View>
+              <View style={[styles.pill, { backgroundColor: glass.chip, borderColor: glass.cardBorder }]}>
+                <Text style={[styles.pillText, { color: entry.passed ? glass.textSecondary : glass.primary }]}>
+                  {entry.passed ? 'مرّت' : entry.days === 0 ? 'اليوم' : `${toArabicNumbers(entry.days)} يوم`}
                 </Text>
               </View>
             </GlassCard>
@@ -201,7 +206,7 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   gap: { height: Spacing.three },
   topRow: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: Spacing.three,
     paddingHorizontal: Spacing.three,
@@ -217,38 +222,47 @@ const styles = StyleSheet.create({
   titleGroup: { flex: 1 },
   title: { fontSize: TypeScale.hero + 5, fontWeight: '700', textAlign: 'right' },
   caption: { fontSize: TypeScale.label, textAlign: 'right', marginTop: 2 },
-  ringNumber: { fontSize: 38, fontWeight: '800', fontVariant: ['tabular-nums'], lineHeight: 44 },
-  ringUnit: { fontSize: TypeScale.label },
-  heroText: { flex: 1, paddingHorizontal: Spacing.three },
-  heroLabel: { fontSize: TypeScale.label, textAlign: 'right' },
-  heroName: { fontSize: TypeScale.display + 2, fontWeight: '700', textAlign: 'right', marginVertical: 2 },
-  heroDate: { fontSize: TypeScale.label, textAlign: 'right', opacity: 0.9, marginTop: 2 },
+  heroRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    paddingTop: Spacing.three,
+  },
+  heroText: { flex: 1, alignItems: 'flex-end' },
+  heroLabel: { fontSize: TypeScale.caption },
+  heroName: { fontSize: TypeScale.display + 2, fontWeight: '800', marginVertical: 2, textAlign: 'right' },
+  heroDate: { fontSize: TypeScale.label, opacity: 0.9, textAlign: 'right' },
+  heroNumber: { alignItems: 'center', marginRight: Spacing.two },
+  bigNumber: { fontSize: 64, fontWeight: '800', lineHeight: 72, fontVariant: ['tabular-nums'] },
+  bigUnit: { fontSize: TypeScale.label },
+  segments: { flexDirection: 'row-reverse', gap: 3, marginTop: Spacing.three - 2 },
+  segment: { flex: 1, height: 6, borderRadius: 3 },
+  segmentLabels: { flexDirection: 'row-reverse', justifyContent: 'space-between', marginTop: 6 },
+  segmentLabel: { fontSize: TypeScale.micro, opacity: 0.8 },
   card: {
     marginHorizontal: Spacing.three,
-    marginBottom: Spacing.two,
-    minHeight: 80,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 2,
-    flexDirection: 'row',
+    marginBottom: Spacing.two + 1,
+    minHeight: 70,
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: Spacing.three - 2,
+    overflow: 'hidden',
+    paddingRight: 0,
+    paddingLeft: Spacing.three - 2,
   },
   cardPassed: { opacity: 0.5 },
-  dayChip: {
-    width: 52,
-    height: 52,
-    borderRadius: Radius.md + 2,
+  edge: { alignSelf: 'stretch', width: 5, opacity: 0.8 },
+  cardText: { flex: 1, paddingVertical: Spacing.two + 2 },
+  name: { fontSize: TypeScale.title, fontWeight: '700', textAlign: 'right' },
+  date: { fontSize: TypeScale.caption, marginTop: 2, textAlign: 'right' },
+  pill: {
+    borderRadius: Radius.pill,
     borderWidth: 1,
-    alignItems: 'center',
+    paddingHorizontal: Spacing.three - 4,
+    minHeight: 34,
     justifyContent: 'center',
   },
-  chipNumber: { fontSize: 19, fontWeight: '800', fontVariant: ['tabular-nums'], lineHeight: 22 },
-  chipDash: { fontSize: 18, fontWeight: '700', lineHeight: 22 },
-  chipUnit: { fontSize: TypeScale.micro },
-  cardText: { flex: 1 },
-  name: { fontSize: TypeScale.title, fontWeight: '700', textAlign: 'right' },
-  hijri: { fontSize: TypeScale.label, fontWeight: '600', marginTop: 2, textAlign: 'right' },
-  date: { fontSize: TypeScale.caption, marginTop: 2, textAlign: 'right' },
+  pillText: { fontSize: TypeScale.body, fontWeight: '700', fontVariant: ['tabular-nums'] },
   prayerLink: {
     marginHorizontal: Spacing.three,
     marginTop: Spacing.three,

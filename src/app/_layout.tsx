@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import {
+  AppState,
   I18nManager,
   Modal,
   Platform,
@@ -24,6 +25,8 @@ import { Colors } from '@/constants/theme';
 import { BrandIntro, IntroAnimationContext } from '@/components/brand-intro';
 import { LinearGradient } from '@/components/ui/optional-native-views';
 import { initializeDatabase } from '@/core/database/migrations';
+import { setNativeImmersive } from '@/features/prayer/services/adhan-native';
+import { AdhanBridge } from '@/features/prayer/components/adhan-bridge';
 import { OfflineLibrary } from '@/features/reader/services/offline-library';
 import { useOfflineDownloadStore } from '@/features/reader/state/offline-download-store';
 import {
@@ -94,6 +97,28 @@ function AppLayout() {
   }, []);
   const handleIntroFinished = useCallback(() => {
     setIntroFinished(true);
+  }, []);
+
+  // Hide the Android navigation bar; put it back each time the app returns to the front.
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return;
+    }
+    const hide = () => {
+      setNativeImmersive(true);
+    };
+    hide();
+    const timer = setTimeout(hide, 1500);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        hide();
+        setTimeout(hide, 800);
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
   }, []);
 
   useEffect(() => {
@@ -236,6 +261,7 @@ function AppLayout() {
       <IntroAnimationContext.Provider value={introFinished}>
         <StatusBar hidden />
         <Stack screenOptions={{ headerShown: false }} />
+        <AdhanBridge />
         <BrandIntro onReady={handleIntroReady} onFinished={handleIntroFinished} />
         <DownloadPromptModal
           visible={downloadPromptVisible}
