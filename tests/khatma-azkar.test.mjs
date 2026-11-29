@@ -238,3 +238,38 @@ test('reverse khatma: Fussilat down to Al-Fatiha, progress, range check, undo, w
   assert.equal(k.pageToDone(5, 7), 3);
   assert.equal(k.doneToPage(5, 3), 7);
 });
+
+test('adhan photo groups: defaults, per-prayer images, reorder, add/remove, migration', async () => {
+  const g = await import('../src/features/prayer/services/adhan-image-groups.ts');
+  const all = [...g.defaultImageGroups().imageGroups.flatMap((x) => x.images)];
+  let s = g.defaultImageGroups();
+  assert.deepEqual(g.imageIdsForPrayer(s, 'fajr', all).slice(0, 2), ['user_01', 'user_03']);
+  assert.equal(g.imageIdsForPrayer(s, 'asr', all)[0], 'user_02');
+  assert.equal(g.imageIdsForPrayer(s, null, all)[0], 'user_01');
+  s = g.moveImage(s, 'night', 'user_03', -1);
+  assert.deepEqual(g.imageIdsForPrayer(s, 'isha', all).slice(0, 2), ['user_03', 'user_01']);
+  assert.deepEqual(g.moveImage(s, 'night', 'user_03', -1).imageGroups[0].images, s.imageGroups[0].images);
+  s = g.assignPrayer(s, 'day', 'fajr');
+  assert.equal(g.groupOfPrayer(s, 'fajr'), 'day');
+  // a group never goes empty
+  let one = { ...s, imageGroups: [{ id: 'a', name: 'a', images: ['x'] }], prayerGroup: {} };
+  assert.deepEqual(g.toggleImage(one, 'a', 'x').imageGroups[0].images, ['x']);
+  assert.deepEqual(g.toggleImage(one, 'a', 'y').imageGroups[0].images, ['x', 'y']);
+  // new group copies the photos; removing moves its prayers to the first group
+  const added = g.addGroup(s, 'night', 5);
+  assert.equal(added.imageGroups.length, 3);
+  const withPrayer = g.assignPrayer(added, added.imageGroups[2].id, 'dhuhr');
+  assert.equal(g.groupOfPrayer(g.removeGroup(withPrayer, added.imageGroups[2].id), 'dhuhr'), 'night');
+  assert.equal(g.removeGroup(one, 'a').imageGroups.length, 1);
+  // old settings (hidden photos, no groups) migrate: hidden photos stay out
+  const migrated = g.parseImageGroups({ hiddenImages: ['user_01', 'haram'] }, all);
+  assert.equal(migrated.imageGroups[0].images.includes('user_01'), false);
+  assert.equal(migrated.imageGroups[1].images.includes('haram'), false);
+  assert.equal(migrated.prayerGroup.fajr, 'night');
+  // saved groups: unknown ids dropped, junk falls back to defaults
+  const kept = g.parseImageGroups({ imageGroups: [{ id: 'n', name: 'N', images: ['user_05', 'nope'] }], prayerGroup: { fajr: 'n', asr: 'zzz' } }, all);
+  assert.deepEqual(kept.imageGroups[0].images, ['user_05']);
+  assert.equal(kept.prayerGroup.fajr, 'n');
+  assert.equal(kept.prayerGroup.asr, undefined);
+  assert.equal(g.parseImageGroups({ imageGroups: [] }, all).imageGroups.length, 2);
+});

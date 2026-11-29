@@ -162,7 +162,7 @@ export function phraseIndexAt(starts: number[], seconds: number): number {
 
 export type AdhanImage = { id: string; place: string; source: number };
 
-/** Public-domain (CC0) photographs from Wikimedia Commons. */
+/** The first eight are public-domain (CC0) photographs from Wikimedia Commons; `user_*` are photos the user picked himself. */
 export const ADHAN_IMAGES: AdhanImage[] = [
   { id: 'haram', place: 'المسجد الحرام، مكة', source: require('../../../../assets/adhan/images/haram.jpg') },
   { id: 'nabawi_wide', place: 'المسجد النبوي، المدينة', source: require('../../../../assets/adhan/images/nabawi_wide.jpg') },
@@ -172,6 +172,20 @@ export const ADHAN_IMAGES: AdhanImage[] = [
   { id: 'aqsa_4', place: 'قبة الصخرة، القدس', source: require('../../../../assets/adhan/images/aqsa_4.jpg') },
   { id: 'aqsa_9', place: 'قبة الصخرة، القدس', source: require('../../../../assets/adhan/images/aqsa_9.jpg') },
   { id: 'aqsa_10', place: 'قبة الصخرة، القدس', source: require('../../../../assets/adhan/images/aqsa_10.jpg') },
+  { id: 'user_01', place: '', source: require('../../../../assets/adhan/images/user_01.jpg') },
+  { id: 'user_02', place: '', source: require('../../../../assets/adhan/images/user_02.jpg') },
+  { id: 'user_03', place: '', source: require('../../../../assets/adhan/images/user_03.jpg') },
+  { id: 'user_04', place: '', source: require('../../../../assets/adhan/images/user_04.jpg') },
+  { id: 'user_05', place: '', source: require('../../../../assets/adhan/images/user_05.jpg') },
+  { id: 'user_06', place: '', source: require('../../../../assets/adhan/images/user_06.jpg') },
+  { id: 'user_07', place: '', source: require('../../../../assets/adhan/images/user_07.jpg') },
+  { id: 'user_08', place: '', source: require('../../../../assets/adhan/images/user_08.jpg') },
+  { id: 'user_09', place: '', source: require('../../../../assets/adhan/images/user_09.jpg') },
+  { id: 'user_10', place: '', source: require('../../../../assets/adhan/images/user_10.jpg') },
+  { id: 'user_11', place: '', source: require('../../../../assets/adhan/images/user_11.jpg') },
+  { id: 'user_12', place: '', source: require('../../../../assets/adhan/images/user_12.jpg') },
+  { id: 'user_13', place: '', source: require('../../../../assets/adhan/images/user_13.jpg') },
+  { id: 'user_14', place: '', source: require('../../../../assets/adhan/images/user_14.jpg') },
 ];
 
 /** Display name of any voice, bundled or downloadable. */
