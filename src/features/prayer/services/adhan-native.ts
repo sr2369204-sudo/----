@@ -171,3 +171,17 @@ export function setNativeImmersive(enable: boolean): boolean {
     return false;
   }
 }
+
+/** Read only: is the background service playing the adhan right now, and for which prayer. */
+export function nativeAdhanPlaying(): { playing: boolean; prayer: string } | null {
+  try {
+    const raw = native?.adhanPlayback();
+    if (!raw) {
+      return null;
+    }
+    const state = JSON.parse(raw) as { playing: boolean; prayer: string };
+    return { playing: state.playing === true, prayer: state.prayer ?? '' };
+  } catch {
+    return null;
+  }
+}

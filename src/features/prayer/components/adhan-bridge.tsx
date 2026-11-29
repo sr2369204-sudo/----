@@ -1,9 +1,10 @@
 import * as Notifications from 'expo-notifications';
-import { router } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useRef } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
+import { nativeAdhanPlaying } from '@/features/prayer/services/adhan-native';
 import {
   configureNotificationHandler,
   syncAdhanNotifications,
@@ -34,6 +35,45 @@ export function AdhanBridge() {
   const database = useSQLiteContext();
   const lastResponse = Notifications.useLastNotificationResponse();
   const handled = useRef<string | null>(null);
+  const pathname = usePathname();
+  const pathRef = useRef(pathname);
+  useEffect(() => {
+    pathRef.current = pathname;
+  }, [pathname]);
+  const opened = useRef(false);
+
+  // The adhan is playing from the background service: whenever the app comes up
+  // (opened by the full-screen intent, by a tap or by hand), show the adhan
+  // screen even if the deep link was lost on the way.
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return;
+    }
+    const check = () => {
+      const state = nativeAdhanPlaying();
+      if (!state || !state.playing) {
+        opened.current = false;
+        return;
+      }
+      if (opened.current || pathRef.current === '/adhan') {
+        return;
+      }
+      opened.current = true;
+      router.push({ pathname: '/adhan', params: { prayer: state.prayer, via: 'auto' } });
+    };
+    const first = setTimeout(check, 1200);
+    const second = setTimeout(check, 3500);
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        setTimeout(check, 600);
+      }
+    });
+    return () => {
+      clearTimeout(first);
+      clearTimeout(second);
+      subscription.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === 'web') {
