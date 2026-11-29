@@ -3,7 +3,11 @@
  * them. Everything here is a real recording or a real photo; nothing is drawn.
  */
 
-export type MuezzinId = 'calm' | 'madinah' | 'makkah' | 'alafasy';
+import { DOWNLOADABLE_VOICES } from '@/features/prayer/data/adhan-voices';
+import { downloadedVoicePath } from '@/features/prayer/services/adhan-voice-files';
+
+/** A bundled voice (calm, madinah, makkah, alafasy) or a downloadable one (v01...). */
+export type MuezzinId = string;
 
 export type Muezzin = {
   id: MuezzinId;
@@ -92,8 +96,10 @@ export const FAJR_PHRASES: string[] = [
 
 export type AdhanVariant = {
   name: string;
-  audio: number;
+  audio: number | { uri: string };
   rawSound: string;
+  /** Plain path of a downloaded file the Android service can play; empty for bundled sounds. */
+  soundPath: string;
   phraseStarts: number[];
   phrases: string[];
 };
@@ -103,6 +109,7 @@ export const FAJR_ADHAN: AdhanVariant = {
   name: 'أذان الفجر، مشاري راشد العفاسي',
   audio: require('../../../../assets/adhan/adhan_fajr_alafasy.ogg'),
   rawSound: 'adhan_fajr_alafasy.ogg',
+  soundPath: '',
   phraseStarts: [1.3, 6.9, 24.9, 40.7, 60.1, 70.8, 94.6, 104.9, 130.3, 141.8, 165.9, 181.8, 202.6, 207.8],
   phrases: FAJR_PHRASES,
 };
@@ -112,11 +119,25 @@ export function adhanFor(muezzinId: string | null | undefined, prayer: string | 
   if (prayer === 'fajr') {
     return FAJR_ADHAN;
   }
+  const voice = DOWNLOADABLE_VOICES.find((entry) => entry.id === muezzinId);
+  const path = voice ? downloadedVoicePath(voice.id) : null;
+  if (voice && path) {
+    // Without a matching timing check the voice plays with no changing phrase text.
+    return {
+      name: voice.name,
+      audio: { uri: `file://${path}` },
+      rawSound: 'adhan_calm.ogg',
+      soundPath: path,
+      phraseStarts: voice.phraseStarts,
+      phrases: voice.phraseStarts.length === ADHAN_PHRASES.length ? ADHAN_PHRASES : [],
+    };
+  }
   const muezzin = muezzinById(muezzinId);
   return {
     name: muezzin.name,
     audio: muezzin.audio,
     rawSound: muezzin.rawSound,
+    soundPath: '',
     phraseStarts: muezzin.phraseStarts,
     phrases: ADHAN_PHRASES,
   };
@@ -152,3 +173,8 @@ export const ADHAN_IMAGES: AdhanImage[] = [
   { id: 'aqsa_9', place: 'قبة الصخرة، القدس', source: require('../../../../assets/adhan/images/aqsa_9.jpg') },
   { id: 'aqsa_10', place: 'قبة الصخرة، القدس', source: require('../../../../assets/adhan/images/aqsa_10.jpg') },
 ];
+
+/** Display name of any voice, bundled or downloadable. */
+export function voiceName(id: string | null | undefined): string {
+  return DOWNLOADABLE_VOICES.find((entry) => entry.id === id)?.name ?? muezzinById(id).name;
+}

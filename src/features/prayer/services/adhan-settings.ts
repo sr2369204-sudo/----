@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { DOWNLOADABLE_VOICES } from '@/features/prayer/data/adhan-voices';
 import {
   ADHAN_IMAGES,
   DEFAULT_MUEZZIN,
@@ -23,6 +24,12 @@ export type AdhanSettings = {
 
 const KEY = 'adhan.settings';
 
+function isKnownVoice(id: unknown): boolean {
+  return (
+    MUEZZINS.some((entry) => entry.id === id) || DOWNLOADABLE_VOICES.some((entry) => entry.id === id)
+  );
+}
+
 export const DEFAULT_ADHAN_SETTINGS: AdhanSettings = {
   enabled: false,
   muezzin: DEFAULT_MUEZZIN,
@@ -43,12 +50,12 @@ export async function loadAdhanSettings(database: SQLiteDatabase): Promise<Adhan
     const saved = JSON.parse(row.value) as Partial<AdhanSettings>;
     return {
       enabled: saved.enabled === true,
-      muezzin: MUEZZINS.some((entry) => entry.id === saved.muezzin)
+      muezzin: isKnownVoice(saved.muezzin)
         ? (saved.muezzin as MuezzinId)
         : DEFAULT_MUEZZIN,
       prayerMuezzin: Object.fromEntries(
         Object.entries(saved.prayerMuezzin ?? {}).filter(([prayer, id]) =>
-          (ADHAN_PRAYERS as readonly string[]).includes(prayer) && MUEZZINS.some((entry) => entry.id === id),
+          (ADHAN_PRAYERS as readonly string[]).includes(prayer) && isKnownVoice(id),
         ),
       ) as AdhanSettings['prayerMuezzin'],
       prayers: { ...DEFAULT_ADHAN_SETTINGS.prayers, ...(saved.prayers ?? {}) },

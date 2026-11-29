@@ -13,6 +13,7 @@ import {
   muezzinIdFor,
   loadAdhanSettings,
   type AdhanPrayerId,
+  type AdhanSettings,
 } from '@/features/prayer/services/adhan-settings';
 import { prayerTimesForDay } from '@/features/prayer/services/prayer-engine';
 import { syncPrayerBar } from '@/features/prayer/services/prayer-bar';
@@ -28,6 +29,15 @@ export const PRAYER_LABELS: Record<AdhanPrayerId, string> = {
 
 const ID_PREFIX = 'adhan-';
 const DAYS_AHEAD = 12;
+
+/** Downloaded voices have no channel sound of their own: they use the calm channel as backup. */
+function channelVoice(settings: AdhanSettings, prayer: string): string {
+  if (prayer === 'fajr') {
+    return 'fajr';
+  }
+  const id = muezzinIdFor(settings, prayer);
+  return MUEZZINS.some((entry) => entry.id === id) ? id : 'calm';
+}
 
 /** Android keeps a channel's sound once created, so each muezzin has its own channel. */
 function channelFor(muezzinId: string): string {
@@ -137,8 +147,9 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
     prayer,
     title: `حان الآن موعد أذان ${PRAYER_LABELS[prayer]}`,
     body: city.name,
-    channel: channelFor(prayer === 'fajr' ? 'fajr' : muezzinIdFor(settings, prayer)),
+    channel: channelFor(channelVoice(settings, prayer)),
     sound: adhanFor(muezzinIdFor(settings, prayer), prayer).rawSound,
+    soundPath: adhanFor(muezzinIdFor(settings, prayer), prayer).soundPath,
     at: at.getTime(),
   }));
   if (scheduleNativeAdhan(nativeItems)) {
@@ -160,7 +171,7 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: at,
-        channelId: channelFor(prayer === 'fajr' ? 'fajr' : muezzinIdFor(settings, prayer)),
+        channelId: channelFor(channelVoice(settings, prayer)),
       },
     });
     count += 1;

@@ -22,6 +22,8 @@ export type NativeAdhanItem = {
   body: string;
   channel: string;
   sound: string;
+  /** File of a downloaded voice; empty to use the bundled sound. Older builds ignore it. */
+  soundPath: string;
   at: number;
 };
 

@@ -33,6 +33,7 @@ class AdhanService : Service() {
   private var focus: AudioFocusRequest? = null
   private var prayer = ""
   private var sound = ""
+  private var soundPath = ""
   private val handler = Handler(Looper.getMainLooper())
 
   override fun onBind(intent: Intent?): IBinder? = null
@@ -44,6 +45,7 @@ class AdhanService : Service() {
     }
     prayer = intent.getStringExtra("prayer") ?: ""
     sound = intent.getStringExtra("sound") ?: "adhan_calm.ogg"
+    soundPath = intent.getStringExtra("soundPath") ?: ""
     val at = intent.getLongExtra("at", 0L)
     try {
       startInForeground(intent, at)
@@ -121,9 +123,13 @@ class AdhanService : Service() {
   }
 
   private fun play() {
+    // A downloaded voice plays from its file when it is there; otherwise the bundled sound.
+    val file = if (soundPath.isNotEmpty()) java.io.File(soundPath) else null
+    val useFile = file != null && file.isFile && file.length() > 0
     val name = sound.substringBeforeLast('.')
-    val id = resources.getIdentifier(name, "raw", packageName)
-    if (id == 0) throw IllegalStateException("raw resource not found: " + name)
+    val id = if (useFile) 0 else resources.getIdentifier(name, "raw", packageName)
+    if (!useFile && id == 0) throw IllegalStateException("raw resource not found: " + name)
+    if (useFile) sound = soundPath
     val attributes = AudioAttributes.Builder()
       .setUsage(AudioAttributes.USAGE_ALARM)
       .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -148,11 +154,15 @@ class AdhanService : Service() {
     }
     val mp = MediaPlayer()
     mp.setAudioAttributes(attributes)
-    val afd = resources.openRawResourceFd(id)
-    try {
-      mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-    } finally {
-      afd.close()
+    if (useFile) {
+      mp.setDataSource(soundPath)
+    } else {
+      val afd = resources.openRawResourceFd(id)
+      try {
+        mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+      } finally {
+        afd.close()
+      }
     }
     mp.setOnPreparedListener {
       try {
