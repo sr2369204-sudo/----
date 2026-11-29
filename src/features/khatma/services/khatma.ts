@@ -666,6 +666,19 @@ export function roundPagesForDisplay(value: number): number {
 /** Average ayahs per page, to say a part of a page as a number of ayahs. */
 export const AYAHS_PER_PAGE = 6236 / MUSHAF_PAGES;
 
+/** A part of a page as a word when it is close to a common fraction (ثلث، نص ...), else null. */
+export function fractionWord(pages: number): string | null {
+  const known: [number, string][] = [
+    [0.25, 'ربع'],
+    [1 / 3, 'ثلث'],
+    [0.5, 'نص'],
+    [2 / 3, 'ثلثين'],
+    [0.75, 'ثلاثة أرباع'],
+  ];
+  const hit = known.find(([value]) => Math.abs(value - pages) <= 0.04);
+  return hit ? hit[1] : null;
+}
+
 /** A part of a page as a number of ayahs, at least 1 (0.35 page is about 4 ayahs). */
 export function ayahsForPages(pages: number): number {
   return Math.max(1, Math.round(pages * AYAHS_PER_PAGE));

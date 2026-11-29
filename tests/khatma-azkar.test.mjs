@@ -411,3 +411,12 @@ test('hasanat: letters per ayah, ten per letter, Instagram-style counts', async 
   assert.deepEqual(k.abbreviateCount(1_670_000), { value: 1.6, unit: 'مليون' });
   assert.deepEqual(k.abbreviateCount(12_300_000), { value: 12, unit: 'مليون' });
 });
+
+test('fraction words for a part of a page', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  assert.equal(k.fractionWord(0.35), 'ثلث');
+  assert.equal(k.fractionWord(0.3), 'ثلث');
+  assert.equal(k.fractionWord(0.5), 'نص');
+  assert.equal(k.fractionWord(0.2), null);
+  assert.equal(k.fractionWord(0.43), null);
+});

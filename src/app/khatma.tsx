@@ -45,7 +45,7 @@ import {
   dayMonthLabel,
   formatPagesAr,
   khatmaRangeLabel,
-  perDayLabel,
+  perDayParts,
   surahLabel,
   weekdayName,
 } from '@/features/khatma/utils/khatma-labels';
@@ -630,7 +630,8 @@ export default function KhatmaScreen() {
               <Tile
                 icon="today-outline"
                 label="ورد اليوم"
-                value={perDayLabel(status.perDay)}
+                value={perDayParts(status.perDay).main}
+                sub={perDayParts(status.perDay).sub}
               />
               <Tile
                 icon="checkmark-done-outline"
@@ -808,16 +809,19 @@ function Tile({
   icon,
   label,
   value,
+  sub = null,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   value: string;
+  sub?: string | null;
 }) {
   const colors = useTheme();
   return (
     <View style={[styles.tile, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       <Ionicons name={icon} size={18} color={KHATMA_GOLD} />
       <Text style={[styles.statValue, { color: colors.text }]}>{value}</Text>
+      {sub ? <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{sub}</Text> : null}
       <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{label}</Text>
     </View>
   );

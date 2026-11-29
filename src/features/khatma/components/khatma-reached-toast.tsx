@@ -6,7 +6,7 @@ import { Radius, Spacing, TypeScale } from '@/constants/theme';
 import { toArabicNumbers } from '@/features/home/utils/format';
 import { KHATMA_GOLD, KHATMA_GOLD_LIGHT, KhatmaRing } from '@/features/khatma/components/khatma-ring';
 import { KHATMA_KIND_TEXT, type KhatmaKind } from '@/features/khatma/services/khatma';
-import { formatPagesAr, hasanatLabel, perDayLabel } from '@/features/khatma/utils/khatma-labels';
+import { formatPagesAr, hasanatLabel, perDayParts } from '@/features/khatma/utils/khatma-labels';
 
 export type KhatmaReachedEvent = {
   /** Changes on every mark so the same page can celebrate twice. */
@@ -288,8 +288,11 @@ export function KhatmaReachedToast({
               </KhatmaRing>
               <Text style={styles.ringTitle}>ورد النهارده</Text>
               <Text style={styles.ringCaption}>
-                {formatPagesAr(Math.min(event.todayDone, event.perDay))} من {perDayLabel(event.perDay)}
+                {formatPagesAr(Math.min(event.todayDone, event.perDay))} من {perDayParts(event.perDay).main}
               </Text>
+              {perDayParts(event.perDay).sub ? (
+                <Text style={styles.ringCaption}>{perDayParts(event.perDay).sub}</Text>
+              ) : null}
             </View>
           ) : null}
         </View>

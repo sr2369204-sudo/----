@@ -1,6 +1,6 @@
 import { toArabicNumbers } from '@/features/home/utils/format';
 import { SURAH_END_PAGES, SURAH_START_PAGES } from '@/features/khatma/data/surah-start-pages';
-import { abbreviateCount, ayahsForPages, khatmaTotal, MUSHAF_PAGES, roundPagesForDisplay, type Khatma } from '@/features/khatma/services/khatma';
+import { abbreviateCount, ayahsForPages, fractionWord, khatmaTotal, MUSHAF_PAGES, roundPagesForDisplay, type Khatma } from '@/features/khatma/services/khatma';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
 
 function surahName(number: number): string {
@@ -78,6 +78,24 @@ export function formatPagesAr(pages: number): string {
   return String(roundPagesForDisplay(pages))
     .replace(/[0-9]/g, (digit) => '٠١٢٣٤٥٦٧٨٩'[Number(digit)])
     .replace('.', '٫');
+}
+
+/**
+ * Today's portion in a few words. A page or more: "٣ صفحة". Under a page: the number of ayahs
+ * ("٤ آيات") and under it, when it fits, the part of a page ("≈ ثلث صفحة" or "≈ صفحة كل ٣ أيام").
+ */
+export function perDayParts(perDay: number): { main: string; sub: string | null } {
+  if (perDay >= 1) {
+    return { main: `${formatPagesAr(perDay)} صفحة`, sub: null };
+  }
+  const ayahs = ayahsForPages(perDay);
+  const main = ayahs === 1 ? 'آية' : ayahs <= 10 ? `${toArabicNumbers(ayahs)} آيات` : `${toArabicNumbers(ayahs)} آية`;
+  const word = fractionWord(perDay);
+  if (word) {
+    return { main, sub: `≈ ${word} صفحة` };
+  }
+  const everyDays = Math.round(1 / perDay);
+  return { main, sub: perDay < 0.25 && everyDays >= 2 ? `≈ صفحة كل ${toArabicNumbers(everyDays)} أيام` : null };
 }
 
 /** The daily share as a number and its unit, for the setup summary: 21 pages over 60 days gives ٤ and "آيات كل يوم". */
