@@ -566,13 +566,6 @@ export default function ReaderScreen() {
     stoppedAt: { surahNumber: number; ayahNumber: number } | null;
   } | null>(null);
   const [khatmaUndo, setKhatmaUndo] = useState<{ id: number; khatmaId: string; page: number } | null>(null);
-  useEffect(() => {
-    if (khatmaUndo === null) {
-      return;
-    }
-    const timer = setTimeout(() => setKhatmaUndo(null), 12_000);
-    return () => clearTimeout(timer);
-  }, [khatmaUndo]);
 
   const recitersQuery = useQuery({
     queryKey: ['quran', 'reciters'],
@@ -2253,42 +2246,24 @@ export default function ReaderScreen() {
           }
         }}
       />
-      {khatmaUndo && (
-        <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 90, alignItems: 'center', zIndex: 150, elevation: 20 }}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              const target = khatmaUndo;
-              setKhatmaUndo(null);
-              setKhatmaEvent(null);
-              void undoKhatmaMarkSaved(database, target.khatmaId).then((list) => {
-                queryClient.setQueryData(['khatmas'], list);
-              });
-            }}
-            style={{
-              flexDirection: 'row-reverse',
-              alignItems: 'center',
-              gap: 8,
-              backgroundColor: '#0B4F3B',
-              borderColor: 'rgba(216,181,109,0.75)',
-              borderWidth: 1,
-              borderRadius: 24,
-              paddingHorizontal: 16,
-              paddingVertical: 10,
-            }}
-          >
-            <Ionicons name="arrow-undo" size={16} color="#F3DDA6" />
-            <Text style={{ color: '#FFF9EA', fontWeight: '800' }}>
-              تراجع عن تسجيل صفحة {toArabicNumbers(khatmaUndo.page)}
-            </Text>
-          </Pressable>
-        </View>
-      )}
       {khatmaEvent && (
         <KhatmaReachedToast
           key={khatmaEvent.id}
           event={khatmaEvent}
-          onDone={() => setKhatmaEvent(null)}
+          onDone={() => {
+            setKhatmaEvent(null);
+            setKhatmaUndo(null);
+          }}
+          onUndo={() => {
+            const target = khatmaUndo;
+            setKhatmaUndo(null);
+            setKhatmaEvent(null);
+            if (target) {
+              void undoKhatmaMarkSaved(database, target.khatmaId).then((list) => {
+                queryClient.setQueryData(['khatmas'], list);
+              });
+            }
+          }}
         />
       )}
 
