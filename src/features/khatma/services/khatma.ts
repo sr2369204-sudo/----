@@ -253,11 +253,6 @@ function surahOfId(id: number): number {
   return surah;
 }
 
-function ayahOfId(id: number): KhatmaAyah {
-  const surah = surahOfId(id);
-  return { surahNumber: surah, ayahNumber: id - AYAH_STARTS[surah - 1] };
-}
-
 /**
  * Where an ayah sits on its Mushaf page: the page it starts on and the part of
  * that page that is finished once the ayah is read (0..1, 1 for the last ayah
