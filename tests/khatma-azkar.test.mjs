@@ -205,3 +205,36 @@ test('multi khatma: legacy migration shape, range check, mark and undo', async (
   for (let i = 0; i < 6; i += 1) list = k.addKhatmaToList(list, juz1);
   assert.equal(list.items.length, k.MAX_KHATMAS);
 });
+
+test('reverse khatma: Fussilat down to Al-Fatiha, progress, range check, undo, wrap', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  const r = k.startKhatma('2026-01-01', 10, { kind: 'memorization', startPage: 480, endPage: 1, reverse: true });
+  assert.equal(k.khatmaTotal(r), 480);
+  assert.equal(k.khatmaRangeHasPage(r, 480), true);
+  assert.equal(k.khatmaRangeHasPage(r, 1), true);
+  assert.equal(k.khatmaRangeHasPage(r, 481), false);
+  assert.equal(k.khatmaCoversPage(r, 480), false);
+  const a = k.markReached(r, 470, '2026-01-01');
+  assert.equal(a.kind, 'advanced');
+  assert.equal(a.khatma.done, 11);
+  assert.equal(k.khatmaStatus(a.khatma, '2026-01-01').reachedPage, 470);
+  assert.equal(k.khatmaStatus(a.khatma, '2026-01-01').nextPage, 469);
+  assert.equal(k.khatmaCoversPage(a.khatma, 475), true);
+  assert.equal(k.khatmaCoversPage(a.khatma, 460), false);
+  // going back up the Mushaf changes nothing
+  assert.equal(k.markReached(a.khatma, 475, '2026-01-01').kind, 'unchanged');
+  assert.equal(k.markReached(r, 481, '2026-01-01').kind, 'unchanged');
+  // round trip keeps the direction
+  const back = k.parseKhatma(k.serializeKhatma(a.khatma));
+  assert.equal(back.reverse, true);
+  assert.equal(k.restartKhatma(back, '2026-02-01').reverse, true);
+  // whole mushaf reversed from page 604, and wrapping from a middle page
+  const full = k.startKhatma('2026-01-01', 30, { startPage: 604, endPage: 1, reverse: true });
+  assert.equal(k.khatmaTotal(full), 604);
+  const mid = k.startKhatma('2026-01-01', 30, { startPage: 10, endPage: 11, reverse: true });
+  assert.equal(k.khatmaTotal(mid), 604);
+  assert.equal(k.doneToPage(10, 11, true), 604);
+  // forward khatmas are unchanged
+  assert.equal(k.pageToDone(5, 7), 3);
+  assert.equal(k.doneToPage(5, 3), 7);
+});

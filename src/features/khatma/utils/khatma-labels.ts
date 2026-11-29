@@ -18,23 +18,27 @@ function surahEndingOn(page: number): number | null {
   return index === -1 ? null : index + 1;
 }
 
-/** A short Arabic description of the khatma's range, e.g. "من سورة البقرة إلى سورة الناس". */
-export function khatmaRangeLabel(khatma: Pick<Khatma, 'startPage' | 'endPage'>): string {
+/** A short Arabic description of the khatma's range, e.g. "من سورة البقرة إلى سورة الناس". Reversed khatmas end with "(عكسي)". */
+export function khatmaRangeLabel(khatma: Pick<Khatma, 'startPage' | 'endPage' | 'reverse'>): string {
   const { startPage, endPage } = khatma;
-  const startSurah = surahStartingOn(startPage);
+  const reverse = khatma.reverse === true;
+  const suffix = reverse ? ' (عكسي)' : '';
+  // Going forward a khatma starts where a surah starts; going backward it starts where a surah ends.
+  const startSurah = reverse ? surahEndingOn(startPage) : surahStartingOn(startPage);
+  const endSurah = reverse ? surahStartingOn(endPage) : surahEndingOn(endPage);
   const total = khatmaTotal(khatma);
+  const wholeStart = reverse ? MUSHAF_PAGES : 1;
   if (total === MUSHAF_PAGES) {
-    return startPage === 1
-      ? 'المصحف كله'
-      : `المصحف كله من ${startSurah ? `سورة ${surahName(startSurah)}` : `صفحة ${toArabicNumbers(startPage)}`}`;
+    return startPage === wholeStart
+      ? `المصحف كله${suffix}`
+      : `المصحف كله من ${startSurah ? `سورة ${surahName(startSurah)}` : `صفحة ${toArabicNumbers(startPage)}`}${suffix}`;
   }
-  const endSurah = surahEndingOn(endPage);
   if (startSurah && endSurah && startSurah === endSurah) {
-    return `سورة ${surahName(startSurah)}`;
+    return `سورة ${surahName(startSurah)}${suffix}`;
   }
   const from = startSurah ? `سورة ${surahName(startSurah)}` : `صفحة ${toArabicNumbers(startPage)}`;
   const to = endSurah ? `سورة ${surahName(endSurah)}` : `صفحة ${toArabicNumbers(endPage)}`;
-  return `من ${from} إلى ${to}`;
+  return `من ${from} إلى ${to}${suffix}`;
 }
 
 /** "سورة البقرة" for a surah number. */

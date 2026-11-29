@@ -93,6 +93,7 @@ export default function KhatmaScreen() {
 
   const [kind, setKind] = useState<KhatmaKind>('reading');
   const [mode, setMode] = useState<RangeMode>('full');
+  const [reverse, setReverse] = useState(false);
   const [fullFromSurah, setFullFromSurah] = useState(1);
   const [juz, setJuz] = useState(1);
   const [singleSurah, setSingleSurah] = useState(2);
@@ -102,21 +103,59 @@ export default function KhatmaScreen() {
   const [daysText, setDaysText] = useState('30');
   const [picker, setPicker] = useState<null | 'full' | 'surah' | 'customStart' | 'customEnd'>(null);
 
-  const range = useMemo<{ startPage: number; endPage: number } | null>(() => {
+  const range = useMemo<{ startPage: number; endPage: number; reverse?: boolean } | null>(() => {
+    const dir = reverse ? { reverse: true } : {};
     if (mode === 'full') {
+      if (reverse) {
+        // Going backwards from the end of the chosen surah, wrapping from page 1 to 604.
+        const startPage = surahEndPage(fullFromSurah);
+        return { startPage, endPage: startPage === MUSHAF_PAGES ? 1 : startPage + 1, ...dir };
+      }
       const startPage = surahStartPage(fullFromSurah);
       return { startPage, endPage: startPage === 1 ? MUSHAF_PAGES : startPage - 1 };
     }
     if (mode === 'juz') {
-      return juzRange(juz);
+      const r = juzRange(juz);
+      return reverse ? { startPage: r.endPage, endPage: r.startPage, ...dir } : r;
     }
     if (mode === 'surah') {
-      return { startPage: surahStartPage(singleSurah), endPage: surahEndPage(singleSurah) };
+      const first = surahStartPage(singleSurah);
+      const last = surahEndPage(singleSurah);
+      return reverse ? { startPage: last, endPage: first, ...dir } : { startPage: first, endPage: last };
     }
     const startPage = parsePage(startText);
     const endPage = parsePage(endText);
-    return startPage !== null && endPage !== null && endPage >= startPage ? { startPage, endPage } : null;
-  }, [endText, fullFromSurah, juz, mode, singleSurah, startText]);
+    if (startPage === null || endPage === null) {
+      return null;
+    }
+    return reverse
+      ? endPage <= startPage
+        ? { startPage, endPage, ...dir }
+        : null
+      : endPage >= startPage
+        ? { startPage, endPage }
+        : null;
+  }, [endText, fullFromSurah, juz, mode, reverse, singleSurah, startText]);
+
+  /** Flips the direction and keeps what was typed sensible. */
+  const chooseDirection = (next: boolean) => {
+    if (next === reverse) {
+      return;
+    }
+    setReverse(next);
+    setPicker(null);
+    if (mode === 'full') {
+      setFullFromSurah(next ? 114 : 1);
+    }
+    if (mode === 'custom') {
+      const start = parsePage(startText);
+      const end = parsePage(endText);
+      if (start !== null && end !== null && (next ? end > start : end < start)) {
+        setStartText(endText);
+        setEndText(startText);
+      }
+    }
+  };
 
   const plannedTotal = range ? khatmaTotal(range) : 0;
   const plannedPerDay = range ? Math.ceil(plannedTotal / days) : 0;
@@ -139,7 +178,12 @@ export default function KhatmaScreen() {
     }
     const next = addKhatmaToList(
       list,
-      startKhatma(today, days, { kind, startPage: range.startPage, endPage: range.endPage }),
+      startKhatma(today, days, {
+        kind,
+        startPage: range.startPage,
+        endPage: range.endPage,
+        reverse: range.reverse,
+      }),
     );
     await persist(next);
     setSelectedId(next.activeId);
@@ -152,9 +196,9 @@ export default function KhatmaScreen() {
     if (position) {
       setMode('custom');
       setStartText(String(position.pageNumber));
-      setEndText(String(MUSHAF_PAGES));
+      setEndText(reverse ? '1' : String(MUSHAF_PAGES));
     }
-  }, [database]);
+  }, [database, reverse]);
 
   const setDaysValue = (value: number) => {
     const next = Math.max(1, Math.min(365, value));
@@ -381,6 +425,15 @@ export default function KhatmaScreen() {
 
             <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               {sectionHead(2, 'النطاق')}
+              <View style={styles.kindRow}>
+                {tile('عادي', !reverse, () => chooseDirection(false), styles.kindTile, 'arrow-back-outline', 'dir-fwd')}
+                {tile('عكسي', reverse, () => chooseDirection(true), styles.kindTile, 'arrow-forward-outline', 'dir-rev')}
+              </View>
+              {reverse ? (
+                <Text style={[styles.note, { color: colors.textSecondary }]}>
+                  العكسي: تبدأ من الصفحة الأعلى وتنزل لحد الأقل (مثلاً من فصلت لحد الفاتحة).
+                </Text>
+              ) : null}
               <View style={styles.tileRow}>
                 {RANGE_MODES.map((item) =>
                   tile(
@@ -401,7 +454,7 @@ export default function KhatmaScreen() {
                     تقدر تبدأ من أي سورة، وتكمل لحد ما ترجع لنقطة البداية.
                   </Text>
                   {surahButton(
-                    `تبدأ من سورة ${BUNDLED_SURAH_DIRECTORY.surahs[fullFromSurah - 1].nameArabic}`,
+                    `${reverse ? 'تبدأ من آخر سورة' : 'تبدأ من سورة'} ${BUNDLED_SURAH_DIRECTORY.surahs[fullFromSurah - 1].nameArabic}`,
                     'full',
                   )}
                   {picker === 'full' && surahList(setFullFromSurah, fullFromSurah)}
@@ -423,18 +476,20 @@ export default function KhatmaScreen() {
               {mode === 'custom' && (
                 <>
                   <View style={styles.pagesRow}>
-                    {pageInput(startText, setStartText, 'من صفحة')}
-                    {pageInput(endText, setEndText, 'إلى صفحة')}
+                    {pageInput(startText, setStartText, reverse ? 'من صفحة (الأعلى)' : 'من صفحة')}
+                    {pageInput(endText, setEndText, reverse ? 'إلى صفحة (الأقل)' : 'إلى صفحة')}
                   </View>
                   <View style={styles.pagesRow}>
-                    {surahButton('من أول سورة…', 'customStart')}
-                    {surahButton('إلى آخر سورة…', 'customEnd')}
+                    {surahButton(reverse ? 'من آخر سورة…' : 'من أول سورة…', 'customStart')}
+                    {surahButton(reverse ? 'إلى أول سورة…' : 'إلى آخر سورة…', 'customEnd')}
                   </View>
-                  {picker === 'customStart' && surahList((n) => setStartText(String(surahStartPage(n))), 0)}
-                  {picker === 'customEnd' && surahList((n) => setEndText(String(surahEndPage(n))), 0)}
+                  {picker === 'customStart' && surahList((n) => setStartText(String(reverse ? surahEndPage(n) : surahStartPage(n))), 0)}
+                  {picker === 'customEnd' && surahList((n) => setEndText(String(reverse ? surahStartPage(n) : surahEndPage(n))), 0)}
                   {range === null && (
                     <Text style={[styles.note, { color: '#B24C4C' }]}>
-                      اكتب أرقام صفحات من ١ إلى ٦٠٤، ورقم النهاية لا يقل عن رقم البداية.
+                      {reverse
+                        ? 'اكتب أرقام صفحات من ١ إلى ٦٠٤، ورقم النهاية لا يزيد عن رقم البداية.'
+                        : 'اكتب أرقام صفحات من ١ إلى ٦٠٤، ورقم النهاية لا يقل عن رقم البداية. لو بتحفظ من الأعلى للأقل اختر «عكسي».'}
                     </Text>
                   )}
                 </>
