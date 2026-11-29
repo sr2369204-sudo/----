@@ -7,11 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -92,7 +88,7 @@ object PrayerBar {
     var mode = "custom"
     var error = ""
     try {
-      post(context, buildCustom(context, data, now, next, prev))
+      post(context, buildCustom(context, data, now, next, prev, markers))
     } catch (e: Throwable) {
       error = "custom: " + e.toString()
       mode = "plain"
@@ -199,33 +195,67 @@ object PrayerBar {
     manager.notify(NOTIFICATION_ID, notification)
   }
 
-  private fun progressBitmap(fraction: Float, color: Int): Bitmap {
-    val width = 600
-    val height = 8
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    paint.color = Color.argb(64, 255, 255, 255)
-    canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), 4f, 4f, paint)
-    val filled = (width * fraction.coerceIn(0f, 1f))
-    if (filled > 0f) {
-      paint.color = color
-      // Right to left, like the Arabic layout.
-      canvas.drawRoundRect(RectF(width - filled, 0f, width.toFloat(), height.toFloat()), 4f, 4f, paint)
-    }
-    return bitmap
-  }
-
   private fun colorOf(id: String?): Int = Color.parseColor(COLORS[id] ?: "#E6C46E")
 
-  private fun buildCustom(
-    context: Context,
+  private fun barViews(): Map<String, Int> = mapOf(
+    "fajr" to R.id.bar_p_fajr,
+    "dhuhr" to R.id.bar_p_dhuhr,
+    "asr" to R.id.bar_p_asr,
+    "maghrib" to R.id.bar_p_maghrib,
+    "isha" to R.id.bar_p_isha,
+  )
+
+  private fun arabicTime(at: Long): String {
+    val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = at
+    val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+    val twelve = if (hour % 12 == 0) 12 else hour % 12
+    val text = twelve.toString() + ":" + cal.get(java.util.Calendar.MINUTE).toString().padStart(2, '0') +
+      (if (hour < 12) " ص" else " م")
+    val digits = "٠١٢٣٤٥٦٧٨٩"
+    val out = StringBuilder()
+    for (ch in text) out.append(if (ch in '0'..'9') digits[ch - '0'] else ch)
+    return out.toString()
+  }
+
+  /** The five prayers of today in the expanded layout; the next one is highlighted. */
+  private fun fillDay(views: RemoteViews, markers: List<Marker>, now: Long, next: Marker?) {
+    val today = java.util.Calendar.getInstance()
+    val ids = listOf("fajr", "dhuhr", "asr", "maghrib", "isha")
+    val dots = intArrayOf(R.id.pr_dot_0, R.id.pr_dot_1, R.id.pr_dot_2, R.id.pr_dot_3, R.id.pr_dot_4)
+    val names = intArrayOf(R.id.pr_name_0, R.id.pr_name_1, R.id.pr_name_2, R.id.pr_name_3, R.id.pr_name_4)
+    val times = intArrayOf(R.id.pr_time_0, R.id.pr_time_1, R.id.pr_time_2, R.id.pr_time_3, R.id.pr_time_4)
+    for (i in ids.indices) {
+      val found = markers.firstOrNull {
+        val c = java.util.Calendar.getInstance()
+        c.timeInMillis = it.at
+        it.id == ids[i] &&
+          c.get(java.util.Calendar.YEAR) == today.get(java.util.Calendar.YEAR) &&
+          c.get(java.util.Calendar.DAY_OF_YEAR) == today.get(java.util.Calendar.DAY_OF_YEAR)
+      }
+      if (found == null) {
+        views.setTextViewText(names[i], "")
+        views.setTextViewText(times[i], "")
+        views.setTextViewText(dots[i], "")
+        continue
+      }
+      val isNext = next != null && next.id == found.id && next.at == found.at
+      views.setTextViewText(dots[i], "●")
+      views.setTextColor(dots[i], colorOf(found.id))
+      views.setTextViewText(names[i], found.name)
+      views.setTextColor(names[i], if (isNext) Color.WHITE else Color.parseColor("#B8FFFFFF"))
+      views.setTextViewText(times[i], arabicTime(found.at))
+      views.setTextColor(times[i], if (isNext) Color.parseColor("#F0D79A") else Color.parseColor("#B8FFFFFF"))
+    }
+  }
+
+  private fun fill(
+    views: RemoteViews,
     data: JSONObject,
     now: Long,
     next: Marker?,
     prev: Marker?,
-  ): Notification {
-    val views = RemoteViews(context.packageName, R.layout.prayer_bar)
+  ) {
     val elapsed = SystemClock.elapsedRealtime()
     if (next != null) {
       views.setViewVisibility(R.id.bar_next, View.VISIBLE)
@@ -247,7 +277,11 @@ object PrayerBar {
     if (next != null && prev != null && next.at > prev.at) {
       fraction = (now - prev.at).toFloat() / (next.at - prev.at).toFloat()
     }
-    views.setImageViewBitmap(R.id.bar_progress, progressBitmap(fraction, colorOf(prev?.id)))
+    val barId = prev?.id ?: "dhuhr"
+    for ((id, view) in barViews()) {
+      views.setViewVisibility(view, if (id == barId) View.VISIBLE else View.GONE)
+    }
+    barViews()[barId]?.let { views.setProgressBar(it, 1000, (fraction.coerceIn(0f, 1f) * 1000).toInt(), false) }
 
     val hijri = data.optJSONArray("hijri")
     var picked: JSONObject? = null
@@ -260,16 +294,34 @@ object PrayerBar {
     views.setTextViewText(R.id.bar_day, picked?.optString("day") ?: "")
     views.setTextViewText(R.id.bar_month, picked?.optString("month") ?: "")
     views.setTextViewText(R.id.bar_year, picked?.optString("year") ?: "")
+  }
 
-    // The system inflates the layout later and drops the notification silently if that
-    // fails, so inflate it here once: an error throws and the plain fallback is posted.
-    views.apply(context, android.widget.FrameLayout(context))
+  private fun buildCustom(
+    context: Context,
+    data: JSONObject,
+    now: Long,
+    next: Marker?,
+    prev: Marker?,
+    markers: List<Marker>,
+  ): Notification {
+    // Collapsed notifications clip custom content to about 48dp, so the compact layout
+    // is used there; the roomy layout shows when the notification is expanded.
+    val compact = RemoteViews(context.packageName, R.layout.prayer_bar_compact)
+    val expanded = RemoteViews(context.packageName, R.layout.prayer_bar)
+    fill(compact, data, now, next, prev)
+    fill(expanded, data, now, next, prev)
+    fillDay(expanded, markers, now, next)
 
-    val b = builder(context)
+    // The system inflates the layouts later and drops the notification silently if that
+    // fails, so inflate both here once: an error throws and the plain fallback is posted.
+    compact.apply(context, android.widget.FrameLayout(context))
+    expanded.apply(context, android.widget.FrameLayout(context))
+
+    return builder(context)
       .setStyle(Notification.DecoratedCustomViewStyle())
-      .setCustomContentView(views)
-      .setCustomBigContentView(views)
-    return b.build()
+      .setCustomContentView(compact)
+      .setCustomBigContentView(expanded)
+      .build()
   }
 
   private fun span(ms: Long): String {
