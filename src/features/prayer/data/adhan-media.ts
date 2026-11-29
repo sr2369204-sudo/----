@@ -72,6 +72,56 @@ export const MUEZZINS: Muezzin[] = [
   },
 ];
 
+/** The Fajr adhan adds "الصلاة خير من النوم" twice, after حيّ على الفلاح. */
+export const FAJR_PHRASES: string[] = [
+  'الله أكبر الله أكبر',
+  'الله أكبر الله أكبر',
+  'أشهد أن لا إله إلا الله',
+  'أشهد أن لا إله إلا الله',
+  'أشهد أن محمدًا رسول الله',
+  'أشهد أن محمدًا رسول الله',
+  'حيّ على الصلاة',
+  'حيّ على الصلاة',
+  'حيّ على الفلاح',
+  'حيّ على الفلاح',
+  'الصلاة خير من النوم',
+  'الصلاة خير من النوم',
+  'الله أكبر الله أكبر',
+  'لا إله إلا الله',
+];
+
+export type AdhanVariant = {
+  name: string;
+  audio: number;
+  rawSound: string;
+  phraseStarts: number[];
+  phrases: string[];
+};
+
+/** Used for the Fajr prayer whatever muezzin is chosen: the other recordings have no Fajr version. */
+export const FAJR_ADHAN: AdhanVariant = {
+  name: 'أذان الفجر، مشاري راشد العفاسي',
+  audio: require('../../../../assets/adhan/adhan_fajr_alafasy.ogg'),
+  rawSound: 'adhan_fajr_alafasy.ogg',
+  phraseStarts: [1.3, 6.9, 24.9, 40.7, 60.1, 70.8, 94.6, 104.9, 130.3, 141.8, 165.9, 181.8, 202.6, 207.8],
+  phrases: FAJR_PHRASES,
+};
+
+/** The recording and words for a prayer: Fajr has its own adhan, the others use the chosen muezzin. */
+export function adhanFor(muezzinId: string | null | undefined, prayer: string | null | undefined): AdhanVariant {
+  if (prayer === 'fajr') {
+    return FAJR_ADHAN;
+  }
+  const muezzin = muezzinById(muezzinId);
+  return {
+    name: muezzin.name,
+    audio: muezzin.audio,
+    rawSound: muezzin.rawSound,
+    phraseStarts: muezzin.phraseStarts,
+    phrases: ADHAN_PHRASES,
+  };
+}
+
 export const DEFAULT_MUEZZIN: MuezzinId = 'calm';
 
 export function muezzinById(id: string | null | undefined): Muezzin {

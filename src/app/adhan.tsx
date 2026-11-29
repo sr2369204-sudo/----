@@ -10,7 +10,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { toArabicNumbers } from '@/features/home/utils/format';
-import { ADHAN_PHRASES, muezzinById, phraseIndexAt } from '@/features/prayer/data/adhan-media';
+import { adhanFor, phraseIndexAt } from '@/features/prayer/data/adhan-media';
 import { recordNativeAdhanScreen, takeOverNativeAdhan } from '@/features/prayer/services/adhan-native';
 import { PRAYER_LABELS } from '@/features/prayer/services/adhan-scheduler';
 import {
@@ -31,7 +31,7 @@ export default function AdhanScreen() {
   const params = useLocalSearchParams<{ prayer?: string; via?: string }>();
   const [settings, setSettings] = useState<AdhanSettings>(DEFAULT_ADHAN_SETTINGS);
   const [place, setPlace] = useState('');
-  const muezzin = muezzinById(settings.muezzin);
+  const muezzin = adhanFor(settings.muezzin, params.prayer);
   const player = useAudioPlayer(muezzin.audio);
   const status = useAudioPlayerStatus(player);
   const prayerLabel =
@@ -125,11 +125,11 @@ export default function AdhanScreen() {
         <View style={styles.bottom}>
           <View style={styles.phraseCard}>
             <Text style={styles.phrase}>
-              {finished ? 'تقبّل الله صلاتكم' : ADHAN_PHRASES[phraseIndex]}
+              {finished ? 'تقبّل الله صلاتكم' : muezzin.phrases[phraseIndex]}
             </Text>
           </View>
           <View style={styles.dots}>
-            {ADHAN_PHRASES.map((_, index) => (
+            {muezzin.phrases.map((_, index) => (
               <View
                 key={index}
                 style={[styles.dot, index === phraseIndex && !finished && styles.dotActive]}
@@ -137,7 +137,7 @@ export default function AdhanScreen() {
             ))}
           </View>
           <Text style={styles.muezzin}>
-            {`${muezzin.name} · ${toArabicNumbers(phraseIndex + 1)} من ${toArabicNumbers(ADHAN_PHRASES.length)}`}
+            {`${muezzin.name} · ${toArabicNumbers(phraseIndex + 1)} من ${toArabicNumbers(muezzin.phrases.length)}`}
           </Text>
         </View>
       </SafeAreaView>

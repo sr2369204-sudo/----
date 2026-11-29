@@ -13,7 +13,6 @@ type NativeAdhan = {
   stopAdhan(): boolean;
   recordScreen(via: string, prayer: string): boolean;
   setImmersive(enable: boolean): boolean;
-  scheduleTest(json: string): string;
 };
 
 export type NativeAdhanItem = {
@@ -184,22 +183,5 @@ export function nativeAdhanPlaying(): { playing: boolean; prayer: string } | nul
     return { playing: state.playing === true, prayer: state.prayer ?? '' };
   } catch {
     return null;
-  }
-}
-
-/** Developer test: one real adhan alarm; returns null when it was set, else the reason it was not. */
-export function scheduleNativeTestAdhan(item: NativeAdhanItem): string | null {
-  if (!native) {
-    return 'وحدة الأذان غير موجودة في هذه النسخة';
-  }
-  try {
-    const raw = native.scheduleTest(JSON.stringify(item));
-    if (!raw) {
-      return 'لم يرد أي رد من أندرويد';
-    }
-    const result = JSON.parse(raw) as { ok: boolean; error: string };
-    return result.ok ? null : result.error || 'فشل الضبط';
-  } catch (error) {
-    return String(error);
   }
 }

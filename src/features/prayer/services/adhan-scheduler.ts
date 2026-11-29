@@ -5,10 +5,9 @@ import { Platform } from 'react-native';
 import {
   cancelNativeAdhan,
   scheduleNativeAdhan,
-  scheduleNativeTestAdhan,
   type NativeAdhanItem,
 } from '@/features/prayer/services/adhan-native';
-import { muezzinById, MUEZZINS } from '@/features/prayer/data/adhan-media';
+import { adhanFor, FAJR_ADHAN, MUEZZINS } from '@/features/prayer/data/adhan-media';
 import {
   ADHAN_PRAYERS,
   loadAdhanSettings,
@@ -61,7 +60,11 @@ async function prepareChannels(): Promise<void> {
   if (Platform.OS !== 'android') {
     return;
   }
-  for (const muezzin of MUEZZINS) {
+  const channels = [
+    ...MUEZZINS.map((muezzin) => ({ id: muezzin.id, name: muezzin.name, rawSound: muezzin.rawSound })),
+    { id: 'fajr', name: FAJR_ADHAN.name, rawSound: FAJR_ADHAN.rawSound },
+  ];
+  for (const muezzin of channels) {
     await Notifications.setNotificationChannelAsync(channelFor(muezzin.id), {
       name: `الأذان، ${muezzin.name}`,
       importance: Notifications.AndroidImportance.MAX,
@@ -111,7 +114,6 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
   }
   await prepareChannels();
   const city = await loadPrayerCity(database);
-  const muezzin = muezzinById(settings.muezzin);
   const now = Date.now();
   const due: { prayer: AdhanPrayerId; at: Date }[] = [];
   for (let offset = 0; offset < DAYS_AHEAD; offset += 1) {
@@ -134,8 +136,8 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
     prayer,
     title: `حان الآن موعد أذان ${PRAYER_LABELS[prayer]}`,
     body: city.name,
-    channel: channelFor(muezzin.id),
-    sound: muezzin.rawSound,
+    channel: channelFor(prayer === 'fajr' ? 'fajr' : settings.muezzin),
+    sound: adhanFor(settings.muezzin, prayer).rawSound,
     at: at.getTime(),
   }));
   if (scheduleNativeAdhan(nativeItems)) {
@@ -150,33 +152,17 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
       content: {
         title: `حان الآن موعد أذان ${PRAYER_LABELS[prayer]}`,
         body: city.name,
-        sound: muezzin.rawSound,
+        sound: adhanFor(settings.muezzin, prayer).rawSound,
         priority: Notifications.AndroidNotificationPriority.MAX,
         data: { type: 'adhan', prayer, at: at.getTime() },
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: at,
-        channelId: channelFor(muezzin.id),
+        channelId: channelFor(prayer === 'fajr' ? 'fajr' : settings.muezzin),
       },
     });
     count += 1;
   }
   return count;
-}
-
-/** Developer test: a real adhan alarm in 10 seconds, through the same path as the daily alarms. */
-export async function scheduleTestAdhan(database: SQLiteDatabase): Promise<string | null> {
-  const settings = await loadAdhanSettings(database);
-  const muezzin = muezzinById(settings.muezzin);
-  const at = Date.now() + 10_000;
-  return scheduleNativeTestAdhan({
-    id: `test-${at}`,
-    prayer: 'test',
-    title: 'تجربة: أذان بعد ١٠ ثواني',
-    body: 'تجربة من الإعدادات',
-    channel: channelFor(muezzin.id),
-    sound: muezzin.rawSound,
-    at,
-  });
 }
