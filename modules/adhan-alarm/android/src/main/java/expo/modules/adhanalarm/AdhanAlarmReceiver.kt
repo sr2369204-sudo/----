@@ -21,12 +21,17 @@ import android.os.Build
  */
 class AdhanAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    val prayer = intent.getStringExtra("prayer") ?: ""
+    val at = intent.getLongExtra("at", 0L)
     try {
       fire(context, intent, true)
+      AdhanScheduler.recordFire(context, prayer, at, appIsOpen(context), "ok", "")
     } catch (e: Throwable) {
       try {
         fire(context, intent, false)
+        AdhanScheduler.recordFire(context, prayer, at, appIsOpen(context), "no-full-screen", e.toString())
       } catch (e2: Throwable) {
+        AdhanScheduler.recordFire(context, prayer, at, false, "failed", e.toString() + " | " + e2.toString())
         // Nothing left to try; the next alarm is independent.
       }
     }
@@ -106,7 +111,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
       Notification.Builder(context).setSound(soundUri(context, sound)).setPriority(Notification.PRIORITY_MAX)
     }
     builder
-      .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+      .setSmallIcon(smallIcon(context))
       .setContentTitle(title)
       .setContentText(body)
       .setCategory(Notification.CATEGORY_ALARM)
@@ -118,5 +123,10 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
     }
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     manager.notify(requestCode, builder.build())
+  }
+
+  private fun smallIcon(context: Context): Int {
+    val id = context.resources.getIdentifier("notification_icon", "drawable", context.packageName)
+    return if (id != 0) id else android.R.drawable.ic_lock_idle_alarm
   }
 }

@@ -10,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Spacing } from '@/constants/theme';
 import { GlassBackground, GlassCard, useGlassPalette } from '@/features/prayer/components/glass-kit';
 import {
+  adhanCheckReport,
   loadPrayerBarEnabled,
   runPrayerBarCheck,
   savePrayerBarEnabled,
@@ -115,7 +116,8 @@ export default function AdhanSettingsScreen() {
     setBarChecking(true);
     setBarReport('');
     try {
-      setBarReport(await runPrayerBarCheck(database));
+      const bar = await runPrayerBarCheck(database);
+      setBarReport(`${bar}\n\nالأذان:\n${adhanCheckReport()}`);
     } catch (error) {
       setBarReport(`تعذر الفحص: ${String(error)}`);
     } finally {
@@ -202,7 +204,7 @@ export default function AdhanSettingsScreen() {
                 <Ionicons name="pulse" size={20} color={glass.textSecondary} />
                 <View style={styles.rowText}>
                   <Text style={[styles.rowTitle, { color: glass.text }]}>
-                    {barChecking ? 'جارٍ الفحص...' : 'فحص شريط الصلاة'}
+                    {barChecking ? 'جارٍ الفحص...' : 'فحص الشريط والأذان'}
                   </Text>
                   {barReport ? (
                     <Text selectable style={[styles.rowSub, { color: glass.textSecondary }]}>

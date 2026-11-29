@@ -29,6 +29,11 @@ class AdhanAlarmModule : Module() {
       true
     }
 
+    Function("adhanDiagnostics") {
+      val ctx = context
+      if (ctx == null) "" else AdhanScheduler.diagnostics(ctx)
+    }
+
     Function("showBar") { json: String ->
       val ctx = context
       if (ctx == null) {

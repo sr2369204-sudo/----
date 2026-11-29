@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import {
   hideNativePrayerBar,
   nativeAdhanAvailable,
+  nativeAdhanDiagnostics,
   nativePrayerBarDiagnostics,
   showNativePrayerBar,
 } from '@/features/prayer/services/adhan-native';
@@ -147,4 +148,49 @@ export async function runPrayerBarCheck(database: SQLiteDatabase): Promise<strin
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+function clock(ms: number): string {
+  return ms ? new Date(ms).toLocaleString('ar-EG') : 'لا يوجد';
+}
+
+/** Arabic lines about the adhan alarms: what is scheduled and what happened at the last one. */
+export function adhanCheckReport(): string {
+  const d = nativeAdhanDiagnostics();
+  if (!d) {
+    return 'لا توجد معلومات من أندرويد (النسخة بدون وحدة الأذان أو لم يُضبط شيء بعد).';
+  }
+  const lines: string[] = [];
+  try {
+    if (d.schedule) {
+      const s = JSON.parse(d.schedule) as { at: number; count: number; asked: number };
+      lines.push(`آخر ضبط: ${clock(s.at)}، ${s.count} من ${s.asked} تنبيه`);
+    } else {
+      lines.push('لم يُضبط أي تنبيه من وحدة أندرويد.');
+    }
+    if (d.fire) {
+      const f = JSON.parse(d.fire) as {
+        at: number;
+        prayer: string;
+        delayMs: number;
+        appOpen: boolean;
+        path: string;
+        error: string;
+      };
+      lines.push(
+        `آخر تشغيل: ${clock(f.at)}، صلاة ${f.prayer}، تأخير ${Math.round(f.delayMs / 1000)} ثانية، التطبيق ${f.appOpen ? 'مفتوح' : 'مغلق'}، النتيجة ${f.path}`,
+      );
+      if (f.error) {
+        lines.push(`الخطأ: ${f.error}`);
+      }
+    } else {
+      lines.push('لم يشتغل أي منبه بعد.');
+    }
+  } catch {
+    lines.push('تعذر قراءة السجل.');
+  }
+  lines.push(`أقرب منبه مسجّل في النظام: ${clock(d.nextAlarmClock)}`);
+  lines.push(`المنبه الدقيق: ${d.exact ? 'مسموح' : 'غير مسموح (نستعمل منبه الساعة بدله)'}`);
+  lines.push(`فتح الشاشة فوق القفل: ${d.fullScreen ? 'مسموح' : 'غير مسموح'}`);
+  return lines.join('\n');
 }

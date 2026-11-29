@@ -65,6 +65,8 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#0E7A57",
           "sounds": [
             "./assets/adhan/adhan_calm.ogg",
             "./assets/adhan/adhan_madinah.ogg",

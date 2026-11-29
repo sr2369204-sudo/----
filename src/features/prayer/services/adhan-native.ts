@@ -8,6 +8,7 @@ type NativeAdhan = {
   showBar(json: string): boolean;
   hideBar(): boolean;
   barDiagnostics(): string;
+  adhanDiagnostics(): string;
 };
 
 export type NativeAdhanItem = {
@@ -102,6 +103,24 @@ export function nativePrayerBarDiagnostics(): PrayerBarDiagnostics | null {
   try {
     const raw = native?.barDiagnostics();
     return raw ? (JSON.parse(raw) as PrayerBarDiagnostics) : null;
+  } catch {
+    return null;
+  }
+}
+
+export type AdhanDiagnostics = {
+  schedule: string;
+  fire: string;
+  exact: boolean;
+  fullScreen: boolean;
+  nextAlarmClock: number;
+};
+
+/** What the Android side scheduled and the last alarm that fired. */
+export function nativeAdhanDiagnostics(): AdhanDiagnostics | null {
+  try {
+    const raw = native?.adhanDiagnostics();
+    return raw ? (JSON.parse(raw) as AdhanDiagnostics) : null;
   } catch {
     return null;
   }

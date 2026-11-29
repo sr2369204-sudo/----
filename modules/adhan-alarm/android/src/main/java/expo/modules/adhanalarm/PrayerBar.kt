@@ -103,6 +103,35 @@ object PrayerBar {
     scheduleRefresh(context, now, next)
   }
 
+  private fun smallIcon(context: Context): Int {
+    val id = context.resources.getIdentifier("notification_icon", "drawable", context.packageName)
+    return if (id != 0) id else android.R.drawable.ic_menu_recent_history
+  }
+
+  private fun isNight(context: Context): Boolean {
+    val mode = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+    return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES
+  }
+
+  /** Text colors follow the phone's light or dark mode, which is the notification card's mode. */
+  private fun applyTheme(views: RemoteViews, night: Boolean, withDay: Boolean) {
+    val primary = if (night) Color.WHITE else Color.parseColor("#1B1B1B")
+    val secondary = if (night) Color.parseColor("#B3FFFFFF") else Color.parseColor("#99000000")
+    views.setTextColor(R.id.bar_next, primary)
+    views.setTextColor(R.id.bar_prev, secondary)
+    views.setTextColor(R.id.bar_day, primary)
+    views.setTextColor(R.id.bar_month, secondary)
+    views.setTextColor(R.id.bar_year, secondary)
+    if (withDay) {
+      val names = intArrayOf(R.id.pr_name_0, R.id.pr_name_1, R.id.pr_name_2, R.id.pr_name_3, R.id.pr_name_4)
+      val times = intArrayOf(R.id.pr_time_0, R.id.pr_time_1, R.id.pr_time_2, R.id.pr_time_3, R.id.pr_time_4)
+      for (i in 0 until 5) {
+        views.setTextColor(names[i], secondary)
+        views.setTextColor(times[i], primary)
+      }
+    }
+  }
+
   private fun isPosted(context: Context): Boolean {
     return try {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -182,7 +211,7 @@ object PrayerBar {
       ),
     )
     return builder
-      .setSmallIcon(android.R.drawable.ic_menu_recent_history)
+      .setSmallIcon(smallIcon(context))
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setShowWhen(false)
@@ -307,8 +336,11 @@ object PrayerBar {
     // is used there; the roomy layout shows when the notification is expanded.
     val compact = RemoteViews(context.packageName, R.layout.prayer_bar_compact)
     val expanded = RemoteViews(context.packageName, R.layout.prayer_bar)
+    val night = isNight(context)
     fill(compact, data, now, next, prev)
     fill(expanded, data, now, next, prev)
+    applyTheme(compact, night, false)
+    applyTheme(expanded, night, true)
     fillDay(expanded, markers, now, next)
 
     // The system inflates the layouts later and drops the notification silently if that

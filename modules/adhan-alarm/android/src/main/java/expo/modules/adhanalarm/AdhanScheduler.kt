@@ -55,6 +55,17 @@ object AdhanScheduler {
     val at = item.optLong("at")
     if (at <= System.currentTimeMillis()) return false
     val pending = pendingFor(context, item)
+    // An alarm-clock alarm fires on time even in Doze and needs no exact-alarm permission.
+    try {
+      val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
+      val show = PendingIntent.getActivity(
+        context, 0, open ?: Intent(), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), pending)
+      return true
+    } catch (e: Throwable) {
+      // Fall back to the other kinds below.
+    }
     return try {
       if (canExact(context)) {
         alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
@@ -110,11 +121,58 @@ object AdhanScheduler {
     }
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
       .edit().putString(KEY_ITEMS, kept.toString()).apply()
+    recordSchedule(context, count, array.length())
     val result = JSONObject()
     result.put("count", count)
     result.put("exact", canExact(context))
     result.put("fullScreen", canFullScreen(context))
     return result.toString()
+  }
+
+  private fun recordSchedule(context: Context, count: Int, asked: Int) {
+    try {
+      val json = JSONObject()
+      json.put("at", System.currentTimeMillis())
+      json.put("count", count)
+      json.put("asked", asked)
+      json.put("exact", canExact(context))
+      json.put("method", "alarmClock")
+      context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .edit().putString("last_schedule", json.toString()).apply()
+    } catch (e: Throwable) {
+      // Diagnostics only.
+    }
+  }
+
+  fun recordFire(context: Context, prayer: String, scheduledAt: Long, appOpen: Boolean, path: String, error: String) {
+    try {
+      val json = JSONObject()
+      json.put("at", System.currentTimeMillis())
+      json.put("prayer", prayer)
+      json.put("scheduledAt", scheduledAt)
+      json.put("delayMs", System.currentTimeMillis() - scheduledAt)
+      json.put("appOpen", appOpen)
+      json.put("path", path)
+      json.put("error", error)
+      context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .edit().putString("last_fire", json.toString()).apply()
+    } catch (e: Throwable) {
+      // Diagnostics only.
+    }
+  }
+
+  /** What was last scheduled and the last time an alarm fired, for the settings screen. */
+  fun diagnostics(context: Context): String {
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val json = JSONObject()
+    json.put("schedule", prefs.getString("last_schedule", "") ?: "")
+    json.put("fire", prefs.getString("last_fire", "") ?: "")
+    json.put("exact", canExact(context))
+    json.put("fullScreen", canFullScreen(context))
+    val alarms = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val next = alarms.nextAlarmClock
+    json.put("nextAlarmClock", next?.triggerTime ?: 0L)
+    return json.toString()
   }
 
   /** After a reboot or an app update: put back every alarm still in the future. */
