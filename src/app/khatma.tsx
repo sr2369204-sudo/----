@@ -33,6 +33,7 @@ import {
   replaceKhatmaInList,
   restartKhatma,
   saveKhatmaList,
+  MAX_TARGET_DAYS,
   setActiveKhatma,
   undoKhatmaMark,
   startKhatma,
@@ -41,7 +42,9 @@ import {
 } from '@/features/khatma/services/khatma';
 import {
   dayMonthLabel,
+  formatPagesAr,
   khatmaRangeLabel,
+  perDayLabel,
   surahLabel,
   weekdayName,
 } from '@/features/khatma/utils/khatma-labels';
@@ -201,7 +204,7 @@ export default function KhatmaScreen() {
   }, [database, reverse]);
 
   const setDaysValue = (value: number) => {
-    const next = Math.max(1, Math.min(365, value));
+    const next = Math.max(1, Math.min(MAX_TARGET_DAYS, value));
     setDays(next);
     setDaysText(String(next));
   };
@@ -371,12 +374,12 @@ export default function KhatmaScreen() {
                       <Text style={styles.heroTitle}>{KHATMA_KIND_TEXT[item.kind].title}</Text>
                       <Text style={styles.heroSubtitle}>{khatmaRangeLabel(item)}</Text>
                       <Text style={styles.heroSubtitle}>
-                        {toArabicNumbers(st.done)} من {toArabicNumbers(st.total)} صفحة ·{' '}
+                        {formatPagesAr(st.done)} من {toArabicNumbers(st.total)} صفحة ·{' '}
                         {st.finished
                           ? 'تمت'
                           : st.todayLeft === 0
                             ? 'ورد اليوم تم'
-                            : `ورد اليوم ${toArabicNumbers(st.todayLeft)}`}
+                            : `ورد اليوم ${formatPagesAr(st.todayLeft)}`}
                       </Text>
                     </View>
                   </GlassSurface>
@@ -531,11 +534,11 @@ export default function KhatmaScreen() {
                   <TextInput
                     value={daysText}
                     keyboardType="number-pad"
-                    maxLength={3}
+                    maxLength={5}
                     onChangeText={(text) => {
                       setDaysText(text);
                       const parsed = Number.parseInt(text, 10);
-                      if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 365) {
+                      if (Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_TARGET_DAYS) {
                         setDays(parsed);
                       }
                     }}
@@ -614,8 +617,8 @@ export default function KhatmaScreen() {
                     {toArabicNumbers(khatma.targetDays)} يوم · اليوم {toArabicNumbers(status.daysElapsed + 1)}
                   </Text>
                   <Text style={styles.heroFoot}>
-                    {toArabicNumbers(status.done)} من {toArabicNumbers(status.total)} صفحة · باقي{' '}
-                    {toArabicNumbers(status.remaining)}
+                    {formatPagesAr(status.done)} من {toArabicNumbers(status.total)} صفحة · باقي{' '}
+                    {formatPagesAr(status.remaining)}
                   </Text>
                 </View>
               </View>
@@ -626,12 +629,12 @@ export default function KhatmaScreen() {
               <Tile
                 icon="today-outline"
                 label="ورد اليوم"
-                value={`${toArabicNumbers(status.perDay)} صفحة`}
+                value={perDayLabel(status.perDay)}
               />
               <Tile
                 icon="checkmark-done-outline"
                 label="أنجزت اليوم"
-                value={toArabicNumbers(status.todayDone)}
+                value={formatPagesAr(status.todayDone)}
               />
               <Tile
                 icon="calendar-outline"
@@ -716,9 +719,9 @@ export default function KhatmaScreen() {
                     style={[styles.note, { color: status.behindBy > 0 ? '#B24C4C' : colors.textSecondary }]}
                   >
                     {status.behindBy > 0
-                      ? `متأخر ${toArabicNumbers(status.behindBy)} صفحة عن الخطة. زيد شوية في وردك.`
+                      ? `متأخر ${formatPagesAr(status.behindBy)} صفحة عن الخطة. زيد شوية في وردك.`
                       : status.behindBy < 0
-                        ? `متقدم ${toArabicNumbers(-status.behindBy)} صفحة عن الخطة. ثبّتك الله.`
+                        ? `متقدم ${formatPagesAr(-status.behindBy)} صفحة عن الخطة. ثبّتك الله.`
                         : 'ماشي على الخطة.'}
                   </Text>
                   {status.projectedFinish ? (

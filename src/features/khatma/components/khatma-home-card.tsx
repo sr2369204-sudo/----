@@ -13,7 +13,7 @@ import {
   KhatmaPercentRing,
 } from '@/features/khatma/components/khatma-ring';
 import { KHATMA_KIND_TEXT, khatmaStatus, type Khatma } from '@/features/khatma/services/khatma';
-import { khatmaRangeLabel, surahLabel } from '@/features/khatma/utils/khatma-labels';
+import { formatPagesAr, khatmaRangeLabel, perDayLabel, surahLabel } from '@/features/khatma/utils/khatma-labels';
 
 type Props = {
   khatma: Khatma | null;
@@ -50,7 +50,7 @@ export function KhatmaHomeCard({ khatma, loading, count = 0, today }: Props) {
                 <Text style={styles.subtitle}>{khatmaRangeLabel(khatma)}</Text>
                 <Text style={styles.stat}>
                   {KHATMA_KIND_TEXT[khatma.kind].reachedVerb} صفحة{' '}
-                  <Text style={styles.statStrong}>{toArabicNumbers(status.done)}</Text>
+                  <Text style={styles.statStrong}>{formatPagesAr(status.done)}</Text>
                   {' من '}
                   <Text style={styles.statStrong}>{toArabicNumbers(status.total)}</Text>
                 </Text>
@@ -76,7 +76,7 @@ export function KhatmaHomeCard({ khatma, loading, count = 0, today }: Props) {
                   ? 'ما شاء الله، ختمت'
                   : status.todayLeft === 0
                     ? 'ما شاء الله، أتممت ورد اليوم'
-                    : `ورد اليوم: باقي ${toArabicNumbers(status.todayLeft)} من ${toArabicNumbers(status.perDay)} صفحة`}
+                    : `ورد اليوم: باقي ${formatPagesAr(status.todayLeft)} من ${perDayLabel(status.perDay)}`}
               </Text>
             </View>
           </>

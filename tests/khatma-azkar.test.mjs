@@ -273,3 +273,65 @@ test('adhan photo groups: defaults, per-prayer images, reorder, add/remove, migr
   assert.equal(kept.prayerGroup.asr, undefined);
   assert.equal(g.parseImageGroups({ imageGroups: [] }, all).imageGroups.length, 2);
 });
+
+test('no day limit, a share under one page, and marking by ayah', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  // plans longer than a year
+  const long = k.startKhatma('2026-01-01', 2000, { kind: 'memorization' });
+  assert.equal(long.targetDays, 2000);
+  assert.equal(k.startKhatma('2026-01-01', 99999999).targetDays, k.MAX_TARGET_DAYS);
+  const st = k.khatmaStatus(long, '2026-01-01');
+  assert.equal(st.perDay, 0.4); // 604 / 2000 = 0.302 -> 0.4 rounded up to a tenth
+  assert.ok(st.perDay < 1 && st.todayLeft > 0);
+  // ayah positions
+  assert.deepEqual(k.ayahPosition({ surahNumber: 1, ayahNumber: 7 }), { page: 1, fraction: 1 });
+  const baqara = k.ayahPosition({ surahNumber: 2, ayahNumber: 1 });
+  assert.equal(baqara.page, 2);
+  assert.ok(baqara.fraction > 0 && baqara.fraction < 0.5);
+  assert.equal(k.ayahPosition({ surahNumber: 114, ayahNumber: 6 }).page, 604);
+  assert.equal(k.ayahPosition({ surahNumber: 2, ayahNumber: 287 }), null);
+  assert.equal(k.ayahPosition({ surahNumber: 115, ayahNumber: 1 }), null);
+  // marking an ayah in the middle of page 2 counts part of the page
+  const mid = k.markReached(long, 2, '2026-01-01', { surahNumber: 2, ayahNumber: 3 });
+  assert.equal(mid.kind, 'advanced');
+  assert.ok(mid.khatma.done > 1 && mid.khatma.done < 2);
+  const ms = k.khatmaStatus(mid.khatma, '2026-01-01');
+  assert.equal(ms.reachedPage, 2);
+  assert.equal(ms.nextPage, 2);
+  assert.ok(ms.todayDone > 0 && ms.todayDone < 2);
+  // the same ayah again does nothing, an earlier ayah does nothing, a later one moves on
+  assert.equal(k.markReached(mid.khatma, 2, '2026-01-01', { surahNumber: 2, ayahNumber: 3 }).reason, 'same');
+  assert.equal(k.markReached(mid.khatma, 2, '2026-01-01', { surahNumber: 2, ayahNumber: 1 }).reason, 'earlier');
+  const later = k.markReached(mid.khatma, 2, '2026-01-01', { surahNumber: 2, ayahNumber: 5 });
+  assert.equal(later.kind, 'advanced');
+  assert.ok(later.khatma.done > mid.khatma.done);
+  // last ayah of the page = the whole page, no ayah = the whole page (as before)
+  assert.equal(k.markReached(long, 1, '2026-01-01', { surahNumber: 1, ayahNumber: 7 }).khatma.done, 1);
+  assert.equal(k.markReached(long, 5, '2026-01-01').khatma.done, 5);
+  // an ayah that belongs to another page than the one shown counts the whole shown page
+  assert.equal(k.markReached(long, 5, '2026-01-01', { surahNumber: 1, ayahNumber: 1 }).khatma.done, 5);
+  // a part of a page survives save and load, and old whole numbers still load
+  const back = k.parseKhatma(k.serializeKhatma(mid.khatma));
+  assert.equal(back.done, mid.khatma.done);
+  assert.equal(k.parseKhatma(JSON.stringify({ startDate: '2026-01-01', targetDays: 30, done: 12 })).done, 12);
+  // undo of an ayah mark goes back to the exact earlier value
+  let list = k.addKhatmaToList(k.EMPTY_KHATMA_LIST, long);
+  const id = list.items[0].id;
+  list = k.replaceKhatmaInList(list, id, mid.khatma, long);
+  assert.equal(k.undoKhatmaMark(list, id).items[0].khatma.done, 0);
+  // reverse khatmas count by ayah too
+  const rev = k.startKhatma('2026-01-01', 30, { startPage: 480, endPage: 1, reverse: true });
+  // pages go down, ayahs inside a page go forward: 41:5 is 5 of 11 ayahs of page 477 (the 4th page from 480)
+  const revAyah = k.markReached(rev, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 5 });
+  assert.equal(revAyah.kind, 'advanced');
+  assert.ok(Math.abs(revAyah.khatma.done - (3 + 5 / 11)) < 0.001);
+  const revNext = k.markReached(revAyah.khatma, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 8 });
+  assert.ok(revNext.khatma.done > revAyah.khatma.done && revNext.khatma.done < 4);
+  assert.equal(k.markReached(revAyah.khatma, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 2 }).reason, 'earlier');
+  assert.equal(k.khatmaStatus(revAyah.khatma, '2026-01-01').reachedPage, 477);
+  assert.equal(k.khatmaStatus(revAyah.khatma, '2026-01-01').nextPage, 477);
+  assert.equal(k.markReached(rev, 470, '2026-01-01', { surahNumber: 41, ayahNumber: 3 }).khatma.done, 11);
+  // a daily share of a page or more is still a whole number of pages
+  assert.equal(k.khatmaStatus(k.startKhatma('2026-01-01', 30), '2026-01-01').perDay, 21);
+  assert.equal(k.khatmaStatus(k.startKhatma('2026-01-01', 365), '2026-01-01').perDay, 2);
+});

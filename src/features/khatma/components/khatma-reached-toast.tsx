@@ -6,6 +6,7 @@ import { Radius, Spacing, TypeScale } from '@/constants/theme';
 import { toArabicNumbers } from '@/features/home/utils/format';
 import { KHATMA_GOLD, KHATMA_GOLD_LIGHT, KhatmaRing } from '@/features/khatma/components/khatma-ring';
 import { KHATMA_KIND_TEXT, type KhatmaKind } from '@/features/khatma/services/khatma';
+import { formatPagesAr, perDayLabel } from '@/features/khatma/utils/khatma-labels';
 
 export type KhatmaReachedEvent = {
   /** Changes on every mark so the same page can celebrate twice. */
@@ -112,7 +113,7 @@ export function KhatmaReachedToast({ event, onDone }: { event: KhatmaReachedEven
     return () => animation.stop();
   }, [event.to, total, ring, onDone, pop, float, swap]);
 
-  const remaining = total - event.to;
+  const remaining = Math.max(0, Math.round((total - event.to) * 1000) / 1000);
   const finished = remaining === 0;
   const gained = event.to - event.from;
   const milestone = [...MILESTONES]
@@ -216,16 +217,16 @@ export function KhatmaReachedToast({ event, onDone }: { event: KhatmaReachedEven
         <View style={styles.numbers}>
           <Ionicons name="checkmark-circle" size={16} color={KHATMA_GOLD} />
           <Text style={styles.number}>
-            {gained > 0 ? `+${toArabicNumbers(gained)} صفحة · ` : ''}تم{' '}
-            <Text style={styles.numberStrong}>{toArabicNumbers(event.to)}</Text> · باقي{' '}
-            <Text style={styles.numberStrong}>{toArabicNumbers(remaining)}</Text>
+            {gained > 0 ? `+${formatPagesAr(gained)} صفحة · ` : ''}تم{' '}
+            <Text style={styles.numberStrong}>{formatPagesAr(event.to)}</Text> · باقي{' '}
+            <Text style={styles.numberStrong}>{formatPagesAr(remaining)}</Text>
           </Text>
         </View>
         {event.perDay > 0 ? (
           <View style={styles.todayRow}>
             <Text style={styles.todayText}>
-              ورد اليوم {toArabicNumbers(Math.min(event.todayDone, event.perDay))} من{' '}
-              {toArabicNumbers(event.perDay)}
+              ورد اليوم {formatPagesAr(Math.min(event.todayDone, event.perDay))} من{' '}
+              {perDayLabel(event.perDay)}
             </Text>
             <View style={styles.todayTrack}>
               <View style={[styles.todayFill, { width: `${todayRatio * 100}%` }]} />
