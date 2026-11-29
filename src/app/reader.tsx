@@ -3,14 +3,18 @@
 import { Link, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { toDateKey } from '@/features/memorization/services/review-schedule';
+import { KhatmaPickSheet } from '@/features/khatma/components/khatma-pick-sheet';
 import {
   KhatmaReachedToast,
   type KhatmaReachedEvent,
 } from '@/features/khatma/components/khatma-reached-toast';
 import {
   khatmaCoversPage,
+  khatmaRangeHasPage,
+  undoKhatmaMarkSaved,
   khatmaStatus,
-  loadKhatma,
+  activeEntry,
+  loadKhatmaList,
   markKhatmaReached,
 } from '@/features/khatma/services/khatma';
 import { recordPageRead } from '@/features/reader/services/reading-history';
@@ -25,6 +29,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Modal,
   PanResponder,
@@ -550,11 +555,24 @@ export default function ReaderScreen() {
   });
 
   const khatmaQuery = useQuery({
-    queryKey: ['khatma'],
-    queryFn: () => loadKhatma(database),
+    queryKey: ['khatmas'],
+    queryFn: () => loadKhatmaList(database),
     staleTime: 0,
   });
   const [khatmaEvent, setKhatmaEvent] = useState<KhatmaReachedEvent | null>(null);
+  const [khatmaPick, setKhatmaPick] = useState<{
+    page: number;
+    ids: string[];
+    stoppedAt: { surahNumber: number; ayahNumber: number } | null;
+  } | null>(null);
+  const [khatmaUndo, setKhatmaUndo] = useState<{ id: number; khatmaId: string; page: number } | null>(null);
+  useEffect(() => {
+    if (khatmaUndo === null) {
+      return;
+    }
+    const timer = setTimeout(() => setKhatmaUndo(null), 12_000);
+    return () => clearTimeout(timer);
+  }, [khatmaUndo]);
 
   const recitersQuery = useQuery({
     queryKey: ['quran', 'reciters'],
@@ -771,30 +789,20 @@ export default function ReaderScreen() {
     return () => clearTimeout(timer);
   }, [database, queryClient, shownPageNumber]);
 
-  // "Reached here": marks the page of the selected ayah as the khatma's mark.
-  const markKhatmaHere = useCallback(async (): Promise<string | void> => {
-    const pageToMark = shownPageNumber ?? activePageNumber;
-    if (pageToMark === null) {
-      return 'تعذر تحديد الصفحة.';
-    }
+  // "Reached here": marks the page of the selected ayah in a khatma. With more
+  // than one khatma running, a small window asks which one first.
+  const markKhatmaAt = useCallback(
+    async (
+      khatmaId: string | null,
+      pageToMark: number,
+      stoppedAt: { surahNumber: number; ayahNumber: number } | null,
+    ): Promise<string | void> => {
     const today = toDateKey(new Date());
-    // The last selected ayah is where the reader stopped.
-    const current = useReaderSelectionStore.getState().selection;
-    const stoppedAt =
-      current === null
-        ? null
-        : {
-            surahNumber: current.surahNumber,
-            ayahNumber:
-              current.type === 'range'
-                ? Math.max(...current.ayahs.map((ayah) => ayah.ayahNumber))
-                : current.ayah.ayahNumber,
-          };
-    const result = await markKhatmaReached(database, pageToMark, today, stoppedAt);
+    const result = await markKhatmaReached(database, pageToMark, today, stoppedAt, khatmaId);
     if (result === null) {
       return 'ابدأ ختمة من الشاشة الرئيسية أولاً.';
     }
-    queryClient.setQueryData(['khatma'], result.khatma);
+    queryClient.setQueryData(['khatmas'], result.list);
     if (result.kind === 'unchanged') {
       return result.reason === 'outside'
         ? 'الصفحة دي برّه نطاق الختمة.'
@@ -802,6 +810,7 @@ export default function ReaderScreen() {
           ? 'الصفحة دي متسجلة بالفعل.'
           : 'وصلت لصفحة أبعد من دي بالفعل.';
     }
+    setKhatmaUndo({ id: Date.now(), khatmaId: result.khatmaId, page: result.page });
     const status = khatmaStatus(result.khatma, today);
     setKhatmaEvent({
       id: Date.now(),
@@ -816,7 +825,44 @@ export default function ReaderScreen() {
     // Hide the word/ayah options so only the celebration shows.
     useReaderSelectionStore.getState().clearSelection();
     return `تم تسجيل وصولك لصفحة ${result.page}.`;
-  }, [activePageNumber, database, queryClient, shownPageNumber]);
+    },
+    [database, queryClient],
+  );
+
+  const markKhatmaHere = useCallback(async (): Promise<string | void> => {
+    const pageToMark = shownPageNumber ?? activePageNumber;
+    if (pageToMark === null) {
+      return 'تعذر تحديد الصفحة.';
+    }
+    // The last selected ayah is where the reader stopped.
+    const current = useReaderSelectionStore.getState().selection;
+    const stoppedAt =
+      current === null
+        ? null
+        : {
+            surahNumber: current.surahNumber,
+            ayahNumber:
+              current.type === 'range'
+                ? Math.max(...current.ayahs.map((ayah) => ayah.ayahNumber))
+                : current.ayah.ayahNumber,
+          };
+    // Only khatmas whose page range contains this page can be updated from here.
+    const running = (await loadKhatmaList(database)).items;
+    if (running.length === 0) {
+      return 'ابدأ ختمة من الشاشة الرئيسية أولاً.';
+    }
+    const eligible = running.filter((item) => khatmaRangeHasPage(item.khatma, pageToMark));
+    if (eligible.length === 0) {
+      return running.length === 1
+        ? 'الصفحة دي برّه نطاق الختمة.'
+        : 'مفيش ختمة نطاقها يشمل الصفحة دي، فمفيش حاجة تتحدّث.';
+    }
+    if (eligible.length > 1) {
+      setKhatmaPick({ page: pageToMark, ids: eligible.map((item) => item.id), stoppedAt });
+      return;
+    }
+    return markKhatmaAt(eligible[0].id, pageToMark, stoppedAt);
+  }, [activePageNumber, database, markKhatmaAt, shownPageNumber]);
 
   useEffect(() => {
     if (!page || page.pageNumber !== activePageNumber) {
@@ -1733,12 +1779,16 @@ export default function ReaderScreen() {
       ayahNumber: ayah.ayahNumber,
     }));
   }, [selection]);
+  const activeKhatma = khatmaQuery.data ? (activeEntry(khatmaQuery.data)?.khatma ?? null) : null;
   const currentKhatmaPage = shownPageNumber ?? activePageNumber;
   const isDailyReadingComplete =
     selectedAyahReferences.length > 0 &&
     currentKhatmaPage !== null &&
     khatmaQuery.data != null &&
-    khatmaCoversPage(khatmaQuery.data, currentKhatmaPage);
+    khatmaQuery.data.items.some((item) => khatmaRangeHasPage(item.khatma, currentKhatmaPage)) &&
+    khatmaQuery.data.items
+      .filter((item) => khatmaRangeHasPage(item.khatma, currentKhatmaPage))
+      .every((item) => khatmaCoversPage(item.khatma, currentKhatmaPage));
 
   const isBookmarked = selection
     ? selection.type === 'range'
@@ -2168,7 +2218,7 @@ export default function ReaderScreen() {
           isWordSaved={isWordSaved}
           isDailyReadingReady={khatmaQuery.data !== undefined}
           isDailyReadingComplete={isDailyReadingComplete}
-          khatmaKind={khatmaQuery.data?.kind ?? 'reading'}
+          khatmaKind={activeKhatma?.kind ?? 'reading'}
           isAudioPlaying={isPlayingAudio}
           onHighlightsChanged={() => setHighlightRevision((revision) => revision + 1)}
           onToggleBookmark={toggleBookmark}
@@ -2180,6 +2230,55 @@ export default function ReaderScreen() {
           onOpenAyah={openAyah}
           pageAyahs={tafsirPageAyahs}
         />
+      )}
+      <KhatmaPickSheet
+        visible={khatmaPick !== null}
+        items={(khatmaQuery.data?.items ?? []).filter((item) => khatmaPick?.ids.includes(item.id))}
+        today={toDateKey(new Date())}
+        page={khatmaPick?.page ?? null}
+        onCancel={() => setKhatmaPick(null)}
+        onPick={(id) => {
+          const pick = khatmaPick;
+          setKhatmaPick(null);
+          if (pick) {
+            void markKhatmaAt(id, pick.page, pick.stoppedAt).then((message) => {
+              if (message) {
+                Alert.alert('الختمة', message);
+              }
+            });
+          }
+        }}
+      />
+      {khatmaUndo && (
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 90, alignItems: 'center', zIndex: 150, elevation: 20 }}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              const target = khatmaUndo;
+              setKhatmaUndo(null);
+              setKhatmaEvent(null);
+              void undoKhatmaMarkSaved(database, target.khatmaId).then((list) => {
+                queryClient.setQueryData(['khatmas'], list);
+              });
+            }}
+            style={{
+              flexDirection: 'row-reverse',
+              alignItems: 'center',
+              gap: 8,
+              backgroundColor: '#0B4F3B',
+              borderColor: 'rgba(216,181,109,0.75)',
+              borderWidth: 1,
+              borderRadius: 24,
+              paddingHorizontal: 16,
+              paddingVertical: 10,
+            }}
+          >
+            <Ionicons name="arrow-undo" size={16} color="#F3DDA6" />
+            <Text style={{ color: '#FFF9EA', fontWeight: '800' }}>
+              تراجع عن تسجيل صفحة {toArabicNumbers(khatmaUndo.page)}
+            </Text>
+          </Pressable>
+        </View>
       )}
       {khatmaEvent && (
         <KhatmaReachedToast

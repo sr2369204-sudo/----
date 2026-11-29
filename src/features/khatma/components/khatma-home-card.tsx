@@ -18,10 +18,12 @@ import { khatmaRangeLabel, surahLabel } from '@/features/khatma/utils/khatma-lab
 type Props = {
   khatma: Khatma | null;
   loading: boolean;
+  /** Number of running khatmas. */
+  count?: number;
   today: string;
 };
 
-export function KhatmaHomeCard({ khatma, loading, today }: Props) {
+export function KhatmaHomeCard({ khatma, loading, count = 0, today }: Props) {
   const status = khatma ? khatmaStatus(khatma, today) : null;
 
   return (
@@ -41,7 +43,9 @@ export function KhatmaHomeCard({ khatma, loading, today }: Props) {
             <View style={styles.main}>
               <KhatmaPercentRing fraction={status.done / status.total} size={112} />
               <View style={styles.copy}>
-                <Text style={styles.kicker}>بسم الله الرحمن الرحيم</Text>
+                <Text style={styles.kicker}>
+                  {count > 1 ? `بسم الله الرحمن الرحيم · ${toArabicNumbers(count)} ختمات` : 'بسم الله الرحمن الرحيم'}
+                </Text>
                 <Text style={styles.title}>{KHATMA_KIND_TEXT[khatma.kind].title}</Text>
                 <Text style={styles.subtitle}>{khatmaRangeLabel(khatma)}</Text>
                 <Text style={styles.stat}>
