@@ -96,6 +96,11 @@ class AdhanAlarmModule : Module() {
       }
     }
 
+    Function("scheduleTest") { json: String ->
+      val ctx = context
+      if (ctx == null) "" else AdhanScheduler.scheduleTest(ctx, json)
+    }
+
     Function("status") {
       val ctx = context
       if (ctx == null) "" else AdhanScheduler.status(ctx)

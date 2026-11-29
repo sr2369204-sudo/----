@@ -21,6 +21,7 @@ import { MUEZZINS, type MuezzinId } from '@/features/prayer/data/adhan-media';
 import {
   ensureNotificationPermission,
   PRAYER_LABELS,
+  scheduleTestAdhan,
   syncAdhanNotifications,
 } from '@/features/prayer/services/adhan-scheduler';
 import {
@@ -109,6 +110,26 @@ export default function AdhanSettingsScreen() {
     } catch (error) {
       console.error('تعذر حفظ إعداد شريط الصلاة.', error);
       setNotice('تعذر حفظ الإعداد.');
+    }
+  };
+
+  const [testMsg, setTestMsg] = useState('');
+  const runTest = async () => {
+    setTestMsg('');
+    try {
+      const allowed = await ensureNotificationPermission();
+      if (!allowed) {
+        setTestMsg('الإشعارات غير مسموحة للتطبيق، فعّلها أولا.');
+        return;
+      }
+      const failure = await scheduleTestAdhan(database);
+      setTestMsg(
+        failure
+          ? `تعذر ضبط التجربة: ${failure}`
+          : 'اتضبط أذان تجريبي بعد ١٠ ثواني. اقفل الشاشة الآن وانتظر. بعدها اضغط "فحص الشريط والأذان" للنتيجة.',
+      );
+    } catch (error) {
+      setTestMsg(`تعذر ضبط التجربة: ${String(error)}`);
     }
   };
 
@@ -209,6 +230,22 @@ export default function AdhanSettingsScreen() {
                   {barReport ? (
                     <Text selectable style={[styles.rowSub, { color: glass.textSecondary }]}>
                       {barReport}
+                    </Text>
+                  ) : null}
+                </View>
+              </GlassCard>
+            </Pressable>
+          ) : null}
+
+          {Platform.OS === 'android' ? (
+            <Pressable accessibilityRole="button" onPress={() => void runTest()}>
+              <GlassCard palette={glass} style={styles.row}>
+                <Ionicons name="timer-outline" size={20} color={glass.textSecondary} />
+                <View style={styles.rowText}>
+                  <Text style={[styles.rowTitle, { color: glass.text }]}>تجربة: أذان بعد ١٠ ثواني</Text>
+                  {testMsg ? (
+                    <Text selectable style={[styles.rowSub, { color: glass.textSecondary }]}>
+                      {testMsg}
                     </Text>
                   ) : null}
                 </View>

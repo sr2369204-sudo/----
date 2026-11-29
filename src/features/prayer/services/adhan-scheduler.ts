@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import {
   cancelNativeAdhan,
   scheduleNativeAdhan,
+  scheduleNativeTestAdhan,
   type NativeAdhanItem,
 } from '@/features/prayer/services/adhan-native';
 import { muezzinById, MUEZZINS } from '@/features/prayer/data/adhan-media';
@@ -162,4 +163,20 @@ export async function syncAdhanNotifications(database: SQLiteDatabase): Promise<
     count += 1;
   }
   return count;
+}
+
+/** Developer test: a real adhan alarm in 10 seconds, through the same path as the daily alarms. */
+export async function scheduleTestAdhan(database: SQLiteDatabase): Promise<string | null> {
+  const settings = await loadAdhanSettings(database);
+  const muezzin = muezzinById(settings.muezzin);
+  const at = Date.now() + 10_000;
+  return scheduleNativeTestAdhan({
+    id: `test-${at}`,
+    prayer: 'test',
+    title: 'تجربة: أذان بعد ١٠ ثواني',
+    body: 'تجربة من الإعدادات',
+    channel: channelFor(muezzin.id),
+    sound: muezzin.rawSound,
+    at,
+  });
 }

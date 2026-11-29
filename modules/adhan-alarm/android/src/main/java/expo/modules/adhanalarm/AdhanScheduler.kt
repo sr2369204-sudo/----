@@ -85,6 +85,20 @@ object AdhanScheduler {
     }
   }
 
+  /** One extra alarm for the settings screen's test button; not saved, so a re-sync leaves it alone. */
+  fun scheduleTest(context: Context, json: String): String {
+    val result = JSONObject()
+    try {
+      val ok = register(context, JSONObject(json))
+      result.put("ok", ok)
+      result.put("error", if (ok) "" else "register-failed")
+    } catch (e: Throwable) {
+      result.put("ok", false)
+      result.put("error", e.toString())
+    }
+    return result.toString()
+  }
+
   private fun cancelItem(context: Context, item: JSONObject) {
     val alarms = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     alarms.cancel(pendingFor(context, item))
