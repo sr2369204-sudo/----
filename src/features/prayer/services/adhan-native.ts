@@ -9,6 +9,9 @@ type NativeAdhan = {
   hideBar(): boolean;
   barDiagnostics(): string;
   adhanDiagnostics(): string;
+  adhanPlayback(): string;
+  stopAdhan(): boolean;
+  recordScreen(via: string, prayer: string): boolean;
 };
 
 export type NativeAdhanItem = {
@@ -111,6 +114,8 @@ export function nativePrayerBarDiagnostics(): PrayerBarDiagnostics | null {
 export type AdhanDiagnostics = {
   schedule: string;
   fire: string;
+  service?: string;
+  screen?: string;
   exact: boolean;
   fullScreen: boolean;
   nextAlarmClock: number;
@@ -123,5 +128,36 @@ export function nativeAdhanDiagnostics(): AdhanDiagnostics | null {
     return raw ? (JSON.parse(raw) as AdhanDiagnostics) : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * When the native service is already playing the adhan, stops it and returns
+ * where it was (in seconds) so the adhan screen can carry on from there;
+ * null when nothing is playing natively.
+ */
+export function takeOverNativeAdhan(expectedSound: string): number | null {
+  try {
+    const raw = native?.adhanPlayback();
+    if (!raw) {
+      return null;
+    }
+    const state = JSON.parse(raw) as { playing: boolean; positionMs: number; sound: string };
+    if (!state.playing) {
+      return null;
+    }
+    native?.stopAdhan();
+    return state.sound === expectedSound ? state.positionMs / 1000 : 0;
+  } catch {
+    return null;
+  }
+}
+
+/** Notes that the adhan screen opened and how ("auto", "tap" or "app"), for the check report. */
+export function recordNativeAdhanScreen(via: string, prayer: string): void {
+  try {
+    native?.recordScreen(via, prayer);
+  } catch {
+    // Diagnostics only.
   }
 }

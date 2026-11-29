@@ -60,6 +60,26 @@ class AdhanAlarmModule : Module() {
       true
     }
 
+    Function("adhanPlayback") {
+      AdhanService.playback()
+    }
+
+    Function("stopAdhan") {
+      val ctx = context
+      if (ctx != null) {
+        AdhanService.stop(ctx)
+      }
+      true
+    }
+
+    Function("recordScreen") { via: String, prayer: String ->
+      val ctx = context
+      if (ctx != null) {
+        AdhanScheduler.recordScreen(ctx, via, prayer)
+      }
+      true
+    }
+
     Function("status") {
       val ctx = context
       if (ctx == null) "" else AdhanScheduler.status(ctx)

@@ -186,6 +186,24 @@ export function adhanCheckReport(): string {
     } else {
       lines.push('لم يشتغل أي منبه بعد.');
     }
+    if (d.service) {
+      const v = JSON.parse(d.service) as { at: number; state: string; error: string };
+      lines.push(`الصوت المباشر: ${clock(v.at)}، ${v.state}${v.error ? `، ${v.error}` : ''}`);
+    } else {
+      lines.push('الصوت المباشر: لم يشتغل بعد.');
+    }
+    if (d.screen) {
+      const v = JSON.parse(d.screen) as { at: number; via: string; prayer: string };
+      const how =
+        v.via === 'auto'
+          ? 'فتحت تلقائيا (فوق القفل)'
+          : v.via === 'tap'
+            ? 'فتحت بالضغط على الإشعار'
+            : 'فتحت من داخل التطبيق';
+      lines.push(`شاشة الأذان: ${clock(v.at)}، ${how}`);
+    } else {
+      lines.push('شاشة الأذان: لم تُفتح بعد.');
+    }
   } catch {
     lines.push('تعذر قراءة السجل.');
   }

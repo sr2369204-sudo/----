@@ -11,6 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { toArabicNumbers } from '@/features/home/utils/format';
 import { ADHAN_PHRASES, muezzinById, phraseIndexAt } from '@/features/prayer/data/adhan-media';
+import { recordNativeAdhanScreen, takeOverNativeAdhan } from '@/features/prayer/services/adhan-native';
 import { PRAYER_LABELS } from '@/features/prayer/services/adhan-scheduler';
 import {
   DEFAULT_ADHAN_SETTINGS,
@@ -27,7 +28,7 @@ import { loadPrayerCity } from '@/features/prayer/services/prayer-settings';
  */
 export default function AdhanScreen() {
   const database = useSQLiteContext();
-  const params = useLocalSearchParams<{ prayer?: string }>();
+  const params = useLocalSearchParams<{ prayer?: string; via?: string }>();
   const [settings, setSettings] = useState<AdhanSettings>(DEFAULT_ADHAN_SETTINGS);
   const [place, setPlace] = useState('');
   const muezzin = muezzinById(settings.muezzin);
@@ -49,14 +50,26 @@ export default function AdhanScreen() {
     );
   }, []);
 
-  // Start once, as soon as the chosen recording has loaded.
+  useEffect(() => {
+    recordNativeAdhanScreen(params.via ?? 'app', params.prayer ?? '');
+  }, [params.via, params.prayer]);
+
+  // Start once, as soon as the chosen recording has loaded. If the background
+  // service was already playing it, carry on from where it was.
   const started = useRef(false);
   useEffect(() => {
     if (status.isLoaded && !started.current) {
       started.current = true;
-      player.play();
+      const resumeAt = takeOverNativeAdhan(muezzin.rawSound);
+      if (resumeAt && resumeAt > 0.5) {
+        void Promise.resolve(player.seekTo(resumeAt + 0.2))
+          .catch(() => undefined)
+          .then(() => player.play());
+      } else {
+        player.play();
+      }
     }
-  }, [player, status.isLoaded]);
+  }, [player, status.isLoaded, muezzin.rawSound]);
 
   const images = useMemo(() => visibleImages(settings), [settings]);
   const phraseIndex = phraseIndexAt(muezzin.phraseStarts, status.currentTime);

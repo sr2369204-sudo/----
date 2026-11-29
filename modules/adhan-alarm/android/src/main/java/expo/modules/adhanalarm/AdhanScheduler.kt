@@ -161,12 +161,41 @@ object AdhanScheduler {
     }
   }
 
+  fun recordService(context: Context, state: String, error: String) {
+    try {
+      val json = JSONObject()
+      json.put("at", System.currentTimeMillis())
+      json.put("state", state)
+      json.put("error", error)
+      context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .edit().putString("last_service", json.toString()).apply()
+    } catch (e: Throwable) {
+      // Diagnostics only.
+    }
+  }
+
+  /** The adhan screen opened; [via] is "auto" (full-screen intent), "tap" or "app". */
+  fun recordScreen(context: Context, via: String, prayer: String) {
+    try {
+      val json = JSONObject()
+      json.put("at", System.currentTimeMillis())
+      json.put("via", via)
+      json.put("prayer", prayer)
+      context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .edit().putString("last_screen", json.toString()).apply()
+    } catch (e: Throwable) {
+      // Diagnostics only.
+    }
+  }
+
   /** What was last scheduled and the last time an alarm fired, for the settings screen. */
   fun diagnostics(context: Context): String {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val json = JSONObject()
     json.put("schedule", prefs.getString("last_schedule", "") ?: "")
     json.put("fire", prefs.getString("last_fire", "") ?: "")
+    json.put("service", prefs.getString("last_service", "") ?: "")
+    json.put("screen", prefs.getString("last_screen", "") ?: "")
     json.put("exact", canExact(context))
     json.put("fullScreen", canFullScreen(context))
     val alarms = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager

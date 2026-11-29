@@ -383,9 +383,14 @@ object PrayerBar {
   private fun scheduleRefresh(context: Context, now: Long, next: Marker?) {
     val alarms = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     var at = now + REFRESH_MS
-    if (next != null && next.at + 1_500L < at) at = next.at + 1_500L
+    if (next != null && next.at + 500L < at) at = next.at + 500L
     try {
-      alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, refreshIntent(context))
+      val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
+      if (exact) {
+        alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, refreshIntent(context))
+      } else {
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, refreshIntent(context))
+      }
     } catch (e: Throwable) {
       // The app refreshes the bar whenever it opens.
     }

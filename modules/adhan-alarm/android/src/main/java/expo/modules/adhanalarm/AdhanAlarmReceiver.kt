@@ -23,6 +23,29 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val prayer = intent.getStringExtra("prayer") ?: ""
     val at = intent.getLongExtra("at", 0L)
+    // The bar's countdown reaches zero now: roll it over to the next prayer.
+    try {
+      PrayerBar.refresh(context)
+    } catch (e: Throwable) {
+      // The bar refreshes itself later.
+    }
+    val open = appIsOpen(context)
+    if (!open && !intent.getBooleanExtra("noservice", false)) {
+      try {
+        val service = Intent(context, AdhanService::class.java)
+        service.putExtras(intent)
+        service.action = "expo.modules.adhanalarm.ADHAN_PLAY"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          context.startForegroundService(service)
+        } else {
+          context.startService(service)
+        }
+        AdhanScheduler.recordFire(context, prayer, at, false, "service", "")
+        return
+      } catch (e: Throwable) {
+        AdhanScheduler.recordFire(context, prayer, at, false, "service-failed", e.toString())
+      }
+    }
     try {
       fire(context, intent, true)
       AdhanScheduler.recordFire(context, prayer, at, appIsOpen(context), "ok", "")
@@ -37,8 +60,8 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
     }
   }
 
-  private fun screenIntent(context: Context, prayer: String, at: Long): Intent {
-    val uri = Uri.parse("mushaf://adhan?prayer=" + Uri.encode(prayer) + "&at=" + at)
+  private fun screenIntent(context: Context, prayer: String, at: Long, via: String): Intent {
+    val uri = Uri.parse("mushaf://adhan?prayer=" + Uri.encode(prayer) + "&at=" + at + "&via=" + via)
     val launch = Intent(Intent.ACTION_VIEW, uri)
     launch.setPackage(context.packageName)
     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -86,7 +109,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
     val channel = intent.getStringExtra("channel") ?: "adhan-calm-v1"
     val sound = intent.getStringExtra("sound") ?: "adhan_calm.ogg"
     val at = intent.getLongExtra("at", 0L)
-    val launch = screenIntent(context, prayer, at)
+    val launch = screenIntent(context, prayer, at, if (withFullScreen) "auto" else "tap")
 
     if (withFullScreen && appIsOpen(context)) {
       try {
