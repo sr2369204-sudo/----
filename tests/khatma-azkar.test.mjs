@@ -319,8 +319,17 @@ test('no day limit, a share under one page, and marking by ayah', async () => {
   const id = list.items[0].id;
   list = k.replaceKhatmaInList(list, id, mid.khatma, long);
   assert.equal(k.undoKhatmaMark(list, id).items[0].khatma.done, 0);
-  // reverse khatmas keep counting whole pages
+  // reverse khatmas count by ayah too
   const rev = k.startKhatma('2026-01-01', 30, { startPage: 480, endPage: 1, reverse: true });
+  // pages go down, ayahs inside a page go forward: 41:5 is 5 of 11 ayahs of page 477 (the 4th page from 480)
+  const revAyah = k.markReached(rev, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 5 });
+  assert.equal(revAyah.kind, 'advanced');
+  assert.ok(Math.abs(revAyah.khatma.done - (3 + 5 / 11)) < 0.001);
+  const revNext = k.markReached(revAyah.khatma, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 8 });
+  assert.ok(revNext.khatma.done > revAyah.khatma.done && revNext.khatma.done < 4);
+  assert.equal(k.markReached(revAyah.khatma, 477, '2026-01-01', { surahNumber: 41, ayahNumber: 2 }).reason, 'earlier');
+  assert.equal(k.khatmaStatus(revAyah.khatma, '2026-01-01').reachedPage, 477);
+  assert.equal(k.khatmaStatus(revAyah.khatma, '2026-01-01').nextPage, 477);
   assert.equal(k.markReached(rev, 470, '2026-01-01', { surahNumber: 41, ayahNumber: 3 }).khatma.done, 11);
   // a daily share of a page or more is still a whole number of pages
   assert.equal(k.khatmaStatus(k.startKhatma('2026-01-01', 30), '2026-01-01').perDay, 21);

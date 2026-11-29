@@ -407,9 +407,9 @@ export function markReached(
   if (wholePage > khatmaTotal(rolled)) {
     return { kind: 'unchanged', khatma: rolled, reason: 'outside' };
   }
-  // An ayah on this page counts only the part of the page up to it. A reversed khatma, a
+  // An ayah on this page counts only the part of the page up to it (also in a reversed khatma, where pages go down but ayahs inside a page go forward). A
   // missing ayah or an ayah of another page counts the whole page, as before.
-  const position = ayah && !rolled.reverse ? ayahPosition(ayah) : null;
+  const position = ayah ? ayahPosition(ayah) : null;
   const partial = position !== null && position.page === clampPage(pageNumber) ? position.fraction : 1;
   const target = round3(wholePage - 1 + partial);
   if (target > rolled.done) {
