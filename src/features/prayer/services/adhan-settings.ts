@@ -1,5 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import {
+  defaultImageGroups,
+  imageIdsForPrayer,
+  parseImageGroups,
+  type ImageGroupSettings,
+} from '@/features/prayer/services/adhan-image-groups';
 import { DOWNLOADABLE_VOICES } from '@/features/prayer/data/adhan-voices';
 import {
   ADHAN_IMAGES,
@@ -11,15 +17,13 @@ import {
 export const ADHAN_PRAYERS = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] as const;
 export type AdhanPrayerId = (typeof ADHAN_PRAYERS)[number];
 
-export type AdhanSettings = {
+export type AdhanSettings = ImageGroupSettings & {
   enabled: boolean;
   /** Default voice, used for any prayer without its own choice. */
   muezzin: MuezzinId;
   /** Voice chosen per prayer. */
   prayerMuezzin: Partial<Record<AdhanPrayerId, MuezzinId>>;
   prayers: Record<AdhanPrayerId, boolean>;
-  /** Photos the user hid from the adhan screen. */
-  hiddenImages: string[];
 };
 
 const KEY = 'adhan.settings';
@@ -35,7 +39,7 @@ export const DEFAULT_ADHAN_SETTINGS: AdhanSettings = {
   muezzin: DEFAULT_MUEZZIN,
   prayerMuezzin: {},
   prayers: { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true },
-  hiddenImages: [],
+  ...defaultImageGroups(),
 };
 
 export async function loadAdhanSettings(database: SQLiteDatabase): Promise<AdhanSettings> {
@@ -59,7 +63,7 @@ export async function loadAdhanSettings(database: SQLiteDatabase): Promise<Adhan
         ),
       ) as AdhanSettings['prayerMuezzin'],
       prayers: { ...DEFAULT_ADHAN_SETTINGS.prayers, ...(saved.prayers ?? {}) },
-      hiddenImages: Array.isArray(saved.hiddenImages) ? saved.hiddenImages : [],
+      ...parseImageGroups(saved, ADHAN_IMAGES.map((image) => image.id)),
     };
   } catch {
     return DEFAULT_ADHAN_SETTINGS;
@@ -79,9 +83,14 @@ export async function saveAdhanSettings(
   );
 }
 
-/** Photos that may appear: all of them minus the hidden ones, never empty. */
-export function visibleImages(settings: AdhanSettings) {
-  const shown = ADHAN_IMAGES.filter((image) => !settings.hiddenImages.includes(image.id));
+/** Photos for a prayer, in the order of its group. Never empty. */
+export function visibleImages(settings: AdhanSettings, prayer?: string | null) {
+  const ids = imageIdsForPrayer(
+    settings,
+    prayer,
+    ADHAN_IMAGES.map((image) => image.id),
+  );
+  const shown = ids.flatMap((id) => ADHAN_IMAGES.filter((image) => image.id === id));
   return shown.length > 0 ? shown : ADHAN_IMAGES;
 }
 

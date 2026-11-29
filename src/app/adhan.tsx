@@ -79,7 +79,7 @@ export default function AdhanScreen() {
     }
   }, [player, settingsReady, status.isLoaded, muezzin.rawSound, muezzin.soundPath]);
 
-  const images = useMemo(() => visibleImages(settings), [settings]);
+  const images = useMemo(() => visibleImages(settings, params.prayer), [settings, params.prayer]);
   const phraseIndex = phraseIndexAt(muezzin.phraseStarts, status.currentTime);
   const image = images[phraseIndex % images.length];
   const finished = status.didJustFinish || (status.duration > 0 && status.currentTime >= status.duration - 0.3);
