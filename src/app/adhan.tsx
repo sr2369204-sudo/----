@@ -5,6 +5,7 @@ import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-au
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
+import { useFonts } from 'expo-font';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,11 +24,13 @@ import {
 import { loadPrayerCity } from '@/features/prayer/services/prayer-settings';
 
 /**
- * Full-screen adhan: a photo behind, one phrase at a time in a glass card,
+ * Full-screen adhan: a photo behind, one phrase at a time centred in calligraphy,
  * replaced by the next phrase as the muezzin sings it. Only a close button.
  */
 export default function AdhanScreen() {
   const database = useSQLiteContext();
+  const [fontsReady] = useFonts({ ArefRuqaa: require('../../assets/fonts/ArefRuqaa-Regular.ttf') });
+  const calligraphy = fontsReady ? 'ArefRuqaa' : undefined;
   const params = useLocalSearchParams<{ prayer?: string; via?: string }>();
   const [settings, setSettings] = useState<AdhanSettings>(DEFAULT_ADHAN_SETTINGS);
   const [place, setPlace] = useState('');
@@ -99,7 +102,7 @@ export default function AdhanScreen() {
         transition={900}
       />
       <LinearGradient
-        colors={['rgba(5,30,24,0.6)', 'rgba(5,30,24,0.12)', 'rgba(5,30,24,0.2)', 'rgba(5,30,24,0.82)']}
+        colors={['rgba(5,30,24,0.6)', 'rgba(5,30,24,0.4)', 'rgba(5,30,24,0.4)', 'rgba(5,30,24,0.82)']}
         locations={[0, 0.3, 0.55, 1]}
         style={StyleSheet.absoluteFill}
       />
@@ -115,19 +118,22 @@ export default function AdhanScreen() {
             <Ionicons name="close" size={24} color="#fff" />
           </Pressable>
           <View style={styles.headings}>
-            <Text style={styles.kicker}>{prayerLabel ? 'حان الآن موعد' : 'الأذان'}</Text>
-            {prayerLabel ? <Text style={styles.title}>{`أذان ${prayerLabel}`}</Text> : null}
+            <Text style={styles.kicker}>{prayerLabel ? 'حان الآن وقت أذان' : 'الأذان'}</Text>
+            {prayerLabel ? <Text style={[styles.title, { fontFamily: calligraphy }]}>{prayerLabel}</Text> : null}
             {place ? <Text style={styles.place}>{place}</Text> : null}
           </View>
           <View style={styles.closeSpacer} />
         </View>
 
+        <View style={styles.center}>
+          <View style={styles.goldLine} />
+          <Text style={[styles.phrase, { fontFamily: calligraphy }]}>
+            {finished ? 'تقبّل الله صلاتكم' : muezzin.phrases[phraseIndex]}
+          </Text>
+          <View style={styles.goldLine} />
+        </View>
+
         <View style={styles.bottom}>
-          <View style={styles.phraseCard}>
-            <Text style={styles.phrase}>
-              {finished ? 'تقبّل الله صلاتكم' : muezzin.phrases[phraseIndex]}
-            </Text>
-          </View>
           <View style={styles.dots}>
             {muezzin.phrases.map((_, index) => (
               <View
@@ -167,33 +173,22 @@ const styles = StyleSheet.create({
   },
   closeSpacer: { width: 44 },
   headings: { flex: 1, alignItems: 'center' },
-  kicker: { color: '#F0D79A', fontSize: 14 },
+  kicker: { color: '#fff', fontSize: 15 },
   title: {
-    color: '#fff',
-    fontSize: 32,
-    fontWeight: '700',
-    lineHeight: 46,
+    color: '#F0D79A',
+    fontSize: 44,
+    lineHeight: 70,
     textShadowColor: 'rgba(0,0,0,0.5)',
     textShadowRadius: 12,
   },
   place: { color: 'rgba(255,255,255,0.9)', fontSize: 14 },
   bottom: { paddingHorizontal: 18, paddingBottom: 26, gap: 14 },
-  phraseCard: {
-    minHeight: 120,
-    borderRadius: 28,
-    paddingVertical: 22,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.38)',
-  },
+  center: { alignItems: 'center', paddingHorizontal: 24, gap: 16 },
+  goldLine: { width: 90, height: 1, backgroundColor: 'rgba(230,196,110,0.8)' },
   phrase: {
     color: '#fff',
-    fontSize: 34,
-    fontWeight: '700',
-    lineHeight: 56,
+    fontSize: 38,
+    lineHeight: 66,
     textAlign: 'center',
     textShadowColor: 'rgba(0,0,0,0.55)',
     textShadowRadius: 12,
