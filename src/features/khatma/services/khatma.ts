@@ -381,6 +381,11 @@ export function roundPagesForDisplay(value: number): number {
 /** Average ayahs per page, to say a part of a page as a number of ayahs. */
 export const AYAHS_PER_PAGE = 6236 / MUSHAF_PAGES;
 
+/** A part of a page as a number of ayahs, at least 1 (0.35 page is about 4 ayahs). */
+export function ayahsForPages(pages: number): number {
+  return Math.max(1, Math.round(pages * AYAHS_PER_PAGE));
+}
+
 function clampPage(value: number): number {
   return Math.max(1, Math.min(MUSHAF_PAGES, Math.round(value)));
 }
@@ -647,7 +652,7 @@ export function markReached(
 }
 
 /** A share of pages rounded up: whole pages from one page up, tenths of a page below that. */
-function ceilShare(pages: number): number {
+export function ceilShare(pages: number): number {
   return pages >= 1 ? Math.ceil(pages - 1e-9) : Math.ceil(pages * 10 - 1e-9) / 10;
 }
 

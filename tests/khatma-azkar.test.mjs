@@ -370,3 +370,10 @@ test('no day limit, a share under one page, and marking by ayah', async () => {
   assert.equal(k.khatmaStatus(k.startKhatma('2026-01-01', 30), '2026-01-01').perDay, 21);
   assert.equal(k.khatmaStatus(k.startKhatma('2026-01-01', 365), '2026-01-01').perDay, 2);
 });
+
+test('a daily share under a page is shown as ayahs, never rounded up to a page', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  assert.equal(k.ayahsForPages(21 / 60), 4); // 0.35 page is about 4 ayahs
+  assert.equal(k.ayahsForPages(0.001), 1);
+  assert.equal(k.ayahsForPages(0.5), 5);
+});

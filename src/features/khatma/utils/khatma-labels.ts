@@ -1,6 +1,6 @@
 import { toArabicNumbers } from '@/features/home/utils/format';
 import { SURAH_END_PAGES, SURAH_START_PAGES } from '@/features/khatma/data/surah-start-pages';
-import { AYAHS_PER_PAGE, khatmaTotal, MUSHAF_PAGES, roundPagesForDisplay, type Khatma } from '@/features/khatma/services/khatma';
+import { ayahsForPages, khatmaTotal, MUSHAF_PAGES, roundPagesForDisplay, type Khatma } from '@/features/khatma/services/khatma';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
 
 function surahName(number: number): string {
@@ -80,12 +80,22 @@ export function formatPagesAr(pages: number): string {
     .replace('.', '٫');
 }
 
+/** The daily share as a number and its unit, for the setup summary: 21 pages over 60 days gives ٤ and "آيات كل يوم". */
+export function dailyShareParts(totalPages: number, days: number): { value: string; unit: string } {
+  const raw = totalPages / Math.max(1, days);
+  if (raw >= 1) {
+    return { value: toArabicNumbers(Math.ceil(raw - 1e-9)), unit: 'صفحة كل يوم' };
+  }
+  const ayahs = ayahsForPages(raw);
+  return { value: toArabicNumbers(ayahs), unit: ayahs === 1 ? 'آية كل يوم تقريبًا' : 'آيات كل يوم تقريبًا' };
+}
+
 /** "N صفحة", or for less than a page a number of ayahs: "حوالي ٥ آيات (نص صفحة)". */
 export function perDayLabel(perDay: number): string {
   if (perDay >= 1) {
     return `${formatPagesAr(perDay)} صفحة`;
   }
-  const ayahs = Math.max(1, Math.ceil(perDay * AYAHS_PER_PAGE));
+  const ayahs = ayahsForPages(perDay);
   const ayahText = ayahs === 1 ? 'آية' : ayahs <= 10 ? `${toArabicNumbers(ayahs)} آيات` : `${toArabicNumbers(ayahs)} آية`;
   const everyDays = Math.round(1 / perDay);
   return everyDays >= 2 ? `حوالي ${ayahText} (صفحة كل ${toArabicNumbers(everyDays)} أيام)` : `حوالي ${ayahText}`;

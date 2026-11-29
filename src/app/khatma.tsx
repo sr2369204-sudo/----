@@ -41,6 +41,7 @@ import {
   type KhatmaKind,
 } from '@/features/khatma/services/khatma';
 import {
+  dailyShareParts,
   dayMonthLabel,
   formatPagesAr,
   khatmaRangeLabel,
@@ -161,7 +162,7 @@ export default function KhatmaScreen() {
   };
 
   const plannedTotal = range ? khatmaTotal(range) : 0;
-  const plannedPerDay = range ? Math.ceil(plannedTotal / days) : 0;
+  const plannedShare = range ? dailyShareParts(plannedTotal, days) : null;
 
   const persist = useCallback(
     async (next: KhatmaList) => {
@@ -583,8 +584,8 @@ export default function KhatmaScreen() {
                   </View>
                   <View style={styles.summaryDivider} />
                   <View style={styles.summaryStat}>
-                    <Text style={styles.summaryNumber}>{toArabicNumbers(plannedPerDay)}</Text>
-                    <Text style={styles.summaryLabel}>صفحة كل يوم</Text>
+                    <Text style={styles.summaryNumber}>{plannedShare?.value}</Text>
+                    <Text style={styles.summaryLabel}>{plannedShare?.unit}</Text>
                   </View>
                 </View>
               ) : (
