@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import {
   hideNativePrayerBar,
   nativeAdhanAvailable,
+  nativePrayerBarDiagnostics,
   showNativePrayerBar,
 } from '@/features/prayer/services/adhan-native';
 import { prayerTimesForDay } from '@/features/prayer/services/prayer-engine';
@@ -106,4 +107,44 @@ export async function syncPrayerBar(database: SQLiteDatabase): Promise<boolean> 
     }
   }
   return showNativePrayerBar(await buildPrayerBarPayload(database));
+}
+
+const MODE_TEXT = { custom: 'التصميم المخصص', plain: 'إشعار بسيط (احتياطي)', none: 'لم يُنشر' } as const;
+
+/** Rebuilds the bar and returns a few Arabic lines saying what happened, for the settings screen. */
+export async function runPrayerBarCheck(database: SQLiteDatabase): Promise<string> {
+  if (Platform.OS !== 'android') {
+    return 'الشريط يعمل على أندرويد فقط.';
+  }
+  if (!nativeAdhanAvailable()) {
+    return 'وحدة أندرويد غير موجودة في هذه النسخة (ربما تعمل في Expo Go). ثبّت الـAPK.';
+  }
+  if (!(await loadPrayerBarEnabled(database))) {
+    return 'المفتاح مقفول.';
+  }
+  let jsResult = '';
+  try {
+    const shown = await syncPrayerBar(database);
+    jsResult = shown ? '' : 'لم يُرسل الطلب للنظام (الإذن أو الوحدة).';
+  } catch (error) {
+    jsResult = `خطأ في التطبيق: ${String(error)}`;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const d = nativePrayerBarDiagnostics();
+  if (!d) {
+    return `${jsResult} لا توجد نتيجة من أندرويد بعد.`.trim();
+  }
+  const next = d.nextAt ? new Date(d.nextAt).toLocaleTimeString('ar-EG') : 'لا يوجد';
+  return [
+    jsResult,
+    `الحالة: ${MODE_TEXT[d.mode] ?? d.mode}`,
+    `ظاهر في النظام: ${d.posted ? 'نعم' : 'لا'}`,
+    `إشعارات التطبيق: ${d.enabled ? 'مسموحة' : 'مقفولة'}`,
+    `أهمية القناة: ${d.channelImportance ?? 'غير معروف'}`,
+    `عدد المواقيت: ${d.markers}، الصلاة القادمة: ${next}`,
+    d.error ? `الخطأ: ${d.error}` : '',
+    `${d.device}، أندرويد ${d.sdk}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }

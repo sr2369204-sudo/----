@@ -7,6 +7,7 @@ type NativeAdhan = {
   status(): string;
   showBar(json: string): boolean;
   hideBar(): boolean;
+  barDiagnostics(): string;
 };
 
 export type NativeAdhanItem = {
@@ -80,5 +81,28 @@ export function hideNativePrayerBar(): void {
     native?.hideBar();
   } catch {
     // Module unavailable or nothing shown.
+  }
+}
+
+export type PrayerBarDiagnostics = {
+  at: number;
+  mode: 'custom' | 'plain' | 'none';
+  posted: boolean;
+  error: string;
+  markers: number;
+  nextAt: number;
+  sdk: number;
+  device: string;
+  enabled: boolean;
+  channelImportance?: number;
+};
+
+/** What the Android side did the last time it built the prayer notification. */
+export function nativePrayerBarDiagnostics(): PrayerBarDiagnostics | null {
+  try {
+    const raw = native?.barDiagnostics();
+    return raw ? (JSON.parse(raw) as PrayerBarDiagnostics) : null;
+  } catch {
+    return null;
   }
 }

@@ -42,6 +42,11 @@ class AdhanAlarmModule : Module() {
       }
     }
 
+    Function("barDiagnostics") {
+      val ctx = context
+      if (ctx == null) "" else PrayerBar.diagnostics(ctx)
+    }
+
     Function("hideBar") {
       val ctx = context
       if (ctx != null) {

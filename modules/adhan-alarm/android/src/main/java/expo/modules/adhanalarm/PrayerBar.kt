@@ -13,6 +13,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
@@ -28,6 +30,7 @@ object PrayerBar {
   private const val PREFS = "prayer_bar"
   private const val KEY_DATA = "data"
   private const val KEY_DISMISSED = "dismissed"
+  private const val KEY_DIAG = "diag"
   private const val CHANNEL = "prayer-bar-v1"
   private const val NOTIFICATION_ID = 4417
   private const val REFRESH_MS = 15 * 60_000L
@@ -48,7 +51,14 @@ object PrayerBar {
   fun show(context: Context, json: String): Boolean {
     JSONObject(json)
     prefs(context).edit().putString(KEY_DATA, json).putBoolean(KEY_DISMISSED, false).apply()
-    refresh(context)
+    // Build and post on the main thread: views are inflated here, and the JS thread has no Looper.
+    Handler(Looper.getMainLooper()).post {
+      try {
+        refresh(context)
+      } catch (e: Throwable) {
+        saveDiagnostics(context, "none", false, "refresh: " + e.toString(), 0, 0L)
+      }
+    }
     return true
   }
 
@@ -79,16 +89,66 @@ object PrayerBar {
     markers.sortBy { it.at }
     val next = markers.firstOrNull { it.at > now }
     val prev = markers.lastOrNull { it.at <= now }
+    var mode = "custom"
+    var error = ""
     try {
       post(context, buildCustom(context, data, now, next, prev))
     } catch (e: Throwable) {
+      error = "custom: " + e.toString()
+      mode = "plain"
       try {
         post(context, buildPlain(context, now, next, prev))
       } catch (e2: Throwable) {
-        // Nothing more to try; the next refresh starts again.
+        mode = "none"
+        error = error + " | plain: " + e2.toString()
       }
     }
+    saveDiagnostics(context, mode, isPosted(context), error, markers.size, next?.at ?: 0L)
     scheduleRefresh(context, now, next)
+  }
+
+  private fun isPosted(context: Context): Boolean {
+    return try {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      manager.activeNotifications.any { it.id == NOTIFICATION_ID }
+    } catch (e: Throwable) {
+      false
+    }
+  }
+
+  private fun saveDiagnostics(
+    context: Context,
+    mode: String,
+    posted: Boolean,
+    error: String,
+    markers: Int,
+    nextAt: Long,
+  ) {
+    try {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      val json = JSONObject()
+      json.put("at", System.currentTimeMillis())
+      json.put("mode", mode)
+      json.put("posted", posted)
+      json.put("error", error)
+      json.put("markers", markers)
+      json.put("nextAt", nextAt)
+      json.put("sdk", Build.VERSION.SDK_INT)
+      json.put("device", Build.MANUFACTURER + " " + Build.MODEL)
+      json.put("enabled", manager.areNotificationsEnabled())
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val channel = manager.getNotificationChannel(CHANNEL)
+        json.put("channelImportance", channel?.importance ?: -1)
+      }
+      prefs(context).edit().putString(KEY_DIAG, json.toString()).apply()
+    } catch (e: Throwable) {
+      // Diagnostics must never break the notification.
+    }
+  }
+
+  /** The result of the last build, for the settings screen. */
+  fun diagnostics(context: Context): String {
+    return prefs(context).getString(KEY_DIAG, null) ?: ""
   }
 
   private fun ensureChannel(context: Context) {

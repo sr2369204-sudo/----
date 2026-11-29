@@ -11,6 +11,7 @@ import { Spacing } from '@/constants/theme';
 import { GlassBackground, GlassCard, useGlassPalette } from '@/features/prayer/components/glass-kit';
 import {
   loadPrayerBarEnabled,
+  runPrayerBarCheck,
   savePrayerBarEnabled,
   syncPrayerBar,
 } from '@/features/prayer/services/prayer-bar';
@@ -52,6 +53,8 @@ export default function AdhanSettingsScreen() {
   const [settings, setSettings] = useState<AdhanSettings>(DEFAULT_ADHAN_SETTINGS);
   const [notice, setNotice] = useState('');
   const [barOn, setBarOn] = useState(true);
+  const [barReport, setBarReport] = useState('');
+  const [barChecking, setBarChecking] = useState(false);
   const [previewing, setPreviewing] = useState<MuezzinId | null>(null);
   const player = useAudioPlayer(null);
   const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -105,6 +108,18 @@ export default function AdhanSettingsScreen() {
     } catch (error) {
       console.error('تعذر حفظ إعداد شريط الصلاة.', error);
       setNotice('تعذر حفظ الإعداد.');
+    }
+  };
+
+  const checkBar = async () => {
+    setBarChecking(true);
+    setBarReport('');
+    try {
+      setBarReport(await runPrayerBarCheck(database));
+    } catch (error) {
+      setBarReport(`تعذر الفحص: ${String(error)}`);
+    } finally {
+      setBarChecking(false);
     }
   };
 
@@ -180,6 +195,23 @@ export default function AdhanSettingsScreen() {
                 </Text>
               </View>
             </GlassCard>
+          ) : null}
+          {Platform.OS === 'android' ? (
+            <Pressable accessibilityRole="button" disabled={barChecking} onPress={() => void checkBar()}>
+              <GlassCard palette={glass} style={styles.row}>
+                <Ionicons name="pulse" size={20} color={glass.textSecondary} />
+                <View style={styles.rowText}>
+                  <Text style={[styles.rowTitle, { color: glass.text }]}>
+                    {barChecking ? 'جارٍ الفحص...' : 'فحص شريط الصلاة'}
+                  </Text>
+                  {barReport ? (
+                    <Text selectable style={[styles.rowSub, { color: glass.textSecondary }]}>
+                      {barReport}
+                    </Text>
+                  ) : null}
+                </View>
+              </GlassCard>
+            </Pressable>
           ) : null}
 
           {notice ? <Text style={[styles.notice, { color: glass.gold }]}>{notice}</Text> : null}
