@@ -97,6 +97,11 @@ export type Khatma = {
   kind: KhatmaKind;
   startDate: string;
   targetDays: number;
+  /**
+   * A fixed daily portion in pages (an ayah portion is stored as a part of a page), when the reader
+   * chose "N pages or ayahs a day". The last day is then just what is left, not an even share.
+   */
+  portion?: number;
   /** Mushaf page where the khatma starts, e.g. 2 for Al-Baqarah. It wraps past page 604 back to 1. */
   startPage: number;
   /** Last Mushaf page of the khatma. 604 for a full khatma (1 for a reversed one). */
@@ -866,6 +871,7 @@ export function startKhatma(
     endPage?: number;
     done?: number;
     completed?: number;
+    portion?: number;
   } = {},
 ): Khatma {
   const startPage = clampPage(options.startPage ?? 1);
@@ -877,6 +883,7 @@ export function startKhatma(
     ...(reverse ? { reverse } : {}),
     startDate: today,
     targetDays: Math.max(1, Math.min(MAX_TARGET_DAYS, Math.round(targetDays))),
+    ...(options.portion !== undefined && options.portion > 0 ? { portion: options.portion } : {}),
     startPage,
     endPage,
     done,
@@ -910,6 +917,7 @@ export function parseKhatma(value: string | null): Khatma | null {
       ...(reverse ? { reverse } : {}),
       startDate: p.startDate,
       targetDays: p.targetDays as number,
+      ...(typeof p.portion === 'number' && Number.isFinite(p.portion) && p.portion > 0 ? { portion: p.portion } : {}),
       startPage,
       endPage,
       done,
@@ -1026,17 +1034,20 @@ export function khatmaStatus(khatma: Khatma, today: string): KhatmaStatus {
   const daysLeft = Math.max(1, khatma.targetDays - daysElapsed);
   const todayDone = Math.max(0, done - rolled.todayBase);
   // Today's share: what was left this morning spread over the days left.
-  const perDay = ceilShare((remaining + todayDone) / daysLeft);
+  const perDay = khatma.portion
+    ? Math.min(round3(remaining + todayDone), khatma.portion)
+    : ceilShare((remaining + todayDone) / daysLeft);
   // Lateness only counts once a day has ended: what the plan wanted by the end of
   // yesterday is the baseline, and today's own share is shown separately.
-  const expectedBeforeToday = Math.min(
-    total,
-    ceilShare((total * Math.min(khatma.targetDays, daysElapsed)) / khatma.targetDays),
-  );
-  const expectedByEndOfToday = Math.min(
-    total,
-    ceilShare((total * Math.min(khatma.targetDays, daysElapsed + 1)) / khatma.targetDays),
-  );
+  const expectedBy = (days: number) =>
+    Math.min(
+      total,
+      khatma.portion
+        ? round3(khatma.portion * days)
+        : ceilShare((total * Math.min(khatma.targetDays, days)) / khatma.targetDays),
+    );
+  const expectedBeforeToday = expectedBy(daysElapsed);
+  const expectedByEndOfToday = expectedBy(daysElapsed + 1);
   const behindBy = roundPagesForDisplay(
     done < expectedBeforeToday
       ? expectedBeforeToday - done
@@ -1255,5 +1266,6 @@ export function restartKhatma(khatma: Khatma, today: string): Khatma {
     startPage: khatma.startPage,
     endPage: khatma.endPage,
     completed: khatma.completed + finished,
+    portion: khatma.portion,
   });
 }
