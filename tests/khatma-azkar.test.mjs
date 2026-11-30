@@ -451,3 +451,14 @@ test('portion laps: second and third portions fill outer rings', async () => {
   assert.equal(k.portionsDoneText(2), 'تم إنهاء وردين');
   assert.equal(k.portionsDoneText(3), 'تم إنهاء ٣ أوراد');
 });
+
+test('daysForPortion: pages or ayahs a day give the days, rounded up', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  assert.equal(k.daysForPortion(604, 20, 'pages'), 31);
+  assert.equal(k.daysForPortion(604, 604, 'pages'), 1);
+  assert.equal(k.daysForPortion(604, 0.5, 'pages'), 1208);
+  assert.equal(k.daysForPortion(604, 10, 'ayahs'), Math.ceil((604 * k.AYAHS_PER_PAGE) / 10 - 1e-6));
+  assert.equal(k.daysForPortion(604, 0, 'pages'), null);
+  assert.equal(k.daysForPortion(0, 5, 'pages'), null);
+  assert.equal(k.daysForPortion(604, 0.001, 'pages'), k.MAX_TARGET_DAYS);
+});

@@ -683,6 +683,18 @@ export function portionsDoneText(completed: number): string | null {
   return completed <= 10 ? `تم إنهاء ${digits} أوراد` : `تم إنهاء ${digits} ورد`;
 }
 
+/**
+ * Days needed to finish `totalPages` when reading `amount` pages or ayahs a day (rounded up, so the
+ * real daily portion is never more than asked). Null when the amount is not a usable number.
+ */
+export function daysForPortion(totalPages: number, amount: number, unit: 'pages' | 'ayahs'): number | null {
+  if (!(amount > 0) || !(totalPages > 0) || !Number.isFinite(amount)) {
+    return null;
+  }
+  const total = unit === 'ayahs' ? totalPages * AYAHS_PER_PAGE : totalPages;
+  return Math.max(1, Math.min(MAX_TARGET_DAYS, Math.ceil(total / amount - 1e-6)));
+}
+
 export type OdometerColumn =
   | { kind: 'separator' }
   | { kind: 'digit'; digit: number; /** Digits the column rolls past before it stops, 0 for the leading digit's first turn. */ steps: number };
