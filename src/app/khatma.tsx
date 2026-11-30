@@ -22,6 +22,7 @@ import {
   juzRange,
   KHATMA_KIND_TEXT,
   KHATMA_PRESETS,
+  AYAHS_PER_PAGE,
   daysForPortion,
   addKhatmaToList,
   EMPTY_KHATMA_LIST,
@@ -174,7 +175,20 @@ export default function KhatmaScreen() {
     [by, plannedTotal, portionText],
   );
   const plannedDays = by === 'days' ? days : (portionDays ?? days);
-  const plannedShare = range ? dailyShareParts(plannedTotal, plannedDays) : null;
+  const portionPages =
+    by === 'days' || portionDays === null
+      ? undefined
+      : by === 'pages'
+        ? Number.parseFloat(portionText.replace('٫', '.').replace(',', '.'))
+        : Number.parseFloat(portionText.replace('٫', '.').replace(',', '.')) / AYAHS_PER_PAGE;
+  const plannedShare = !range
+    ? null
+    : portionPages === undefined
+      ? dailyShareParts(plannedTotal, plannedDays)
+      : {
+          value: toArabicNumbers(Number.parseFloat(portionText.replace('٫', '.').replace(',', '.'))).replace('.', '٫'),
+          unit: by === 'pages' ? 'صفحة كل يوم' : 'آية كل يوم',
+        };
 
   const persist = useCallback(
     async (next: KhatmaList) => {
@@ -199,12 +213,13 @@ export default function KhatmaScreen() {
         startPage: range.startPage,
         endPage: range.endPage,
         reverse: range.reverse,
+        portion: portionPages,
       }),
     );
     await persist(next);
     setSelectedId(next.activeId);
     setView('detail');
-  }, [plannedDays, kind, list, persist, range, today]);
+  }, [plannedDays, portionPages, kind, list, persist, range, today]);
 
   /** Starts the range from the page where the reader last stopped. */
   const startFromLastPosition = useCallback(async () => {

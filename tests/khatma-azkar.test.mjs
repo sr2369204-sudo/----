@@ -462,3 +462,17 @@ test('daysForPortion: pages or ayahs a day give the days, rounded up', async () 
   assert.equal(k.daysForPortion(0, 5, 'pages'), null);
   assert.equal(k.daysForPortion(604, 0.001, 'pages'), k.MAX_TARGET_DAYS);
 });
+
+test('fixed daily portion: 20 pages a day on 21 pages gives 20 then 1', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  let kh = k.startKhatma('2026-01-01', 2, { startPage: 1, endPage: 21, portion: 20 });
+  assert.equal(k.khatmaStatus(kh, '2026-01-01').perDay, 20);
+  assert.equal(k.parseKhatma(k.serializeKhatma(kh)).portion, 20);
+  kh = { ...kh, done: 20, todayBase: 0 };
+  assert.equal(k.khatmaStatus(kh, '2026-01-02').perDay, 1);
+  assert.equal(k.khatmaStatus(kh, '2026-01-02').behindBy, 0);
+  // without a portion the share is spread evenly (11 a day)
+  const even = k.startKhatma('2026-01-01', 2, { startPage: 1, endPage: 21 });
+  assert.equal(k.khatmaStatus(even, '2026-01-01').perDay, 11);
+  assert.equal(k.restartKhatma(kh, '2026-02-01').portion, 20);
+});
