@@ -1,11 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
 import { toArabicNumbers } from '@/features/home/utils/format';
 import { KHATMA_GOLD, KHATMA_GOLD_LIGHT, KhatmaRing } from '@/features/khatma/components/khatma-ring';
 import { KHATMA_KIND_TEXT, type KhatmaKind } from '@/features/khatma/services/khatma';
+import { HasanatOdometer } from '@/features/khatma/components/hasanat-odometer';
+import { abbreviateCount } from '@/features/khatma/services/khatma';
 import { formatPagesAr, hasanatLabel, perDayParts } from '@/features/khatma/utils/khatma-labels';
 
 export type KhatmaReachedEvent = {
@@ -83,24 +85,11 @@ export function KhatmaReachedToast({
     () => new Animated.Value(event.perDay > 0 ? Math.min(1, todayBefore / event.perDay) : 0),
   );
   const [closing, setClosing] = useState(false);
-  // The hasanat number counts up from zero. A bigger number takes a little longer but is still
-  // quick, so it climbs in big steps (1, 2, 5, 10 ... then thousands, then millions).
-  const [shownHasanat, setShownHasanat] = useState(0);
-  useEffect(() => {
-    const target = Math.max(0, Math.round(event.hasanat));
-    const duration = Math.min(2200, 700 + Math.log10(target + 1) * 280);
-    const counter = new Animated.Value(0);
-    const id = counter.addListener(({ value }) => setShownHasanat(Math.round(target * value * value)));
-    const run = Animated.sequence([
-      Animated.delay(450),
-      Animated.timing(counter, { toValue: 1, duration, easing: Easing.out(Easing.quad), useNativeDriver: false }),
-    ]);
-    run.start(() => setShownHasanat(target));
-    return () => {
-      run.stop();
-      counter.removeListener(id);
-    };
-  }, [event.hasanat]);
+  // The hasanat number rolls up from zero like an odometer, then the short form fades in under it.
+  const [hasanatNote] = useState(() => new Animated.Value(0));
+  const showHasanatNote = useCallback(() => {
+    Animated.timing(hasanatNote, { toValue: 1, duration: 350, useNativeDriver: true }).start();
+  }, [hasanatNote]);
   const [balloons] = useState(() =>
     Array.from({ length: BALLOONS }, (_, i) => {
       const lane = (i * 0.618034) % 1;
@@ -298,8 +287,20 @@ export function KhatmaReachedToast({
         </View>
         <View style={styles.hasanatBox}>
           <Text style={styles.hasanatLabel}>حسناتك من الختمة دي لحد دلوقتي</Text>
-          <Text style={styles.hasanatValue}>حوالي {hasanatLabel(shownHasanat)}</Text>
+          <View style={styles.hasanatCounter}>
+            <HasanatOdometer
+              value={event.hasanat}
+              delay={450}
+              duration={Math.min(2400, 1300 + Math.log10(event.hasanat + 1) * 160)}
+              color="#FFE9A8"
+              onDone={showHasanatNote}
+            />
+            <Text style={styles.hasanatUnit}>حسنة</Text>
+          </View>
           <Text style={styles.hasanatNote}>بالتقريب · كل حرف بعشر حسنات</Text>
+          <Animated.Text style={[styles.hasanatShort, { opacity: hasanatNote }]}>
+            {abbreviateCount(event.hasanat).unit ? `≈ ${hasanatLabel(event.hasanat)}` : ' '}
+          </Animated.Text>
         </View>
         <Text style={styles.headline}>{headline}</Text>
         <Text style={styles.encourage}>{encouragement}</Text>
@@ -367,7 +368,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(216, 181, 109, 0.13)',
   },
   hasanatLabel: { fontSize: TypeScale.caption, color: KHATMA_GOLD_LIGHT, textAlign: 'center' },
-  hasanatValue: { fontSize: 22, fontWeight: '900', color: '#FFE9A8', textAlign: 'center' },
+  hasanatCounter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 36 },
+  hasanatUnit: { fontSize: 16, fontWeight: '900', color: '#FFE9A8' },
+  hasanatShort: { fontSize: TypeScale.label, fontWeight: '800', color: KHATMA_GOLD_LIGHT, textAlign: 'center', minHeight: 20 },
   hasanatNote: { fontSize: 11, color: 'rgba(255, 255, 255, 0.7)', textAlign: 'center' },
   undo: {
     alignSelf: 'stretch',

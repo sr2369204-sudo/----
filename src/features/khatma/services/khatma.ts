@@ -658,6 +658,31 @@ export function abbreviateCount(count: number): { value: number; unit: '' | 'Ø£Ù
   return { value: scaled >= 10 ? Math.floor(scaled) : Math.floor(scaled * 10) / 10, unit };
 }
 
+export type OdometerColumn =
+  | { kind: 'separator' }
+  | { kind: 'digit'; digit: number; /** Digits the column rolls past before it stops, 0 for the leading digit's first turn. */ steps: number };
+
+/**
+ * The columns of a rolling counter for `count`, left to right, with a separator after every three
+ * digits. A column rolls `steps` places and stops on its digit: the low columns roll through whole
+ * turns (they change the most), the high ones only a little, so the whole number feels like it grows.
+ */
+export function odometerColumns(count: number): OdometerColumn[] {
+  const n = Math.max(0, Math.round(count));
+  const text = String(n);
+  const columns: OdometerColumn[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const place = text.length - 1 - i;
+    const digit = Number(text[i]);
+    const turns = place >= text.length - 1 ? 0 : Math.min(3, Math.max(1, Math.ceil(Math.log10(n / 10 ** place + 1))));
+    columns.push({ kind: 'digit', digit, steps: turns * 10 + digit });
+    if (place > 0 && place % 3 === 0) {
+      columns.push({ kind: 'separator' });
+    }
+  }
+  return columns;
+}
+
 /** Rounds a page count to one decimal for showing (4.5, 12). Never shows a part of a page as a whole page. */
 export function roundPagesForDisplay(value: number): number {
   return Math.round(value * 10) / 10;
