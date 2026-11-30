@@ -7,7 +7,7 @@ import { toArabicNumbers } from '@/features/home/utils/format';
 import { KHATMA_GOLD, KHATMA_GOLD_LIGHT, KhatmaRing } from '@/features/khatma/components/khatma-ring';
 import { KHATMA_KIND_TEXT, type KhatmaKind } from '@/features/khatma/services/khatma';
 import { HasanatOdometer } from '@/features/khatma/components/hasanat-odometer';
-import { abbreviateCount } from '@/features/khatma/services/khatma';
+import { abbreviateCount, portionLaps, portionsDoneText } from '@/features/khatma/services/khatma';
 import { formatPagesAr, hasanatLabel, perDayParts } from '@/features/khatma/utils/khatma-labels';
 
 export type KhatmaReachedEvent = {
@@ -84,6 +84,16 @@ export function KhatmaReachedToast({
   const [todayRing] = useState(
     () => new Animated.Value(event.perDay > 0 ? Math.min(1, todayBefore / event.perDay) : 0),
   );
+  // Reading past today's portion fills rings around the green one: the second portion, then the third.
+  const lapsBefore = portionLaps(todayBefore, event.perDay);
+  const lapsNow = portionLaps(event.todayDone, event.perDay);
+  const lapFill = (laps: { completed: number; partial: number }, lap: number) =>
+    laps.completed >= lap ? 1 : laps.completed === lap - 1 ? laps.partial : 0;
+  const [lap2] = useState(() => new Animated.Value(lapFill(lapsBefore, 2)));
+  const [lap3] = useState(() => new Animated.Value(lapFill(lapsBefore, 3)));
+  const outerCount =
+    lapsNow.completed >= 3 || (lapsNow.completed === 2 && lapsNow.partial > 0) ? 2 : lapsNow.completed >= 1 && (lapsNow.completed >= 2 || lapsNow.partial > 0) ? 1 : 0;
+  const todaySize = outerCount > 0 ? 96 : 112;
   const [closing, setClosing] = useState(false);
   // The hasanat number rolls up from zero like an odometer, then the short form fades in under it.
   const [hasanatNote] = useState(() => new Animated.Value(0));
@@ -119,6 +129,18 @@ export function KhatmaReachedToast({
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
+        Animated.timing(lap2, {
+          toValue: lapFill(lapsNow, 2),
+          duration: 1100,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(lap3, {
+          toValue: lapFill(lapsNow, 3),
+          duration: 1100,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
         Animated.sequence([
           Animated.delay(800),
           Animated.timing(swap, { toValue: 1, duration: 300, useNativeDriver: true }),
@@ -133,7 +155,8 @@ export function KhatmaReachedToast({
     ]);
     animation.start();
     return () => animation.stop();
-  }, [event.to, event.perDay, event.todayDone, total, ring, todayRing, pop, float, swap]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- lapsNow follows event.todayDone and event.perDay
+  }, [event.to, event.perDay, event.todayDone, total, ring, todayRing, lap2, lap3, pop, float, swap]);
 
   // The box stays until a tap anywhere closes it.
   const dismiss = () => {
@@ -151,9 +174,12 @@ export function KhatmaReachedToast({
     .find((entry) => event.from / total < entry.at && event.to / total >= entry.at);
   const lines = ENCOURAGEMENT[event.kind];
   const encouragement = lines[Math.abs(event.id) % lines.length];
+  const portionsText = portionsDoneText(lapsNow.completed);
   const headline = finished
     ? 'ما شاء الله، ختمت'
-    : event.perDay > 0 && event.todayDone >= event.perDay
+    : portionsText
+      ? `ما شاء الله، ${portionsText}`
+      : event.perDay > 0 && event.todayDone >= event.perDay
       ? 'ما شاء الله، أتممت ورد اليوم'
       : KHATMA_KIND_TEXT[event.kind].headline(toArabicNumbers(event.page));
   const todayRatio = event.perDay > 0 ? Math.min(1, event.todayDone / event.perDay) : 0;
@@ -252,7 +278,18 @@ export function KhatmaReachedToast({
           </View>
           {event.perDay > 0 ? (
             <View style={styles.ringBox}>
-              <KhatmaRing progress={todayRing} size={112} thickness={10} color={TODAY_GREEN}>
+              <View style={{ width: todaySize + outerCount * 20, height: todaySize + outerCount * 20, alignItems: 'center', justifyContent: 'center' }}>
+              {outerCount >= 1 ? (
+                <View style={styles.outerRing}>
+                  <KhatmaRing progress={lap2} size={todaySize + 20} thickness={6} color={TODAY_GREEN} />
+                </View>
+              ) : null}
+              {outerCount >= 2 ? (
+                <View style={styles.outerRing}>
+                  <KhatmaRing progress={lap3} size={todaySize + 40} thickness={6} color={TODAY_GREEN} />
+                </View>
+              ) : null}
+              <KhatmaRing progress={todayRing} size={todaySize} thickness={10} color={TODAY_GREEN}>
                 <Animated.Text
                   style={[
                     styles.percent,
@@ -275,6 +312,7 @@ export function KhatmaReachedToast({
                   {percentLabel(todayRatio)}
                 </Animated.Text>
               </KhatmaRing>
+              </View>
               <Text style={styles.ringTitle}>ورد النهارده</Text>
               <Text style={styles.ringCaption}>
                 {formatPagesAr(Math.min(event.todayDone, event.perDay))} من {perDayParts(event.perDay).main}
@@ -352,6 +390,7 @@ const styles = StyleSheet.create({
   percentNew: { position: 'absolute' },
   headline: { fontSize: 22, fontWeight: '900', color: '#FFF9EA', textAlign: 'center' },
   encourage: { fontSize: TypeScale.body, color: KHATMA_GOLD_LIGHT, textAlign: 'center', lineHeight: 24 },
+  outerRing: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   ringsRow: { flexDirection: 'row-reverse', justifyContent: 'space-around', alignSelf: 'stretch', gap: 8 },
   ringBox: { alignItems: 'center', gap: 4, flex: 1 },
   ringTitle: { fontSize: TypeScale.label, fontWeight: '900', color: '#FFF9EA', textAlign: 'center' },

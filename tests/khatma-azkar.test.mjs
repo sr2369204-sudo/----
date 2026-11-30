@@ -436,3 +436,18 @@ test('odometer columns: a separator every three digits, low columns roll the mos
   assert.equal(k.odometerColumns(0).length, 1);
   assert.equal(k.odometerColumns(850).filter((c) => c.kind === 'separator').length, 0);
 });
+
+test('portion laps: second and third portions fill outer rings', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  assert.deepEqual(k.portionLaps(0, 4), { completed: 0, partial: 0 });
+  assert.deepEqual(k.portionLaps(2, 4), { completed: 0, partial: 0.5 });
+  assert.deepEqual(k.portionLaps(4, 4), { completed: 1, partial: 0 });
+  const two = k.portionLaps(6, 4);
+  assert.equal(two.completed, 1);
+  assert.equal(two.partial, 0.5);
+  assert.equal(k.portionLaps(8, 4).completed, 2);
+  assert.equal(k.portionLaps(5, 0).completed, 0);
+  assert.equal(k.portionsDoneText(1), null);
+  assert.equal(k.portionsDoneText(2), 'تم إنهاء وردين');
+  assert.equal(k.portionsDoneText(3), 'تم إنهاء ٣ أوراد');
+});

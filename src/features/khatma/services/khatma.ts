@@ -658,6 +658,31 @@ export function abbreviateCount(count: number): { value: number; unit: '' | 'أ�
   return { value: scaled >= 10 ? Math.floor(scaled) : Math.floor(scaled * 10) / 10, unit };
 }
 
+/**
+ * How far into today's portions the reader is. `completed` whole portions are done and `partial`
+ * (0..1) of the next one is read. Reading past one portion fills the next ring around the first.
+ */
+export function portionLaps(todayDone: number, perDay: number): { completed: number; partial: number } {
+  if (!(perDay > 0) || !(todayDone > 0)) {
+    return { completed: 0, partial: 0 };
+  }
+  const ratio = todayDone / perDay;
+  const completed = Math.floor(ratio + 1e-6);
+  return { completed, partial: Math.min(1, Math.max(0, ratio - completed)) };
+}
+
+/** "تم إنهاء وردين" for two or more finished portions, else null. */
+export function portionsDoneText(completed: number): string | null {
+  if (completed < 2) {
+    return null;
+  }
+  if (completed === 2) {
+    return 'تم إنهاء وردين';
+  }
+  const digits = String(completed).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+  return completed <= 10 ? `تم إنهاء ${digits} أوراد` : `تم إنهاء ${digits} ورد`;
+}
+
 export type OdometerColumn =
   | { kind: 'separator' }
   | { kind: 'digit'; digit: number; /** Digits the column rolls past before it stops, 0 for the leading digit's first turn. */ steps: number };
