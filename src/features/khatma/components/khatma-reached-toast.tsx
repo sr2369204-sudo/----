@@ -90,9 +90,8 @@ export function KhatmaReachedToast({
   const lapFill = (laps: { completed: number; partial: number }, lap: number) =>
     laps.completed >= lap ? 1 : laps.completed === lap - 1 ? laps.partial : 0;
   const [lap2] = useState(() => new Animated.Value(lapFill(lapsBefore, 2)));
-  const [lap3] = useState(() => new Animated.Value(lapFill(lapsBefore, 3)));
-  const outerCount =
-    lapsNow.completed >= 3 || (lapsNow.completed === 2 && lapsNow.partial > 0) ? 2 : lapsNow.completed >= 1 && (lapsNow.completed >= 2 || lapsNow.partial > 0) ? 1 : 0;
+  // Only one ring around today's: the next portion. More portions show as a count in the text.
+  const outerCount = lapsNow.completed >= 2 || (lapsNow.completed === 1 && lapsNow.partial > 0) ? 1 : 0;
   const todaySize = outerCount > 0 ? 96 : 112;
   const [closing, setClosing] = useState(false);
   // The hasanat number rolls up from zero like an odometer, then the short form fades in under it.
@@ -135,12 +134,6 @@ export function KhatmaReachedToast({
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
-        Animated.timing(lap3, {
-          toValue: lapFill(lapsNow, 3),
-          duration: 1100,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
         Animated.sequence([
           Animated.delay(800),
           Animated.timing(swap, { toValue: 1, duration: 300, useNativeDriver: true }),
@@ -156,7 +149,7 @@ export function KhatmaReachedToast({
     animation.start();
     return () => animation.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lapsNow follows event.todayDone and event.perDay
-  }, [event.to, event.perDay, event.todayDone, total, ring, todayRing, lap2, lap3, pop, float, swap]);
+  }, [event.to, event.perDay, event.todayDone, total, ring, todayRing, lap2, pop, float, swap]);
 
   // The box stays until a tap anywhere closes it.
   const dismiss = () => {
@@ -282,11 +275,6 @@ export function KhatmaReachedToast({
               {outerCount >= 1 ? (
                 <View style={styles.outerRing}>
                   <KhatmaRing progress={lap2} size={todaySize + 20} thickness={6} color={TODAY_GREEN} />
-                </View>
-              ) : null}
-              {outerCount >= 2 ? (
-                <View style={styles.outerRing}>
-                  <KhatmaRing progress={lap3} size={todaySize + 40} thickness={6} color={TODAY_GREEN} />
                 </View>
               ) : null}
               <KhatmaRing progress={todayRing} size={todaySize} thickness={10} color={TODAY_GREEN}>
