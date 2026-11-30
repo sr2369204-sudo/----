@@ -420,3 +420,19 @@ test('fraction words for a part of a page', async () => {
   assert.equal(k.fractionWord(0.2), null);
   assert.equal(k.fractionWord(0.43), null);
 });
+
+test('odometer columns: a separator every three digits, low columns roll the most', async () => {
+  const k = await import('../src/features/khatma/services/khatma.ts');
+  const cols = k.odometerColumns(1_669_100);
+  assert.equal(cols.filter((c) => c.kind === 'digit').length, 7);
+  assert.equal(cols.filter((c) => c.kind === 'separator').length, 2);
+  const digits = cols.filter((c) => c.kind === 'digit');
+  assert.deepEqual(digits.map((c) => c.digit), [1, 6, 6, 9, 1, 0, 0]);
+  // every column stops on its digit
+  assert.ok(digits.every((c) => c.steps % 10 === c.digit));
+  // the units column rolls more than the leading one
+  assert.ok(digits.at(-1).steps > digits[0].steps);
+  assert.equal(digits[0].steps, 1);
+  assert.equal(k.odometerColumns(0).length, 1);
+  assert.equal(k.odometerColumns(850).filter((c) => c.kind === 'separator').length, 0);
+});
