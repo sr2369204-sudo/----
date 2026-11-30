@@ -22,6 +22,7 @@ import {
   juzRange,
   KHATMA_KIND_TEXT,
   KHATMA_PRESETS,
+  daysForPortion,
   addKhatmaToList,
   EMPTY_KHATMA_LIST,
   khatmaStatus,
@@ -105,6 +106,9 @@ export default function KhatmaScreen() {
   const [endText, setEndText] = useState(String(MUSHAF_PAGES));
   const [days, setDays] = useState(30);
   const [daysText, setDaysText] = useState('30');
+  // How the length is chosen: a number of days, or a daily portion in pages or ayahs.
+  const [by, setBy] = useState<'days' | 'pages' | 'ayahs'>('days');
+  const [portionText, setPortionText] = useState('5');
   const [picker, setPicker] = useState<null | 'full' | 'surah' | 'customStart' | 'customEnd'>(null);
 
   const range = useMemo<{ startPage: number; endPage: number; reverse?: boolean } | null>(() => {
@@ -162,7 +166,15 @@ export default function KhatmaScreen() {
   };
 
   const plannedTotal = range ? khatmaTotal(range) : 0;
-  const plannedShare = range ? dailyShareParts(plannedTotal, days) : null;
+  const portionDays = useMemo(
+    () =>
+      by === 'days'
+        ? null
+        : daysForPortion(plannedTotal, Number.parseFloat(portionText.replace('٫', '.').replace(',', '.')), by),
+    [by, plannedTotal, portionText],
+  );
+  const plannedDays = by === 'days' ? days : (portionDays ?? days);
+  const plannedShare = range ? dailyShareParts(plannedTotal, plannedDays) : null;
 
   const persist = useCallback(
     async (next: KhatmaList) => {
@@ -182,7 +194,7 @@ export default function KhatmaScreen() {
     }
     const next = addKhatmaToList(
       list,
-      startKhatma(today, days, {
+      startKhatma(today, plannedDays, {
         kind,
         startPage: range.startPage,
         endPage: range.endPage,
@@ -192,7 +204,7 @@ export default function KhatmaScreen() {
     await persist(next);
     setSelectedId(next.activeId);
     setView('detail');
-  }, [days, kind, list, persist, range, today]);
+  }, [plannedDays, kind, list, persist, range, today]);
 
   /** Starts the range from the page where the reader last stopped. */
   const startFromLastPosition = useCallback(async () => {
@@ -509,8 +521,40 @@ export default function KhatmaScreen() {
             </View>
 
             <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              {sectionHead(3, 'في كم يوم؟')}
+              {sectionHead(3, by === 'days' ? 'في كم يوم؟' : 'كام في اليوم؟')}
               <View style={styles.daysRow}>
+                {tile('بالأيام', by === 'days', () => setBy('days'), styles.dayTile, undefined, 'by-days')}
+                {tile('بالصفحات', by === 'pages', () => setBy('pages'), styles.dayTile, undefined, 'by-pages')}
+                {tile('بالآيات', by === 'ayahs', () => setBy('ayahs'), styles.dayTile, undefined, 'by-ayahs')}
+              </View>
+              {by !== 'days' ? (
+                <View style={styles.stepper}>
+                  <View style={styles.daysField}>
+                    <TextInput
+                      value={portionText}
+                      keyboardType="decimal-pad"
+                      maxLength={6}
+                      onChangeText={setPortionText}
+                      style={[
+                        styles.input,
+                        styles.daysInput,
+                        { color: colors.text, borderColor: colors.border, backgroundColor: colors.backgroundSelected },
+                      ]}
+                    />
+                    <Text style={[styles.note, { color: colors.textSecondary }]}>
+                      {by === 'pages' ? 'صفحة في اليوم' : 'آية في اليوم'}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+              {by !== 'days' ? (
+                <Text style={[styles.note, { color: colors.textSecondary, textAlign: 'center' }]}>
+                  {portionDays === null
+                    ? 'اكتب رقم أكبر من صفر'
+                    : `هتخلص في ${toArabicNumbers(portionDays)} يوم (الورد الفعلي ممكن يبقى أقل شوية لو العدد مش بيقسم)`}
+                </Text>
+              ) : null}
+              <View style={[styles.daysRow, by !== 'days' && { display: 'none' }]}>
                 {KHATMA_PRESETS.map((value) =>
                   tile(
                     toArabicNumbers(value),
@@ -522,7 +566,7 @@ export default function KhatmaScreen() {
                   ),
                 )}
               </View>
-              <View style={styles.stepper}>
+              <View style={[styles.stepper, by !== 'days' && { display: 'none' }]}>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="زيادة يوم"
@@ -579,7 +623,7 @@ export default function KhatmaScreen() {
                   </View>
                   <View style={styles.summaryDivider} />
                   <View style={styles.summaryStat}>
-                    <Text style={styles.summaryNumber}>{toArabicNumbers(days)}</Text>
+                    <Text style={styles.summaryNumber}>{toArabicNumbers(plannedDays)}</Text>
                     <Text style={styles.summaryLabel}>يوم</Text>
                   </View>
                   <View style={styles.summaryDivider} />
