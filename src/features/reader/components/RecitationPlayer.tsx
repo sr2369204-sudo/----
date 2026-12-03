@@ -3,7 +3,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -60,6 +62,8 @@ type PlayerProps = {
   onNext: () => void;
   onPrevious: () => void;
   onClose: () => void;
+  /** Swipe/tap on the top strip: tuck the player away without stopping the recitation. */
+  onDismiss?: () => void;
   onOpenPicker: () => void;
   onOpenReciterPicker?: () => void;
   reciters: QuranReciter[];
@@ -92,6 +96,7 @@ export function RecitationPlayer({
   onNext,
   onPrevious,
   onClose,
+  onDismiss,
   onOpenPicker,
   onOpenReciterPicker,
   reciters,
@@ -130,12 +135,46 @@ export function RecitationPlayer({
     onSelectReciter(reciters[next].id);
   }
 
+  // Pull-down strip: drag the strip down to tuck the player away (like a
+  // bottom sheet). Plain RN PanResponder + Animated, no native module.
+  const dragY = useRef(new Animated.Value(0)).current;
+  const onDismissRef = useRef(onDismiss);
+  useEffect(() => {
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
+  useEffect(() => {
+    if (!hidden) {
+      dragY.setValue(0);
+    }
+  }, [hidden, dragY]);
+  const stripResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dy) > 4,
+      onPanResponderMove: (_e, g) => dragY.setValue(Math.max(0, g.dy)),
+      onPanResponderRelease: (_e, g) => {
+        if (g.dy < 6 && Math.abs(g.dx) < 6) {
+          onDismissRef.current?.();
+        } else if (g.dy > 70 || g.vy > 0.9) {
+          onDismissRef.current?.();
+        } else {
+          Animated.spring(dragY, { toValue: 0, useNativeDriver: true }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(dragY, { toValue: 0, useNativeDriver: true }).start();
+      },
+    }),
+  ).current;
+
   if (hidden) {
     return null;
   }
 
   return (
-    <View style={[styles.wrap, { bottom: offsetBottom }]} pointerEvents="box-none">
+    <Animated.View
+      style={[styles.wrap, { bottom: offsetBottom, transform: [{ translateY: dragY }] }]}
+      pointerEvents="box-none">
       <View
         style={[
           styles.player,
@@ -143,6 +182,21 @@ export function RecitationPlayer({
         ]}
         accessibilityRole="toolbar"
         accessibilityLabel="مشغل التلاوة">
+        {onDismiss && (
+          <View
+            {...stripResponder.panHandlers}
+            accessibilityRole="button"
+            accessibilityLabel="إخفاء المشغل"
+            style={styles.dismissStrip}>
+            <Ionicons name="chevron-down" size={18} color={colors.textSecondary} />
+            <Ionicons
+              name="chevron-down"
+              size={18}
+              color={colors.textSecondary}
+              style={styles.dismissChevronSecond}
+            />
+          </View>
+        )}
         <View style={styles.topRow}>
         <View style={[styles.reciterBox, { backgroundColor: colors.backgroundSelected }]}>
           <Pressable
@@ -388,7 +442,7 @@ export function RecitationPlayer({
           </Pressable>
         </View>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -1216,6 +1270,17 @@ function toArabicDigits(value: number): string {
 }
 
 const styles = StyleSheet.create({
+  dismissStrip: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 34,
+    marginTop: -8,
+    marginBottom: -4,
+  },
+  dismissChevronSecond: {
+    marginTop: -11,
+  },
   wrap: {
     position: 'absolute',
     left: Spacing.three,

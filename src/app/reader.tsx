@@ -2267,6 +2267,7 @@ export default function ReaderScreen() {
           onNext={() => skipRecitationAyah(1)}
           onPrevious={() => skipRecitationAyah(-1)}
           onClose={closeRecitation}
+          onDismiss={togglePlayerChrome}
           onOpenPicker={() => setScopeDialogOpen(true)}
           onOpenReciterPicker={() => setReciterPickerOpen(true)}
           reciters={reciters}
