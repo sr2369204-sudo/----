@@ -1459,8 +1459,12 @@ document.body.addEventListener("pointerdown", (event) => {
     isPanning = false;
     return;
   }
+  // Reset on every touch, not only when a long-press timer is armed: while the
+  // recitation plays (focus mode) no timer is armed, and a flag left over from
+  // the long press that picked the verse made every later tap look like the end
+  // of a long press, so the page swallowed all taps and the player never hid.
+  longPressTriggered = false;
   if (button && !recitationFocus) {
-    longPressTriggered = false;
     longPressTimer = window.setTimeout(() => {
       longPressTriggered = true;
       emitSelection(button, "longPress");
