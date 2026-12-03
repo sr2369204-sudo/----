@@ -1050,9 +1050,12 @@ export default function ReaderScreen() {
   // Repeat and speed are properties of the native players, applied whenever the
   // reader changes them so the next track inherits the current setting.
   useEffect(() => {
-    recitationPlaylist.loop = repeatMode;
+    // Repeat is done by the reader (see the end-of-queue effect), not by the
+    // native loop: the native wrap-around reloads the first file and leaves the
+    // bar stuck on "preparing" for a moment.
+    recitationPlaylist.loop = 'none';
     player.loop = false;
-  }, [player, recitationPlaylist, repeatMode]);
+  }, [player, recitationPlaylist]);
 
   useEffect(() => {
     recitationPlaylist.playbackRate = playbackRate;
@@ -1214,7 +1217,7 @@ export default function ReaderScreen() {
         recitationPlaylist.add({ uri: track.url });
       }
     }
-    recitationPlaylist.loop = repeatMode;
+    recitationPlaylist.loop = 'none';
     recitationPlaylist.playbackRate = playbackRate;
     setRecitationQueue(queue);
     // A fresh queue always brings the floating player back into view, even if
@@ -1240,7 +1243,7 @@ export default function ReaderScreen() {
     if (shouldPlay) {
       recitationPlaylist.play();
     }
-  }, [ayahRepeatCount, playbackRate, recitationPlaylist, repeatMode]);
+  }, [ayahRepeatCount, playbackRate, recitationPlaylist]);
 
   const cycleAyahRepeatCount = useCallback(() => {
     if (
@@ -1631,6 +1634,7 @@ export default function ReaderScreen() {
   // watched as an edge: reading it as a steady flag would tear down a freshly
   // loaded queue while the previous flag was still set.
   const recitationEndedRef = useRef(false);
+  const seekLoopingRef = useRef(false);
 
   // Slice of a whole-surah file (one ayah or a run of ayahs): jump to its start
   // once the file is loaded, then stop, or loop when repeat is on, at its end.
@@ -1657,7 +1661,20 @@ export default function ReaderScreen() {
       return;
     }
     if (repeatMode === 'all') {
-      void recitationPlaylist.seekTo(seek.startMs / 1000).catch(() => undefined);
+      // One jump per pass: the position stays past the end for a few ticks until
+      // the seek lands, and repeating the jump each tick made the bar stutter.
+      if (seekLoopingRef.current) {
+        return;
+      }
+      seekLoopingRef.current = true;
+      void recitationPlaylist
+        .seekTo(seek.startMs / 1000)
+        .catch(() => undefined)
+        .then(() => {
+          setTimeout(() => {
+            seekLoopingRef.current = false;
+          }, 400);
+        });
       return;
     }
     seekArmedRef.current = false;
@@ -1680,8 +1697,21 @@ export default function ReaderScreen() {
       return;
     }
     recitationEndedRef.current = true;
+    if (repeatMode === 'all' && recitationQueue && recitationQueue.tracks.length > 0) {
+      // Repeat: start the queue over from its first ayah, same player, no reload.
+      if (recitationQueue.seek) {
+        void recitationPlaylist
+          .seekTo(recitationQueue.seek.startMs / 1000)
+          .catch(() => undefined)
+          .then(() => recitationPlaylist.play());
+        return;
+      }
+      recitationPlaylist.skipTo(0);
+      recitationPlaylist.play();
+      return;
+    }
     closeRecitation();
-  }, [closeRecitation, recitationStatus.didJustFinish]);
+  }, [closeRecitation, recitationStatus.didJustFinish, repeatMode, recitationQueue, recitationPlaylist]);
 
   // Reported by the page itself when a tap misses every word and ayah. With a
   // recitation queue loaded the tap tucks the floating player away — or brings
