@@ -1258,7 +1258,7 @@ export default function ReaderScreen() {
     }
   }, [ayahRepeatCount, playbackRate, recitationPlaylist]);
 
-  const cycleAyahRepeatCount = useCallback(() => {
+  const selectAyahRepeatCount = useCallback((nextRepeatCount: number) => {
     if (
       !recitationQueue ||
       recitationQueue.tracks.some((track) => track.ayahNumber <= 0)
@@ -1269,8 +1269,9 @@ export default function ReaderScreen() {
     if (repeatOptions.length < 2) {
       return;
     }
-    const currentOptionIndex = repeatOptions.indexOf(ayahRepeatCount);
-    const nextRepeatCount = repeatOptions[(currentOptionIndex + 1) % repeatOptions.length];
+    if (nextRepeatCount === ayahRepeatCount || !repeatOptions.includes(nextRepeatCount)) {
+      return;
+    }
     const currentTrackIndex = Math.floor(recitationStatus.currentIndex / ayahRepeatCount);
     const currentTrack = recitationQueue.tracks[currentTrackIndex] ?? null;
     setAyahRepeatCount(nextRepeatCount);
@@ -2255,7 +2256,7 @@ export default function ReaderScreen() {
           onCycleRepeat={() =>
             setRepeatMode((mode) => (mode === 'none' ? 'all' : 'none'))
           }
-          onCycleAyahRepeat={cycleAyahRepeatCount}
+          onSelectAyahRepeat={selectAyahRepeatCount}
           playbackRate={playbackRate}
           onCycleRate={() => setPlaybackRate((rate) => nextPlaybackRate(rate))}
           sleepTimerMinutes={sleepTimerMinutes}
