@@ -306,15 +306,27 @@ export default function ReaderScreen() {
   // While a recitation is loaded, one tap tucks the floating player and the
   // navbar away together and the next tap brings both back, for a single ayah
   // as much as for a run of ayahs.
+  // The hidden flag is mirrored in a ref and the toggle ignores a second call
+  // within 300 ms: two reports of one tap (page message plus ayah/word press)
+  // used to hide and re-show the bar in the same instant, so it looked stuck.
+  const playerHiddenRef = useRef(false);
+  const lastChromeToggleRef = useRef(0);
   const togglePlayerChrome = useCallback(() => {
-    if (playerHidden) {
+    const now = Date.now();
+    if (now - lastChromeToggleRef.current < 300) {
+      return;
+    }
+    lastChromeToggleRef.current = now;
+    if (playerHiddenRef.current) {
+      playerHiddenRef.current = false;
       setPlayerHidden(false);
       showNavbar();
       return;
     }
+    playerHiddenRef.current = true;
     setPlayerHidden(true);
     hideNavbar();
-  }, [hideNavbar, playerHidden, showNavbar]);
+  }, [hideNavbar, showNavbar]);
 
   const startLocationQuery = useQuery({
     queryKey: [
@@ -1222,6 +1234,7 @@ export default function ReaderScreen() {
     setRecitationQueue(queue);
     // A fresh queue always brings the floating player back into view, even if
     // the reader had tucked the previous one away.
+    playerHiddenRef.current = false;
     setPlayerHidden(false);
     const resumeTrackIndex = resumeTrack
       ? queue.tracks.findIndex(
@@ -1712,6 +1725,44 @@ export default function ReaderScreen() {
     }
     closeRecitation();
   }, [closeRecitation, recitationStatus.didJustFinish, repeatMode, recitationQueue, recitationPlaylist]);
+
+  // Safety net for a one-track queue: if the player stops at the very end of the
+  // last file without reporting `didJustFinish`, the bar would stay docked with
+  // nothing to play. Once playback has sat stopped at the end for a second, it
+  // is treated as finished (repeat restarts it, otherwise the bar leaves).
+  useEffect(() => {
+    if (
+      !recitationQueue ||
+      recitationQueue.seek ||
+      recitationStatus.playing ||
+      recitationStatus.isBuffering ||
+      recitationStatus.duration <= 0 ||
+      recitationStatus.currentTime < recitationStatus.duration - 0.35 ||
+      recitationStatus.currentIndex < recitationStatus.trackCount - 1
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (repeatMode === 'all') {
+        recitationPlaylist.skipTo(0);
+        recitationPlaylist.play();
+        return;
+      }
+      closeRecitation();
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [
+    closeRecitation,
+    recitationPlaylist,
+    recitationQueue,
+    recitationStatus.currentIndex,
+    recitationStatus.currentTime,
+    recitationStatus.duration,
+    recitationStatus.isBuffering,
+    recitationStatus.playing,
+    recitationStatus.trackCount,
+    repeatMode,
+  ]);
 
   // Reported by the page itself when a tap misses every word and ayah. With a
   // recitation queue loaded the tap tucks the floating player away — or brings
