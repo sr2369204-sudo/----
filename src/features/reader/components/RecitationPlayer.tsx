@@ -3,6 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   Modal,
   Platform,
   Pressable,
@@ -49,7 +50,7 @@ type PlayerProps = {
   ayahRepeatCount: number;
   repeatMode: RepeatMode;
   onCycleRepeat: () => void;
-  onCycleAyahRepeat: () => void;
+  onSelectAyahRepeat: (count: number) => void;
   playbackRate: number;
   onCycleRate: () => void;
   /** Minutes left on the sleep timer, or null when it is off. */
@@ -82,7 +83,7 @@ export function RecitationPlayer({
   ayahRepeatCount,
   repeatMode,
   onCycleRepeat,
-  onCycleAyahRepeat,
+  onSelectAyahRepeat,
   playbackRate,
   onCycleRate,
   sleepTimerMinutes = null,
@@ -191,37 +192,13 @@ export function RecitationPlayer({
           </Pressable>
         </View>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`تكرار كل آية ${formatAyahRepeatCount(ayahRepeatCount)}`}
-            accessibilityHint={
-              canRepeatAyahs
-                ? `اضغط للتغيير بين ${availableAyahRepeatCounts.map(formatAyahRepeatCount).join('، ')}`
-                : 'التكرار بعدد محدد غير متاح مع تسجيل السورة كاملة أو النطاق الطويل'
-            }
-            accessibilityState={{
-              selected: ayahRepeatCount > 1,
-              disabled: !canRepeatAyahs,
-            }}
-            disabled={!canRepeatAyahs}
-            onPress={onCycleAyahRepeat}
-            style={({ pressed }) => [
-              styles.ayahRepeatButton,
-              {
-                backgroundColor: `${colors.accent}18`,
-                borderColor: `${colors.accent}55`,
-              },
-              !canRepeatAyahs && styles.disabled,
-              pressed && styles.pressed,
-            ]}>
-            <View style={styles.ayahRepeatText}>
-              <Text style={[styles.ayahRepeatTitle, { color: colors.text }]}>تكرار الآية</Text>
-              <Text style={[styles.ayahRepeatValue, { color: colors.accent }]}>
-                {toArabicDigits(ayahRepeatCount)}×
-              </Text>
-            </View>
-            <Ionicons name="repeat-outline" size={16} color={colors.accent} />
-          </Pressable>
+          <AyahRepeatSelect
+            colors={colors}
+            value={ayahRepeatCount}
+            options={availableAyahRepeatCounts}
+            enabled={canRepeatAyahs}
+            onSelect={onSelectAyahRepeat}
+          />
         </View>
           <Pressable
             accessibilityRole="button"
@@ -603,6 +580,117 @@ function getTrackRangeLabel(tracks: RecitationTrack[]): string {
       : `الآيات ${toArabicDigits(first.ayahNumber)}–${toArabicDigits(last.ayahNumber)}`;
   }
   return `من ${toArabicDigits(first.surahNumber)}:${toArabicDigits(first.ayahNumber)} إلى ${toArabicDigits(last.surahNumber)}:${toArabicDigits(last.ayahNumber)}`;
+}
+
+/**
+ * Select for "repeat each ayah": a pill in the same style as the reciter box
+ * that opens a small list of the available counts above it.
+ */
+function AyahRepeatSelect({
+  colors,
+  value,
+  options,
+  enabled,
+  onSelect,
+}: {
+  colors: Palette;
+  value: number;
+  options: number[];
+  enabled: boolean;
+  onSelect: (count: number) => void;
+}) {
+  const anchorRef = useRef<ComponentRef<typeof View>>(null);
+  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState({ x: 0, y: 0, width: 0 });
+
+  function openMenu(): void {
+    anchorRef.current?.measureInWindow((x, y, width) => {
+      setAnchor({ x, y, width });
+      setOpen(true);
+    });
+  }
+
+  return (
+    <>
+      <View ref={anchorRef} collapsable={false} style={styles.repeatAnchor}>
+      <Pressable
+        accessibilityRole="combobox"
+        accessibilityLabel={`تكرار كل آية ${formatAyahRepeatCount(value)}`}
+        accessibilityHint={
+          enabled
+            ? 'اضغط لاختيار عدد مرات تكرار كل آية'
+            : 'التكرار بعدد محدد غير متاح مع تسجيل السورة كاملة أو النطاق الطويل'
+        }
+        accessibilityState={{ expanded: open, disabled: !enabled }}
+        disabled={!enabled}
+        onPress={openMenu}
+        style={({ pressed }) => [
+          styles.repeatSelect,
+          { backgroundColor: colors.backgroundSelected },
+          !enabled && styles.disabled,
+          pressed && styles.pressed,
+        ]}>
+        <Text style={[styles.reciterLabel, { color: colors.text }]} numberOfLines={1}>
+          {formatAyahRepeatCount(value)}
+        </Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={14} color={colors.primary} />
+      </Pressable>
+      </View>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="إغلاق قائمة التكرار"
+          style={styles.repeatMenuBackdrop}
+          onPress={() => setOpen(false)}
+        />
+        <View
+          accessibilityRole="menu"
+          style={[
+            styles.repeatMenu,
+            {
+              left: anchor.x,
+              bottom: Math.max(8, windowHeight() - anchor.y + 6),
+              minWidth: Math.max(anchor.width, 150),
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+          ]}>
+          <Text style={[styles.repeatMenuTitle, { color: colors.textSecondary }]}>تكرار الآية</Text>
+          {options.map((count) => {
+            const selected = count === value;
+            return (
+              <Pressable
+                key={count}
+                accessibilityRole="menuitem"
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  setOpen(false);
+                  onSelect(count);
+                }}
+                style={({ pressed }) => [
+                  styles.repeatMenuItem,
+                  selected && { backgroundColor: colors.backgroundSelected },
+                  pressed && styles.pressed,
+                ]}>
+                <Text
+                  style={[
+                    styles.reciterLabel,
+                    { color: selected ? colors.primary : colors.text },
+                  ]}>
+                  {formatAyahRepeatCount(count)}
+                </Text>
+                {selected && <Ionicons name="checkmark" size={15} color={colors.primary} />}
+              </Pressable>
+            );
+          })}
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+function windowHeight(): number {
+  return Dimensions.get('window').height;
 }
 
 function formatAyahRepeatCount(count: number): string {
@@ -1227,7 +1315,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 12,
   },
   reciterBox: {
     flex: 1,
@@ -1264,8 +1352,8 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     alignSelf: 'stretch',
     minWidth: 0,
-    gap: 8,
-    paddingHorizontal: 14,
+    gap: 12,
+    paddingHorizontal: 12,
     paddingTop: 12,
     paddingBottom: 12,
     borderRadius: 28,
@@ -1345,6 +1433,51 @@ const styles = StyleSheet.create({
   rateLabel: {
     fontSize: 13,
     fontWeight: '900',
+  },
+  repeatAnchor: {
+    alignSelf: 'flex-start',
+  },
+  repeatSelect: {
+    minHeight: 38,
+    minWidth: 104,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    borderRadius: 19,
+    paddingHorizontal: 14,
+  },
+  repeatMenuBackdrop: {
+    ...StyleSheet.absoluteFill,
+  },
+  repeatMenu: {
+    position: 'absolute',
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 6,
+    gap: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 14,
+  },
+  repeatMenuTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    paddingBottom: 2,
+    textAlign: 'right',
+  },
+  repeatMenuItem: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    minHeight: 38,
+    borderRadius: 19,
+    paddingHorizontal: 14,
   },
   ayahRepeatButton: {
     minHeight: 38,
