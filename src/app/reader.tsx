@@ -2216,8 +2216,9 @@ export default function ReaderScreen() {
         </Pressable>
       )}
 
-      {navVisible && !recitationQueue && !tasmi3Session && (
+      {!recitationQueue && !tasmi3Session && (
         <Animated.View
+          pointerEvents={navVisible ? 'box-none' : 'none'}
           {...recitationFabResponder.panHandlers}
           style={[
             styles.recitationFabStack,
@@ -2227,6 +2228,7 @@ export default function ReaderScreen() {
             },
           ]}>
           <PopFab
+            visible={navVisible}
             delay={300}
             label="بدء التسميع"
             icon="mic"
@@ -2237,6 +2239,7 @@ export default function ReaderScreen() {
             }}
           />
           <PopFab
+            visible={navVisible}
             delay={0}
             label="فتح مشغل التلاوة"
             icon="play"
@@ -2484,24 +2487,36 @@ function PopFab({
   icon,
   label,
   delay,
+  visible,
   colors,
   onPress,
 }: {
   icon: 'mic' | 'play';
   label: string;
   delay: number;
+  visible: boolean;
   colors: ReturnType<typeof useTheme>;
   onPress: () => void;
 }) {
   const anim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    Animated.sequence([
-      Animated.delay(delay),
-      Animated.spring(anim, { toValue: 1, friction: 4, tension: 120, useNativeDriver: true }),
-    ]).start();
-  }, [anim, delay]);
+    if (visible) {
+      Animated.sequence([
+        Animated.delay(delay),
+        Animated.spring(anim, { toValue: 1, friction: 4, tension: 120, useNativeDriver: true }),
+      ]).start();
+    } else {
+      // Slides back down and fades out; the mic (delay > 0) leaves last.
+      Animated.timing(anim, {
+        toValue: 0,
+        duration: 180,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [anim, delay, visible]);
   return (
     <Animated.View
+      pointerEvents={visible ? 'auto' : 'none'}
       style={[
         styles.recitationFab,
         {

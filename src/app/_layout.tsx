@@ -272,7 +272,14 @@ function AppLayout() {
     <ThemeProvider value={theme}>
       <IntroAnimationContext.Provider value={introFinished}>
         <StatusBar hidden />
-        <Stack screenOptions={{ headerShown: false }} />
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            // Screens open with a light fade and a small slide up.
+            animation: 'fade_from_bottom',
+            animationDuration: 240,
+          }}
+        />
         <AdhanBridge />
         <BrandIntro onReady={handleIntroReady} onFinished={handleIntroFinished} />
         <DownloadPromptModal
