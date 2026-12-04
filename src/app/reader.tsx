@@ -79,8 +79,10 @@ import {
   type RepeatMode,
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
+import { useLiveRecitation } from '@/features/recitation/use-live-recitation';
+import type { RecitationAnchor } from '@/features/recitation/position';
+import type { RecitationSnapshot } from '@/features/recitation/session';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
-import { Tasmi3Panel } from '@/features/reader/components/Tasmi3Panel';
 import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
 import { perfStart } from '@/features/reader/services/reader-perf';
 import {
@@ -122,6 +124,9 @@ const PAGE_QUERY_RETRY_COUNT = 2;
 const MUSHAF_FONT_SIZE = 44;
 /** Gap between the floating recitation player and the bottom safe area. */
 const RECITATION_PLAYER_BOTTOM_GAP = 10;
+
+/** No ayah is masked: the memorisation mask belongs to the recitation check. */
+const NO_HIDDEN_AYAHS: string[] = [];
 /**
  * Fills for the thematic-section bands, cycled in order so two neighbouring
  * sections on the same page never share a colour. Translucent, so the words
@@ -162,6 +167,8 @@ export default function ReaderScreen() {
   const rawPageNumber = firstParam(params.pageNumber);
   const rawAyahNumber = firstParam(params.ayahNumber);
   const colors = useTheme();
+  // Live recitation: the microphone, the phrases and the words they land on.
+  const live = useLiveRecitation();
   // The Mushaf page goes fully dark (black page, light text) only in the night
   // appearance; the regular dark appearance keeps it on the light parchment.
   const isNightTheme = useIsNightTheme();
@@ -197,11 +204,8 @@ export default function ReaderScreen() {
   const pendingSeekRef = useRef<number | null>(null);
   const seekArmedRef = useRef(false);
   const [scopeDialogOpen, setScopeDialogOpen] = useState(false);
-  const [scopeIntent, setScopeIntent] = useState<'play' | 'tasmi3'>('play');
   const [recitationBusy, setRecitationBusy] = useState(false);
   const [recitationError, setRecitationError] = useState<string | null>(null);
-  const [tasmi3Session, setTasmi3Session] = useState<RecitationScope | null>(null);
-  const [tasmi3Revealed, setTasmi3Revealed] = useState(false);
   const [selectionAnchor, setSelectionAnchor] = useState<ElementRect | null>(null);
   const [highlightRevision, setHighlightRevision] = useState(0);
   const [displaySaveError, setDisplaySaveError] = useState<string | null>(null);
@@ -612,6 +616,27 @@ export default function ReaderScreen() {
 
   const page = pageQuery.data?.page;
 
+  // The page on screen is the place a phrase should settle on when it fits more
+  // than one place in the mushaf. The words on the page already say which
+  // surah and ayahs are being read, so this needs nothing new on the page.
+  const recitationAnchor = useMemo<RecitationAnchor | null>(() => {
+    const ayahs = page?.ayahs ?? [];
+    const first = ayahs[0];
+    if (!first) return null;
+    let fromAyah = first.ayahNumber;
+    let toAyah = first.ayahNumber;
+    for (const ayah of ayahs) {
+      if (ayah.surahNumber !== first.surahNumber) continue;
+      fromAyah = Math.min(fromAyah, ayah.ayahNumber);
+      toAyah = Math.max(toAyah, ayah.ayahNumber);
+    }
+    return { surahNumber: first.surahNumber, fromAyah, toAyah };
+  }, [page]);
+  const setRecitationAnchor = live.setAnchor;
+  useEffect(() => {
+    setRecitationAnchor(recitationAnchor);
+  }, [recitationAnchor, setRecitationAnchor]);
+
   // The ayah the reciter is on right now. It drives the frame drawn around the
   // ayah on the page as well as the automatic page turn that keeps the reader
   // in step with the recitation.
@@ -659,14 +684,6 @@ export default function ReaderScreen() {
   const activeAyahId = activeTrack
     ? `ayah-${activeTrack.surahNumber}-${activeTrack.ayahNumber}`
     : null;
-  const tasmi3HiddenAyahIds = useMemo(() => {
-    if (!tasmi3Session || tasmi3Revealed) {
-      return [];
-    }
-    // The learner should not see any ayah while memorisation mode is active,
-    // including pages reached by swiping beyond the selected range.
-    return ['*'];
-  }, [tasmi3Revealed, tasmi3Session]);
 
   // Focus mode: while the recitation is actually playing, the reader keeps the
   // chrome out of the way and follows the reciting ayah alone.
@@ -1376,39 +1393,6 @@ export default function ReaderScreen() {
     queue.tracks = resolveOfflineTracks(reciterId, queue.tracks);
     loadRecitationQueue(queue, null);
   }, [loadRecitationQueue, pageVerseKeys, player, reciterId]);
-
-  const startTasmi3 = useCallback((requestedScope: RecitationScope) => {
-    const selectedScope =
-      requestedScope.type === 'pageRange' &&
-      requestedScope.fromPage === requestedScope.toPage &&
-      selection?.type === 'ayah'
-        ? {
-            type: 'ayah',
-            surahNumber: selection.surahNumber,
-            ayahNumber: selection.ayah.ayahNumber,
-          } as RecitationScope
-        : requestedScope.type === 'pageRange' &&
-            requestedScope.fromPage === requestedScope.toPage &&
-            selection?.type === 'range'
-          ? {
-              type: 'ayahRange',
-              surahNumber: selection.surahNumber,
-              fromAyah: selection.startAyah,
-              toAyah: selection.endAyah,
-            } as RecitationScope
-          : requestedScope;
-    // Memorisation mode reads the page already on screen, so it never fetches
-    // audio and therefore works with no connection.
-    audioRequest.current += 1;
-    player.pause();
-    recitationPlaylist.pause();
-    setTasmi3Session(selectedScope);
-    setTasmi3Revealed(false);
-    setScopeDialogOpen(false);
-    useReaderSelectionStore.getState().clearSelection();
-    // Memorisation mode hides its ayahs, so the chrome goes away with them.
-    hideNavbar();
-  }, [hideNavbar, player, recitationPlaylist, selection]);
 
   const playSelection = useCallback(async (currentSelection: ReaderSelection) => {
     if (currentSelection.type === 'range') {
@@ -2137,7 +2121,12 @@ export default function ReaderScreen() {
             <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
           </View>
           <Text style={[styles.navPageSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
-            صفحة {toArabicDigits(activePageNumber ?? 1)} · الجزء {toArabicDigits(page?.juzNumber ?? 1)}
+            {live.notice ??
+              (live.snapshot.listening
+                ? recitationStatusLine(live.snapshot, live.preparing)
+                : live.model?.phase === 'downloading'
+                  ? live.model.line
+                  : `صفحة ${toArabicDigits(activePageNumber ?? 1)} · الجزء ${toArabicDigits(page?.juzNumber ?? 1)}`)}
           </Text>
         </Pressable>
         </StaggerIn>
@@ -2218,7 +2207,8 @@ export default function ReaderScreen() {
           showTajweed={showTajweed}
           isDark={isNightTheme}
           highlights={highlights}
-          hiddenAyahIds={tasmi3HiddenAyahIds}
+          hiddenAyahIds={NO_HIDDEN_AYAHS}
+          recitationStates={live.states}
           selectedElementIds={selectedElementIds}
           topicBands={topicBands}
           activeAyahId={activeAyahId}
@@ -2236,7 +2226,7 @@ export default function ReaderScreen() {
       {/* Turns the thematic-section colours back off. It floats over the page —
           it is not tied to the navbar, which hides on a tap — so the reader can
           always clear the bands and get back to a plain page. */}
-      {topicPillReady && !recitationQueue && !tasmi3Session && (
+      {topicPillReady && !recitationQueue && (
         <PopPill
           // The eye (and the expanded pill) show and hide together with the navbar.
           visible={navVisible}
@@ -2248,7 +2238,7 @@ export default function ReaderScreen() {
         />
       )}
 
-      {!recitationQueue && !tasmi3Session && (
+      {!recitationQueue && (
         <Animated.View
           pointerEvents={navVisible ? 'box-none' : 'none'}
           {...recitationFabResponder.panHandlers}
@@ -2261,24 +2251,46 @@ export default function ReaderScreen() {
           ]}>
           <PopFab
             visible={navVisible}
-            delay={300}
-            label="بدء التسميع"
-            icon="mic"
-            colors={colors}
-            onPress={() => {
-              setScopeIntent('tasmi3');
-              setScopeDialogOpen(true);
-            }}
-          />
-          <PopFab
-            visible={navVisible}
             delay={0}
             label="فتح مشغل التلاوة"
             icon="play"
             colors={colors}
             onPress={() => {
-              setScopeIntent('play');
               setScopeDialogOpen(true);
+            }}
+          />
+          {/* The live recitation button sits in the same stack as the player's,
+              so the reader keeps exactly one kind of floating control. */}
+          <PopFab
+            visible={navVisible}
+            delay={90}
+            label={
+              live.snapshot.listening
+                ? 'إيقاف التسميع'
+                : live.model?.phase === 'ready'
+                  ? 'بدء التسميع'
+                  : live.model?.phase === 'downloading'
+                    ? live.model.line
+                    : 'نزّل محرك التسميع'
+            }
+            icon={
+              live.snapshot.listening
+                ? 'stop'
+                : live.model?.phase === 'ready'
+                  ? 'mic'
+                  : 'cloud-download'
+            }
+            colors={colors}
+            onPress={() => {
+              if (live.snapshot.listening) {
+                live.stop();
+              } else if (live.model?.phase === 'ready') {
+                void live.start();
+              } else if (live.model?.phase !== 'downloading') {
+                // The engine is a one-time download: the button that would start
+                // the session fetches it first, and the label shows the progress.
+                void live.download();
+              }
             }}
           />
         </Animated.View>
@@ -2316,7 +2328,6 @@ export default function ReaderScreen() {
           onPrevious={() => skipRecitationAyah(-1)}
           onClose={closeRecitation}
           onOpenPicker={() => {
-            setScopeIntent('play');
             setScopeDialogOpen(true);
           }}
           onOpenReciterPicker={() => setReciterPickerOpen(true)}
@@ -2331,6 +2342,9 @@ export default function ReaderScreen() {
         <Text accessibilityRole="alert" style={styles.error}>{displayPreferencesError}</Text>
       )}
       {highlightError && <Text accessibilityRole="alert" style={styles.error}>{highlightError}</Text>}
+      {live.notice && (
+        <Text accessibilityRole="alert" style={styles.error}>{live.notice}</Text>
+      )}
       {visibleAudioError && (
         <Text accessibilityRole="alert" style={styles.error}>{visibleAudioError}</Text>
       )}
@@ -2447,8 +2461,7 @@ export default function ReaderScreen() {
 
       {scopeDialogOpen && (
         <RecitationScopeDialog
-          key={`${reciterId}-${scopeIntent}`}
-          intent={scopeIntent}
+          key={reciterId}
           visible
           colors={colors}
           reciters={reciters}
@@ -2462,8 +2475,7 @@ export default function ReaderScreen() {
           error={recitationError}
           onSelectReciter={selectReciter}
           onConfirm={(scope) => void startRecitation(scope)}
-          onTasmi3={startTasmi3}
-          chapterOnly={scopeIntent === 'play' && isFullSurahReciter(reciterId)}
+          chapterOnly={isFullSurahReciter(reciterId)}
           ayahSeek={hasAyahTimings(reciterId)}
           onClose={() => {
             setScopeDialogOpen(false);
@@ -2496,18 +2508,6 @@ export default function ReaderScreen() {
           reciterId={reciterId}
           onSelect={selectReciter}
           onClose={() => setReciterPickerOpen(false)}
-        />
-      )}
-      {tasmi3Session && (
-        <Tasmi3Panel
-          visible
-          scope={tasmi3Session}
-          onHide={() => setTasmi3Revealed(false)}
-          onReveal={() => setTasmi3Revealed(true)}
-          onExit={() => {
-            setTasmi3Session(null);
-            setTasmi3Revealed(false);
-          }}
         />
       )}
     </View>
@@ -2687,6 +2687,26 @@ function PopPill({
 }
 
 /** Round floating button that slides in from the left edge, then (play) pulses a ring once. */
+/**
+ * One short line for the navbar while he recites.
+ *
+ * It takes the place of the page number line that is already there, in the same
+ * element and the same style, so nothing on the screen moves and nothing new
+ * appears over the page.
+ */
+function recitationStatusLine(snapshot: RecitationSnapshot, preparing: boolean): string {
+  if (preparing) return 'بجهز المحرك…';
+  if (snapshot.error === 'busy') return 'المحرك مشغول… استنى لحظة';
+  if (snapshot.error === 'engine') return 'تعذر تشغيل المحرك';
+  if (snapshot.error === 'empty' || snapshot.error === 'no-speech') return 'مسمعتش صوت… اقرب من المايك';
+  if (snapshot.working) return 'جارٍ التصحيح…';
+  if (snapshot.status === 'following') {
+    return `مطابق ${toArabicDigits(snapshot.matched)} · فروق ${toArabicDigits(snapshot.differences)}`;
+  }
+  if (snapshot.status === 'uncertain') return 'لم أتأكد… أكمل التلاوة';
+  return snapshot.transcriptions === 0 ? 'أسمع…' : 'أبحث عن الموضع…';
+}
+
 function PopFab({
   icon,
   label,
@@ -2695,7 +2715,7 @@ function PopFab({
   colors,
   onPress,
 }: {
-  icon: 'mic' | 'play';
+  icon: 'mic' | 'play' | 'stop' | 'cloud-download';
   label: string;
   delay: number;
   visible: boolean;
