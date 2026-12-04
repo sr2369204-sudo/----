@@ -2193,7 +2193,7 @@ export default function ReaderScreen() {
       {/* Turns the thematic-section colours back off. It floats over the page —
           it is not tied to the navbar, which hides on a tap — so the reader can
           always clear the bands and get back to a plain page. */}
-      {topicOverlayOn && !recitationQueue && !tasmi3Session && (
+      {topicOverlayOn && navVisible && !recitationQueue && !tasmi3Session && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="إخفاء ألوان التفصيل الموضوعي"
