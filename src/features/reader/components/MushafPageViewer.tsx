@@ -1,6 +1,6 @@
 import { createElement, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
 import { SURAH_NAME_ART } from '@/features/reader/assets/surah-name-art';
@@ -145,7 +145,40 @@ type PageMessage =
  * Set once a WebView on this phone fails to load a font from a file. From then
  * on every page is built with the font inside its HTML, as before.
  */
-let fileFontsUnavailable = false;
+const FONT_FAILED_MARKER = 'file-fonts-failed';
+
+function fontFailedMarker(): File | null {
+  try {
+    return new File(new Directory(Paths.cache, 'mushaf-fonts'), FONT_FAILED_MARKER);
+  } catch {
+    return null;
+  }
+}
+
+/** The failure is remembered across app launches, so the first open skips the failed attempt. */
+function readFontFailure(): boolean {
+  if (Platform.OS === 'web') {
+    return false;
+  }
+  try {
+    return fontFailedMarker()?.exists === true;
+  } catch {
+    return false;
+  }
+}
+
+function saveFontFailure(): void {
+  try {
+    const marker = fontFailedMarker();
+    if (marker && !marker.exists) {
+      marker.create({ intermediates: true, overwrite: true });
+    }
+  } catch {
+    // Not remembering is harmless: the next launch just tries the file again.
+  }
+}
+
+let fileFontsUnavailable = readFontFailure();
 
 export const MushafPageViewer = memo(function MushafPageViewer({
   page,
@@ -226,6 +259,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         // The phone's WebView would not read the font file: rebuild this page
         // (and every later one) with the font inside the HTML.
         fileFontsUnavailable = true;
+        saveFontFailure();
         setFontFilesFailed(true);
         return;
       }
