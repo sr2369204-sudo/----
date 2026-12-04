@@ -124,6 +124,9 @@ export function Tasmi3Panel({
   // Go the native module is absent, and the panel falls back to the server.
   const deviceEngine = useRef<typeof import('@/features/tasmi3/services/on-device') | null>(null);
   const [onDevice, setOnDevice] = useState(false);
+  // A plain switch for the hiding itself, with no microphone and no server, so
+  // the page can be shown hidden on its own.
+  const [pageHidden, setPageHidden] = useState(false);
   // Segments of the take being played, and which one is sounding.
   const playbackParts = useRef<{ parts: string[]; index: number } | null>(null);
   const [expanded, setExpanded] = useState(true);
@@ -284,6 +287,23 @@ export function Tasmi3Panel({
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
       setError(friendlyError(recordingError, 'تعذر بدء التسجيل.'));
     }
+  }
+
+  /**
+   * Hides or shows the whole page without recording anything.
+   *
+   * This exists so the hiding can be seen on its own: if the page does not go
+   * blank when this is pressed, the page is not receiving the state at all, and
+   * the fault is not in the recording.
+   */
+  function togglePageHidden(): void {
+    const next = !pageHidden;
+    setPageHidden(next);
+    onWords(
+      next
+        ? { active: true, revealed: [], wrong: [] }
+        : { active: false, revealed: [], wrong: [] },
+    );
   }
 
   /** Hands the page the current state of every word in the scope. */
@@ -573,6 +593,7 @@ export function Tasmi3Panel({
   }
 
   async function exitTasmi3(): Promise<void> {
+    setPageHidden(false);
     onWords({ active: false, revealed: [], wrong: [] });
     setCheckState('idle');
     cursorRef.current = 0;
@@ -673,6 +694,16 @@ export function Tasmi3Panel({
                 ? 'اضغط لبدء التسميع'
                 : formatRecordingDuration(elapsedMs)}
           </Text>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={pageHidden ? 'إظهار الصفحة' : 'إخفاء الصفحة'}
+            onPress={togglePageHidden}
+            style={({ pressed }) => [styles.hideToggle, pressed && styles.pressed]}>
+            <Text style={[styles.hideToggleText, { color: colors.primary }]}>
+              {pageHidden ? 'إظهار الصفحة' : 'إخفاء الصفحة'}
+            </Text>
+          </Pressable>
 
           {checkState !== 'idle' && (
             <Text style={[styles.checkLine, { color: colors.textSecondary }]}>
@@ -897,6 +928,8 @@ const styles = StyleSheet.create({
   exitButton: { minHeight: 40, borderRadius: 12, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' },
   exitLabel: { fontSize: 12, fontWeight: '700' },
   checkLine: { fontSize: 11, fontWeight: '700', textAlign: 'center', opacity: 0.8 },
+  hideToggle: { alignSelf: 'center', paddingVertical: 6, paddingHorizontal: 14 },
+  hideToggleText: { fontSize: 12, fontWeight: '700' },
   error: { color: '#C62828', fontSize: 13, textAlign: 'center' },
   pressed: { opacity: 0.78 },
   disabled: { opacity: 0.55 },
