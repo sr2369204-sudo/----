@@ -10,6 +10,44 @@ import type { MushafPage } from '../../quran/types';
  * the printed Mushaf assigns to it, in source order, which is what keeps the
  * margins and the per-line width identical to the printed page.
  */
+/**
+ * The only style the live recitation feature adds to the page: a word's colour.
+ *
+ * Nothing in here can move the page - no font, size, weight, spacing, padding,
+ * margin, border or background - so a page with words coloured is laid out
+ * exactly like a page without them.
+ */
+export function recitationStateCss(isDark: boolean): string {
+  const matched = isDark ? '#5FD0A8' : '#0E7A57';
+  const differs = isDark ? '#FF8A80' : '#B3261E';
+  return `.word.recitation-ok { color: ${matched}; } .word.recitation-wrong { color: ${differs}; }`;
+}
+
+/**
+ * The page function that colours the words of a live recitation, as source.
+ *
+ * It is kept here rather than inside the page template so it can be run and
+ * tested without a WebView. It only adds and removes two classes on the word
+ * buttons that already exist: the page's markup is never rewritten, and an
+ * empty list is how every word goes back to normal.
+ */
+export function recitationStatesJs(): string {
+  return `function setRecitationStates(entries) {
+  document.querySelectorAll(".recitation-ok, .recitation-wrong").forEach((element) => {
+    element.classList.remove("recitation-ok", "recitation-wrong");
+  });
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    const element = document.querySelector(
+      '[data-kind="word"][data-surah="' + entry[0] + '"][data-ayah="' + entry[1] + '"][data-position="' + entry[2] + '"]',
+    );
+    if (!element) continue;
+    element.classList.add(entry[3] ? "recitation-wrong" : "recitation-ok");
+  }
+}
+window.setRecitationStates = setRecitationStates;`;
+}
+
 export function renderMushafLinesHtml(
   page: MushafPage,
   rowOffset = 0,
@@ -99,7 +137,7 @@ export function renderMushafLinesHtml(
       .map((word) => {
         if (word.charType === 'word') {
           const rubClass = word.textUthmani.includes('\u06de') ? ' rub-marker' : '';
-          return `<button type="button" class="word${rubClass}" data-surah="${word.surahNumber}" data-ayah="${word.ayahNumber}" id="word-${word.id}" data-kind="word" data-word-id="${word.id}" aria-label="${escapeHtml(word.textUthmani)}، كلمة ${word.position} من الآية ${word.ayahNumber}">${word.codeV2}</button>`;
+          return `<button type="button" class="word${rubClass}" data-surah="${word.surahNumber}" data-ayah="${word.ayahNumber}" id="word-${word.id}" data-kind="word" data-word-id="${word.id}" data-position="${word.position}" aria-label="${escapeHtml(word.textUthmani)}، كلمة ${word.position} من الآية ${word.ayahNumber}">${word.codeV2}</button>`;
         } else {
           const markerId = `ayah-${word.surahNumber}-${word.ayahNumber}`;
           return `<button type="button" class="ayah-marker" id="${markerId}" data-surah="${word.surahNumber}" data-ayah="${word.ayahNumber}" data-kind="ayah" aria-label="إجراءات الآية ${word.ayahNumber}">${word.codeV2}</button>`;

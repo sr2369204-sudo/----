@@ -345,6 +345,19 @@ export default function SettingsScreen() {
 
         <WordAudioCard />
 
+        {/* Temporary entry to the live recitation self-test screen. It is a
+            diagnostic page: it opens on its own, it changes nothing on the
+            mushaf page, and it can be removed once the feature is finished. */}
+        <Link href="/tasmi3-test" asChild>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="اختبار التسميع المباشر"
+            style={[styles.card, styles.testLink, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Ionicons name="mic-outline" size={20} color={colors.primary} />
+            <Text style={[styles.body, { color: colors.text }]}>اختبار التسميع المباشر</Text>
+          </Pressable>
+        </Link>
+
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.sectionHeader}>
             <View style={[styles.sectionIcon, { backgroundColor: colors.backgroundSelected }]}>
@@ -997,6 +1010,11 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 24,
     fontWeight: '800',
+  },
+  testLink: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: Spacing.two,
   },
   card: {
     borderWidth: 1,

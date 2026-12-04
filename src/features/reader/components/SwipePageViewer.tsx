@@ -46,6 +46,8 @@ export type SwipePageViewerProps = {
   /** Coloured bands grouping the current page's ayahs by thematic section. */
   topicBands?: TopicBand[];
   hiddenAyahIds?: string[];
+  /** Word states of a live recitation: `[surah, ayah, position, wrong]`. */
+  recitationStates?: Array<[number, number, number, number]>;
   /** Document id of the ayah being recited right now, if any. */
   activeAyahId: string | null;
   /** Document id of the word being recited right now, if any. */
@@ -103,6 +105,7 @@ export function SwipePageViewer({
   selectedElementIds,
   topicBands = NO_TOPIC_BANDS,
   hiddenAyahIds = NO_HIDDEN_AYAHS,
+  recitationStates = NO_RECITATION_STATES,
   activeAyahId,
   activeWordId,
   recitationFocus,
@@ -413,6 +416,7 @@ export function SwipePageViewer({
                     // Keep the memorisation mask on preloaded neighbours too,
                     // so a page is blurred before it becomes visible after a swipe.
                     hiddenAyahIds={hiddenAyahIds}
+                    recitationStates={isCurrent ? recitationStates : NO_RECITATION_STATES}
                     activeAyahId={isCurrent ? activeAyahId : null}
                     activeWordId={isCurrent ? activeWordId : null}
                     recitationFocus={isCurrent ? recitationFocus : false}
@@ -459,6 +463,7 @@ type PageSlotProps = {
   /** Coloured bands grouping the current page's ayahs by thematic section. */
   topicBands: TopicBand[];
   hiddenAyahIds: string[];
+  recitationStates: Array<[number, number, number, number]>;
   /** Document id of the ayah being recited right now, if any. */
   activeAyahId: string | null;
   /** Document id of the word being recited right now, if any. */
@@ -505,6 +510,7 @@ const PageSlot = memo(function PageSlot({
   selectedElementIds,
   topicBands,
   hiddenAyahIds,
+  recitationStates,
   activeAyahId,
   activeWordId,
   recitationFocus,
@@ -569,6 +575,7 @@ const PageSlot = memo(function PageSlot({
         selectedElementIds={selectedElementIds}
         topicBands={topicBands}
         hiddenAyahIds={hiddenAyahIds}
+        recitationStates={recitationStates}
         activeAyahId={activeAyahId}
         activeWordId={activeWordId}
         recitationFocus={recitationFocus}
@@ -590,6 +597,7 @@ const PageSlot = memo(function PageSlot({
 
 const NO_HIGHLIGHTS: Highlight[] = [];
 const NO_HIDDEN_AYAHS: string[] = [];
+const NO_RECITATION_STATES: Array<[number, number, number, number]> = [];
 const NO_TOPIC_BANDS: TopicBand[] = [];
 
 const styles = StyleSheet.create({

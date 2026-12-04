@@ -13,11 +13,16 @@ import {
   getMushafPageCenteringOffset,
   renderMushafLinesHtml,
   toArabicNumberString,
+  recitationStateCss,
+  recitationStatesJs,
   type HighlightElementMap,
 } from '@/features/reader/services/mushaf-page-markup';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 export type PageTurnDirection = 'next' | 'previous';
+
+/** No live recitation: the page draws every word exactly as it is. */
+const NO_RECITATION_STATES: Array<[number, number, number, number]> = [];
 
 /** Position of a tapped element inside the WebView viewport (CSS pixels). */
 export type ElementRect = {
@@ -69,6 +74,14 @@ type Props = {
   topicBands?: TopicBand[];
   /** Ayah ids whose text is hidden during memorisation recording. */
   hiddenAyahIds?: string[];
+  /**
+   * Word states of a live recitation: `[surah, ayah, position, wrong]`.
+   *
+   * They are applied as a class on the word element the page already draws, so
+   * the page's markup, layout and gestures are untouched - only the colour of a
+   * word changes, and an empty list puts every word back.
+   */
+  recitationStates?: Array<[number, number, number, number]>;
   /**
    * Document id of the ayah being recited right now, drawn as its own frame so
    * the reader can follow the reciter without opening the word/ayah tools.
@@ -191,6 +204,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   selectedElementIds,
   topicBands = NO_TOPIC_BANDS,
   hiddenAyahIds = [],
+  recitationStates = NO_RECITATION_STATES,
   activeAyahId,
   activeWordId = null,
   recitationFocus = false,
@@ -394,6 +408,22 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       );
     }
   }, [hiddenAyahIds]);
+
+  const syncRecitationStates = useCallback(() => {
+    const script = `window.setRecitationStates?.(${JSON.stringify(recitationStates)}); true;`;
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(
+        { source: 'mushaf-page-parent', recitationStates },
+        '*',
+      );
+    } else {
+      webViewRef.current?.injectJavaScript(script);
+    }
+  }, [recitationStates]);
+
+  useEffect(() => {
+    syncRecitationStates();
+  }, [syncRecitationStates]);
 
   const syncHighlights = useCallback((entries: HighlightElementMap) => {
     if (Platform.OS === 'web') {
@@ -869,6 +899,7 @@ body.masked-page .st-name {
   filter: blur(9px);
   user-select: none;
 }
+${recitationStateCss(isDark)}
 /* The ayah selection is drawn as an overlay box, never as a class on the
    words themselves: the frame then reads as one continuous rectangle around a
    whole ayah (or a run of ayahs) instead of a per-word highlight. */
@@ -1207,6 +1238,16 @@ function setHiddenAyahs(ids) {
   });
 }
 window.setHiddenAyahs = setHiddenAyahs;
+/**
+ * Colours the words of a live recitation.
+ *
+ * The page is not redrawn: each entry only adds a class to the word button that
+ * already exists, and the class carries a colour and nothing else. An empty
+ * list removes every class, which is how the page goes back to normal when he
+ * stops.
+ */
+${recitationStatesJs()}
+
 
 /**
  * Applies saved highlights without touching the document markup.
@@ -1629,6 +1670,9 @@ window.addEventListener("message", (event) => {
     }
     if (event.data.hiddenAyahIds !== undefined) {
       setHiddenAyahs(event.data.hiddenAyahIds);
+    }
+    if (event.data.recitationStates !== undefined) {
+      setRecitationStates(event.data.recitationStates);
     }
     if (event.data.highlights !== undefined) {
       applyMushafHighlights(event.data.highlights);
