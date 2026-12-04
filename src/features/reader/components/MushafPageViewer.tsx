@@ -903,20 +903,14 @@ body.tasmi3-hidden-page .st-name {
   filter: blur(9px);
   user-select: none;
 }
-/* Recitation check: a wash behind the word, never a change to its colour, so
-   the tajweed palette of the glyphs stays readable. */
-.tasmi3-ok { border-radius: 4px; background: rgba(46, 125, 50, 0.16); }
-.tasmi3-close { border-radius: 4px; background: rgba(217, 169, 74, 0.34); }
-.tasmi3-wrong {
-  border-radius: 4px;
-  background: rgba(198, 40, 40, 0.22);
-  box-shadow: inset 0 -2px 0 rgba(198, 40, 40, 0.8);
-}
+/* Recitation check: the page is left exactly as it is, and only a word that
+   needs a second look carries a thin line under it. No background, no colour
+   change, nothing on a word that was recited correctly. */
+.tasmi3-wrong { box-shadow: inset 0 -2px 0 rgba(198, 40, 40, 0.85); }
+.tasmi3-close { box-shadow: inset 0 -2px 0 rgba(201, 151, 60, 0.9); }
 .tasmi3-missing {
-  border-radius: 4px;
-  background: rgba(120, 120, 120, 0.22);
-  opacity: 0.5;
-  text-decoration: line-through;
+  opacity: 0.55;
+  text-decoration: underline dotted rgba(120, 120, 120, 0.9);
 }
 /* The ayah selection is drawn as an overlay box, never as a class on the
    words themselves: the frame then reads as one continuous rectangle around a

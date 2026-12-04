@@ -9,6 +9,7 @@ const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/feat
 globalThis.require = (file) => JSON.parse(readFileSync(path.join(dir, file), 'utf8'));
 
 const {
+  alignChunk,
   alignRecitation,
   isCloseWord,
   normalizeWord,
@@ -165,4 +166,32 @@ test('expected words fall back to the bundled text for an ayah off the page', ()
   assert.equal(result[0].surahNumber, 1);
   assert.equal(result[0].ayahNumber, 2);
   assert.equal(result[0].wordId, undefined);
+});
+
+test('a live segment marks only the words it actually reached', () => {
+  const expected = words(['بسم', 'الله', 'الرحمن', 'الرحيم', 'الحمد', 'لله']);
+  const first = alignChunk(expected, 0, ['بسم', 'الله', 'الرحمن']);
+  assert.equal(first.nextCursor, 3);
+  assert.equal(first.marks.length, 3);
+  assert.equal(first.marks.every((word) => word.status === 'ok'), true);
+
+  const second = alignChunk(expected, first.nextCursor, ['الرحيم', 'الحمد']);
+  assert.equal(second.nextCursor, 5);
+  assert.deepEqual(second.marks.map((word) => word.text), ['الرحيم', 'الحمد']);
+});
+
+test('the tail of a segment is never reported as skipped', () => {
+  const expected = words(['اهدنا', 'الصراط', 'المستقيم', 'صراط', 'الذين']);
+  // The segment ends after the second word: the rest has not been recited yet.
+  const chunk = alignChunk(expected, 0, ['اهدنا', 'السراط']);
+  assert.equal(chunk.nextCursor, 2);
+  assert.equal(chunk.marks.some((word) => word.status === 'missing'), false);
+  assert.equal(chunk.marks[1].status, 'close');
+});
+
+test('a segment with nothing recognisable leaves the cursor alone', () => {
+  const expected = words(['بسم', 'الله']);
+  const chunk = alignChunk(expected, 0, []);
+  assert.deepEqual(chunk.marks, []);
+  assert.equal(chunk.nextCursor, 0);
 });

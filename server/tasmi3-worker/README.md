@@ -55,3 +55,24 @@ allowance reached, `502` model failure.
 
 `APP_KEY` (optional secret) adds a shared-key header check. It is a speed bump
 against casual abuse only: anything in the app can be read out of it.
+
+## Live checking: what the numbers mean
+
+The app sends the recitation in segments of about 9 seconds while the user
+keeps reciting, so a mistake is marked a few seconds after it is said.
+
+- **Cost does not change with chunking.** Billing is per audio minute, so
+  ~214 minutes of recitation a day is ~214 minutes whether it arrives as one
+  file or as 1400 segments.
+- **Requests are not the limit.** 9-second segments are about 7 requests a
+  minute, roughly 420 an hour, against the 100,000 requests a day on the free
+  plan.
+- **One thing to check on the first real session:** whether a segment shorter
+  than a minute is billed as a whole minute. If it is, a 9-second segment costs
+  a minute of quota and the daily allowance drops from ~214 minutes of audio to
+  ~36 minutes of recitation. The dashboard shows neurons used per request;
+  raise `CHUNK_MS` in `Tasmi3Panel.tsx` if it turns out to round up.
+- **A segment that is slow is dropped, not queued.** If a check is still
+  running when the next segment closes, that segment's check is skipped so the
+  recorder never stalls. The audio is still saved; the words are just not
+  marked.

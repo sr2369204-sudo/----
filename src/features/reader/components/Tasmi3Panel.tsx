@@ -27,9 +27,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SeekBar } from '@/components/ui/seek-bar';
-import type { AlignedWord, Alignment } from '@/features/tasmi3/align';
 import { TASMI3_ENABLED } from '@/features/tasmi3/config';
-import { checkRecitation, Tasmi3Error } from '@/features/tasmi3/services/tasmi3-client';
+import { checkRecitationChunk, Tasmi3Error } from '@/features/tasmi3/services/tasmi3-client';
 import { toArabicNumberString } from '@/features/reader/services/mushaf-page-markup';
 import type { Tasmi3Mark } from '@/features/reader/components/MushafPageViewer';
 import { SqliteAnnotationRepository } from '@/features/annotations/repositories/sqlite-annotation-repository';
@@ -47,6 +46,8 @@ import { friendlyError } from '@/features/errors/friendly-error';
 const RECORDINGS_DIRECTORY = 'recordings';
 /** The panel lists only the newest takes it can show without crowding. */
 const RECENT_RECORDINGS_LIMIT = 3;
+/** How much audio one live segment holds; also the worst-case check delay. */
+const CHUNK_MS = 9000;
 
 type Props = {
   visible: boolean;
@@ -60,11 +61,8 @@ type Props = {
   onExit: () => void;
 };
 
-type VerdictState =
-  | { state: 'idle' }
-  | { state: 'running' }
-  | { state: 'done'; alignment: Alignment }
-  | { state: 'error'; message: string };
+/** What the small status line says while a segment is being checked. */
+type CheckState = 'idle' | 'running' | 'done';
 
 export function Tasmi3Panel({
   visible,
@@ -93,7 +91,22 @@ export function Tasmi3Panel({
   const [busy, setBusy] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [verdict, setVerdict] = useState<VerdictState>({ state: 'idle' });
+  const [checkState, setCheckState] = useState<CheckState>('idle');
+  // The live session: the word the check has reached, and the marks so far.
+  const live = useRef({
+    active: false,
+    /** Name shared by every segment of this session, so they stay one take. */
+    base: '',
+    parts: [] as string[],
+    totalMs: 0,
+    timer: null as ReturnType<typeof setInterval> | null,
+  });
+  const cursorRef = useRef(0);
+  const marksRef = useRef<Record<string, Tasmi3Mark>>({});
+  const checkingRef = useRef(false);
+  const busyRef = useRef(false);
+  // Segments of the take being played, and which one is sounding.
+  const playbackParts = useRef<{ parts: string[]; index: number } | null>(null);
   const [expanded, setExpanded] = useState(true);
   const [pan] = useState(() => new Animated.ValueXY());
   const panOffset = useRef({ x: 0, y: 0 });
@@ -169,10 +182,38 @@ export function Tasmi3Panel({
     }
   }, [screenWidth, screenHeight, measuredSize, insets.bottom, pan]);
 
+  // A take is several segments: when one ends the next starts, so listening
+  // back to the recitation is the same continuous audio it was.
+  useEffect(() => {
+    const playing = playbackParts.current;
+    if (!playing || playingId === null || playerStatus.playing) {
+      return;
+    }
+    const duration = playerStatus.duration;
+    if (duration <= 0 || playerStatus.currentTime < duration - 0.1) {
+      return;
+    }
+    if (playing.index + 1 >= playing.parts.length) {
+      return;
+    }
+    playing.index += 1;
+    player.replace({ uri: playing.parts[playing.index] });
+    player.play();
+  }, [playerStatus, playingId, player]);
+
   async function startRecording(): Promise<void> {
     setError(null);
-    setVerdict({ state: 'idle' });
+    setCheckState('idle');
     onMarks({});
+    cursorRef.current = 0;
+    marksRef.current = {};
+    live.current = {
+      active: true,
+      base: `tasmi3-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      parts: [],
+      totalMs: 0,
+      timer: null,
+    };
     player.pause();
     setPlayingId(null);
     try {
@@ -186,77 +227,163 @@ export function Tasmi3Panel({
       recorder.record();
       onHide();
       setExpanded(true);
+      // A recorder only hands over a closed file, so the session is recorded in
+      // short segments: each one is closed, sent for transcription, and at once
+      // replaced by the next. The segments stay one take, played back in order.
+      live.current.timer = setInterval(() => {
+        void rotateSegment();
+      }, CHUNK_MS);
     } catch (recordingError) {
+      live.current.active = false;
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
       setError(friendlyError(recordingError, 'تعذر بدء التسجيل.'));
     }
   }
 
+  /** Closes the segment being recorded and moves it somewhere durable. */
+  async function closeSegment(): Promise<{ uri: string; durationMs: number } | null> {
+    const durationMs = recorderState.durationMillis;
+    try {
+      await recorder.stop();
+    } catch {
+      return null;
+    }
+    const uri = recorder.uri;
+    if (!uri) {
+      return null;
+    }
+    const directory = new Directory(Paths.document, RECORDINGS_DIRECTORY);
+    if (!directory.exists) {
+      directory.create({ intermediates: true, idempotent: true });
+    }
+    const extension = RecordingPresets.HIGH_QUALITY.extension ?? '.m4a';
+    const index = String(live.current.parts.length + 1).padStart(3, '0');
+    const destination = new File(directory, `${live.current.base}-${index}${extension}`);
+    await new File(uri).move(destination);
+    return { uri: destination.uri, durationMs };
+  }
+
+  /** Closes one segment, starts the next, and checks what was just recited. */
+  async function rotateSegment(): Promise<void> {
+    if (!live.current.active || busyRef.current) {
+      return;
+    }
+    busyRef.current = true;
+    try {
+      const segment = await closeSegment();
+      if (!segment) {
+        return;
+      }
+      live.current.parts.push(segment.uri);
+      live.current.totalMs += segment.durationMs;
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      void checkSegment(segment.uri);
+    } catch (rotationError) {
+      live.current.active = false;
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      setError(friendlyError(rotationError, 'تعذر متابعة التسجيل.'));
+    } finally {
+      busyRef.current = false;
+    }
+  }
+
   /**
-   * Sends the take to be transcribed and paints the verdict on the page.
+   * Sends one closed segment to be transcribed and marks the words it covers.
    *
-   * The take is already saved by the time this runs, so a failed check costs
-   * nothing but the check: the recording stays in the list to listen to.
+   * The words already marked are kept, and the next segment carries on from the
+   * word the last one reached, so a mistake appears a few seconds after it is
+   * recited instead of at the end of the take.
    */
-  async function runCheck(fileUri: string): Promise<void> {
+  async function checkSegment(fileUri: string): Promise<void> {
     if (!TASMI3_ENABLED || !expectedWords || expectedWords.length === 0) {
       return;
     }
-    setVerdict({ state: 'running' });
+    if (checkingRef.current) {
+      return;
+    }
+    checkingRef.current = true;
+    setCheckState('running');
     try {
-      const alignment = await checkRecitation(fileUri, expectedWords);
-      setVerdict({ state: 'done', alignment });
-      const marks: Record<string, Tasmi3Mark> = {};
-      for (const word of alignment.words) {
-        if (word.status === 'extra' || !word.wordId) continue;
+      const chunk = await checkRecitationChunk(fileUri, expectedWords, cursorRef.current);
+      cursorRef.current = chunk.nextCursor;
+      const marks = { ...marksRef.current };
+      for (const word of chunk.marks) {
+        if (!word.wordId || word.status === 'extra') continue;
         marks[word.wordId] = { status: word.status, heard: word.heard };
       }
+      marksRef.current = marks;
       onMarks(marks);
+      setCheckState('done');
     } catch (checkError) {
-      setVerdict({
-        state: 'error',
-        message: checkError instanceof Tasmi3Error
+      setCheckState('idle');
+      setError(
+        checkError instanceof Tasmi3Error
           ? checkError.message
-          : friendlyError(checkError, 'تعذر تصحيح التسجيل.'),
-      });
+          : friendlyError(checkError, 'تعذر تصحيح المقطع.'),
+      );
+    } finally {
+      checkingRef.current = false;
     }
   }
 
   async function stopRecording(): Promise<void> {
+    live.current.active = false;
+    if (live.current.timer) {
+      clearInterval(live.current.timer);
+      live.current.timer = null;
+    }
     setBusy(true);
     setError(null);
     try {
-      const durationMs = recorderState.durationMillis;
-      await recorder.stop();
-      const uri = recorder.uri;
+      const last = await closeSegment();
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
-      if (!uri) {
+      if (last) {
+        live.current.parts.push(last.uri);
+        live.current.totalMs += last.durationMs;
+      }
+      const parts = live.current.parts;
+      if (parts.length === 0) {
         throw new Error('تعذر إنشاء ملف التسجيل.');
       }
-
-      // The recorder writes into the cache directory, which the system is free
-      // to clear, so the take is moved somewhere durable before it is stored.
-      const directory = new Directory(Paths.document, RECORDINGS_DIRECTORY);
-      if (!directory.exists) {
-        directory.create({ intermediates: true, idempotent: true });
-      }
-      const extension = RecordingPresets.HIGH_QUALITY.extension ?? '.m4a';
-      const destination = new File(
-        directory,
-        `tasmi3-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}${extension}`,
-      );
-      await new File(uri).move(destination);
-
-      await repository.createRecording({ fileUri: destination.uri, durationMs });
+      await repository.createRecording({
+        fileUri: parts[0],
+        durationMs: live.current.totalMs,
+      });
       await queryClient.invalidateQueries({ queryKey: ['recordings'] });
       onReveal();
       setExpanded(true);
-      void runCheck(destination.uri);
+      if (last) {
+        void checkSegment(last.uri);
+      }
     } catch (recordingError) {
       setError(friendlyError(recordingError, 'تعذر حفظ التسجيل.'));
     } finally {
       setBusy(false);
     }
+  }
+
+  /**
+   * Every segment of one take, in order. The first is the file the recording
+   * row points at; the rest share its name and a running number.
+   */
+  function partsOf(recording: Recording): string[] {
+    const match = /^(.*)-\d{3}\.[a-z0-9]+$/i.exec(recording.fileUri);
+    if (!match) {
+      return [recording.fileUri];
+    }
+    const directory = new Directory(Paths.document, RECORDINGS_DIRECTORY);
+    if (!directory.exists) {
+      return [recording.fileUri];
+    }
+    const folder = recording.fileUri.slice(0, recording.fileUri.lastIndexOf('/') + 1);
+    const prefix = `${match[1]}-`;
+    const parts = directory
+      .list()
+      .map((entry) => entry.uri)
+      .filter((uri) => uri.startsWith(`${folder}${prefix}`))
+      .sort();
+    return parts.length > 0 ? parts : [recording.fileUri];
   }
 
   function togglePlayback(recording: Recording): void {
@@ -275,7 +402,9 @@ export function Tasmi3Panel({
       }
       return;
     }
-    player.replace({ uri: recording.fileUri });
+    const parts = partsOf(recording);
+    playbackParts.current = { parts, index: 0 };
+    player.replace({ uri: parts[0] });
     player.play();
     setPlayingId(recording.id);
     onReveal();
@@ -301,9 +430,11 @@ export function Tasmi3Panel({
         setPlayingId(null);
       }
       await repository.deleteRecording(recording.id);
-      const file = new File(recording.fileUri);
-      if (file.exists) {
-        file.delete();
+      for (const uri of partsOf(recording)) {
+        const part = new File(uri);
+        if (part.exists) {
+          part.delete();
+        }
       }
       await queryClient.invalidateQueries({ queryKey: ['recordings'] });
     } catch (deleteError) {
@@ -317,7 +448,14 @@ export function Tasmi3Panel({
 
   async function exitTasmi3(): Promise<void> {
     onMarks({});
-    setVerdict({ state: 'idle' });
+    setCheckState('idle');
+    cursorRef.current = 0;
+    marksRef.current = {};
+    if (live.current.timer) {
+      clearInterval(live.current.timer);
+      live.current.timer = null;
+    }
+    live.current.active = false;
     if (recorderState.isRecording) {
       await recorder.stop().catch(() => undefined);
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
@@ -403,64 +541,10 @@ export function Tasmi3Panel({
               : 'اضغط لبدء التسميع'}
           </Text>
 
-          {verdict.state === 'running' && (
-            <View style={[styles.checkNotice, { backgroundColor: colors.backgroundSelected }]}>
-              <ActivityIndicator color={colors.primary} />
-              <Text style={[styles.checkNoticeText, { color: colors.text }]}>
-                بسمع تسجيلك وبقارنه بالآيات…
-              </Text>
-            </View>
-          )}
-
-          {verdict.state === 'error' && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {verdict.message}
+          {checkState !== 'idle' && (
+            <Text style={[styles.checkLine, { color: colors.textSecondary }]}>
+              {checkState === 'running' ? 'بيتصحح…' : 'التصحيح شغال'}
             </Text>
-          )}
-
-          {verdict.state === 'done' && (
-            <View style={[styles.checkCard, { borderColor: colors.border }]}>
-              <View style={styles.checkHead}>
-                <Text style={[styles.checkScore, { color: colors.primary }]}>
-                  {`${toArabicNumberString(verdict.alignment.summary.percent)}٪`}
-                </Text>
-                <Text style={[styles.checkVerdict, { color: colors.text }]}>
-                  {verdictLabel(verdict.alignment)}
-                </Text>
-              </View>
-              <View style={styles.checkCounts}>
-                <CountChip label="صح" value={verdict.alignment.summary.ok} color="#2E7D32" />
-                <CountChip label="قريب" value={verdict.alignment.summary.close} color="#B98900" />
-                <CountChip label="غلط" value={verdict.alignment.summary.wrong} color="#C62828" />
-                <CountChip label="ناقص" value={verdict.alignment.summary.missing} color="#6B6B6B" />
-                <CountChip label="زيادة" value={verdict.alignment.summary.extra} color="#6B6B6B" />
-              </View>
-              {verdict.alignment.mistakes.length === 0 ? (
-                <Text style={[styles.checkClean, { color: colors.textSecondary }]}>
-                  مفيش غلطات في الكلمات.
-                </Text>
-              ) : (
-                <ScrollView
-                  style={styles.mistakeList}
-                  contentContainerStyle={styles.mistakeListContent}
-                  showsVerticalScrollIndicator={false}>
-                  {verdict.alignment.mistakes.slice(0, 20).map((word, index) => (
-                    <View
-                      key={`${word.surahNumber ?? 0}:${word.ayahNumber ?? 0}:${word.position ?? 0}:${index}`}
-                      style={[styles.mistakeRow, { borderColor: colors.border }]}>
-                      <Text style={[styles.mistakeRef, { color: colors.textSecondary }]}>
-                        {word.surahNumber && word.ayahNumber
-                          ? `${toArabicNumberString(word.surahNumber)}:${toArabicNumberString(word.ayahNumber)}`
-                          : '—'}
-                      </Text>
-                      <Text style={[styles.mistakeText, { color: colors.text }]}>
-                        {describeMistake(word)}
-                      </Text>
-                    </View>
-                  ))}
-                </ScrollView>
-              )}
-            </View>
           )}
 
           {recordings.length > 0 && (
@@ -621,42 +705,6 @@ export function Tasmi3Panel({
   );
 }
 
-function CountChip({ label, value, color }: { label: string; value: number; color: string }) {
-  return (
-    <View style={[styles.countChip, { borderColor: color }]}>
-      <Text style={[styles.countValue, { color }]}>{toArabicNumberString(value)}</Text>
-      <Text style={[styles.countLabel, { color }]}>{label}</Text>
-    </View>
-  );
-}
-
-function verdictLabel(alignment: Alignment): string {
-  const { summary } = alignment;
-  if (summary.total === 0) {
-    return 'مفيش آيات للتصحيح.';
-  }
-  if (summary.wrong + summary.missing === 0) {
-    return 'تسميعك مطابق للآيات.';
-  }
-  if (summary.percent >= 90) {
-    return 'قريب جدًا. راجع اللي تحت.';
-  }
-  if (summary.percent >= 70) {
-    return 'كويس، وفيه كلمات محتاجة مراجعة.';
-  }
-  return 'فيه كلمات كتير محتاجة مراجعة.';
-}
-
-function describeMistake(word: AlignedWord): string {
-  if (word.status === 'extra') {
-    return `زيادة: ${word.text}`;
-  }
-  if (word.status === 'missing') {
-    return `نسيت: ${word.text}`;
-  }
-  return `${word.text} ← ${word.heard ?? ''}`;
-}
-
 function describeScope(scope: RecitationScope): string {
   if (scope.type === 'pageRange') {
     return scope.fromPage === scope.toPage
@@ -715,22 +763,7 @@ const styles = StyleSheet.create({
   recordingDelete: { width: 26, height: 26, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   exitButton: { minHeight: 40, borderRadius: 12, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' },
   exitLabel: { fontSize: 12, fontWeight: '700' },
-  checkNotice: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, borderRadius: 14, padding: 12 },
-  checkNoticeText: { flex: 1, fontSize: 13, textAlign: 'right' },
-  checkCard: { gap: 10, borderWidth: 1, borderRadius: 16, padding: 12 },
-  checkHead: { flexDirection: 'row-reverse', alignItems: 'baseline', gap: 8 },
-  checkScore: { fontSize: 26, fontWeight: '900' },
-  checkVerdict: { flex: 1, fontSize: 13, lineHeight: 20, textAlign: 'right' },
-  checkCounts: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 6 },
-  countChip: { minWidth: 46, alignItems: 'center', borderWidth: 1, borderRadius: 10, paddingVertical: 4, paddingHorizontal: 6 },
-  countValue: { fontSize: 14, fontWeight: '900' },
-  countLabel: { fontSize: 10, fontWeight: '700' },
-  checkClean: { fontSize: 13, textAlign: 'right' },
-  mistakeList: { maxHeight: 168 },
-  mistakeListContent: { gap: 6 },
-  mistakeRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 8 },
-  mistakeRef: { fontSize: 11, fontWeight: '800', minWidth: 34, textAlign: 'center' },
-  mistakeText: { flex: 1, fontSize: 13, textAlign: 'right' },
+  checkLine: { fontSize: 11, fontWeight: '700', textAlign: 'center', opacity: 0.8 },
   error: { color: '#C62828', fontSize: 13, textAlign: 'center' },
   pressed: { opacity: 0.78 },
   disabled: { opacity: 0.55 },

@@ -7,9 +7,9 @@
  * needs nothing but a text answer back.
  */
 import {
-  alignRecitation,
+  alignChunk,
   splitTranscript,
-  type Alignment,
+  type ChunkCheck,
   type ExpectedWord,
 } from '../align';
 import { TASMI3_ENDPOINT, TASMI3_MOCK_TRANSCRIPT } from '../config';
@@ -76,10 +76,12 @@ export async function transcribeRecording(fileUri: string): Promise<string> {
   }
 }
 
-export async function checkRecitation(
+/** Transcribes one live segment and judges the words it covers. */
+export async function checkRecitationChunk(
   fileUri: string,
   expected: ExpectedWord[],
-): Promise<Alignment> {
+  cursor: number,
+): Promise<ChunkCheck> {
   const transcript = await transcribeRecording(fileUri);
-  return alignRecitation(expected, splitTranscript(transcript));
+  return alignChunk(expected, cursor, splitTranscript(transcript));
 }

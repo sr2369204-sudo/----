@@ -288,3 +288,38 @@ export function alignRecitation(
     return line[column - low] || MISSING;
   }
 }
+
+export type ChunkCheck = {
+  /** Words of this segment that can already be judged. */
+  marks: AlignedWord[];
+  /** Index of the first word the next segment continues from. */
+  nextCursor: number;
+};
+
+/**
+ * Judges one live segment against the words that come next.
+ *
+ * A segment ends mid-ayah, so the words at its tail may simply not have been
+ * recited yet: they are left unmarked instead of being reported as skipped, and
+ * the cursor stops at the last word the reciter actually reached.
+ */
+export function alignChunk(
+  expected: ExpectedWord[],
+  cursor: number,
+  heardWords: string[],
+): ChunkCheck {
+  const from = Math.max(0, Math.min(cursor, expected.length));
+  const alignment = alignRecitation(expected.slice(from), heardWords);
+  let lastReached = -1;
+  alignment.words.forEach((word, index) => {
+    if (word.status !== 'missing') {
+      lastReached = index;
+    }
+  });
+  if (lastReached < 0) {
+    return { marks: [], nextCursor: from };
+  }
+  const marks = alignment.words.slice(0, lastReached + 1);
+  const consumed = marks.filter((word) => word.status !== 'extra').length;
+  return { marks, nextCursor: from + consumed };
+}
