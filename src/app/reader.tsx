@@ -43,6 +43,7 @@ import {
   TextInput,
   View,
   FlatList,
+  useWindowDimensions,
 } from 'react-native';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -229,6 +230,10 @@ export default function ReaderScreen() {
   const [reciterPickerOpen, setReciterPickerOpen] = useState(false);
   const [navbarHeight, setNavbarHeight] = useState(0);
   const [navAnimation] = useState(() => new Animated.Value(0));
+  // JS-driven twin of navAnimation: size/radius can't run on the native driver.
+  const [navGrow] = useState(() => new Animated.Value(0));
+  const { width: windowWidth } = useWindowDimensions();
+  const [navFullHeight, setNavFullHeight] = useState(96);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('none');
   const [ayahRepeatCount, setAyahRepeatCount] = useState(1);
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -279,20 +284,28 @@ export default function ReaderScreen() {
     setNavVisible(true);
     Animated.timing(navAnimation, {
       toValue: 1,
-      duration: 380,
+      duration: NAV_OPEN_MS,
+      easing: Easing.inOut(Easing.quad),
       useNativeDriver: Platform.OS !== 'web',
     }).start();
-  }, [navAnimation]);
+    Animated.timing(navGrow, {
+      toValue: 1,
+      duration: NAV_OPEN_MS,
+      easing: Easing.inOut(Easing.quad),
+      useNativeDriver: false,
+    }).start();
+  }, [navAnimation, navGrow]);
 
   const hideNavbar = useCallback(() => {
     navVisibleRef.current = false;
     setNavVisible(false);
     Animated.timing(navAnimation, {
       toValue: 0,
-      duration: 180,
+      duration: 300,
       useNativeDriver: Platform.OS !== 'web',
     }).start();
-  }, [navAnimation]);
+    Animated.timing(navGrow, { toValue: 0, duration: 300, useNativeDriver: false }).start();
+  }, [navAnimation, navGrow]);
 
   // A tap toggles the chrome: the first one brings the navbar and the recitation
   // button up, the next puts them — and any word/ayah tools — away again.
@@ -2027,34 +2040,76 @@ export default function ReaderScreen() {
       {/* The navbar and the floating recitation button share one visibility
           state: the first tap anywhere on the page brings both up. */}
       <Animated.View
-        onLayout={(event) => setNavbarHeight(event.nativeEvent.layout.height)}
+        pointerEvents={navVisible ? 'auto' : 'none'}
+        style={{
+          position: 'absolute',
+          top: 0,
+          zIndex: 100,
+          overflow: 'hidden',
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+          borderBottomWidth: 1,
+          shadowColor: '#000',
+          shadowOpacity: 0.18,
+          shadowRadius: 12,
+          shadowOffset: { width: 0, height: 4 },
+          elevation: 8,
+          // Like a sun: a small circle drops in from above the screen, then
+          // opens out from its centre, slowly, until it is the full bar.
+          opacity: navGrow.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 1, 1] }),
+          left: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: [(windowWidth - NAV_CIRCLE) / 2, (windowWidth - NAV_CIRCLE) / 2, 0],
+          }),
+          width: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: [NAV_CIRCLE, NAV_CIRCLE, windowWidth],
+          }),
+          height: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: [NAV_CIRCLE, NAV_CIRCLE, navFullHeight],
+          }),
+          borderRadius: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0],
+          }),
+          transform: [
+            {
+              translateY: navGrow.interpolate({
+                inputRange: [0, NAV_DROP_END, 1],
+                outputRange: [-(NAV_CIRCLE + 20), insets.top + 10, 0],
+              }),
+            },
+          ],
+        }}
+      >
+      <Animated.View
+        onLayout={(event) => {
+          const height = event.nativeEvent.layout.height;
+          setNavbarHeight(height);
+          if (height > 0) setNavFullHeight(height);
+        }}
         style={[
           styles.overlayNavbar,
           {
-            // The bar starts at the top of the window and pads past the safe
-            // area, so it paints the status bar region too: the system status
-            // bar then reads as the same colour and shade as the navbar.
+            // The bar pads past the safe area, so it paints the status bar
+            // region too: the system status bar then reads as the same colour
+            // and shade as the navbar.
             top: 0,
+            left: navGrow.interpolate({
+              inputRange: [0, NAV_DROP_END, 1],
+              outputRange: [-(windowWidth - NAV_CIRCLE) / 2, -(windowWidth - NAV_CIRCLE) / 2, 0],
+            }) as unknown as number,
+            right: undefined,
+            width: windowWidth,
             paddingTop: insets.top + 10,
-            backgroundColor: colors.surface,
-            borderBottomColor: colors.border,
-            opacity: navAnimation.interpolate({
-              inputRange: [0, 0.3, 1],
-              outputRange: [0, 1, 1],
-            }),
-            transform: [
-              {
-                translateY: navAnimation.interpolate({
-                  inputRange: [0, 0.55, 1],
-                  outputRange: [-220, 0, 0],
-                }),
-              },
-            ],
+            borderBottomWidth: 0,
+            shadowOpacity: 0,
+            elevation: 0,
           },
         ]}
-        pointerEvents={navVisible ? 'auto' : 'none'}
       >
-        <StaggerIn anim={navAnimation} from={0.5} to={0.78}>
+        <StaggerIn anim={navAnimation} from={0.62} to={0.84}>
         <Link href="/" replace asChild>
           <Pressable
             accessibilityRole="button"
@@ -2073,7 +2128,7 @@ export default function ReaderScreen() {
         </Link>
         </StaggerIn>
 
-        <StaggerIn anim={navAnimation} from={0.62} to={0.9} style={{ flex: 1 }}>
+        <StaggerIn anim={navAnimation} from={0.7} to={0.92} style={{ flex: 1 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="الانتقال إلى موضع آخر"
@@ -2097,7 +2152,7 @@ export default function ReaderScreen() {
         </Pressable>
         </StaggerIn>
 
-        <StaggerIn anim={navAnimation} from={0.74} to={1}>
+        <StaggerIn anim={navAnimation} from={0.78} to={1}>
         <View style={styles.navLeftActions}>
           <Pressable
             accessibilityRole="button"
@@ -2146,6 +2201,7 @@ export default function ReaderScreen() {
           </Link>
         </View>
         </StaggerIn>
+      </Animated.View>
       </Animated.View>
 
       {pageLoading && !noInitialPage ? (
@@ -2479,6 +2535,11 @@ export default function ReaderScreen() {
     </View>
   );
 }
+
+/** Navbar open: a circle drops in (first part), then fills out to the full bar. */
+const NAV_OPEN_MS = 1200;
+const NAV_DROP_END = 0.34;
+const NAV_CIRCLE = 46;
 
 /** Fades and lifts a navbar child in, between two points of the navbar animation. */
 function StaggerIn({
