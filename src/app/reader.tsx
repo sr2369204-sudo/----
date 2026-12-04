@@ -2568,20 +2568,36 @@ function navInnerLeft(grow: Animated.Value, windowWidth: number) {
   return NAV_VARIANT === 3 ? grow.interpolate({ inputRange: [0, 1], outputRange: [-windowWidth, 0] }) : 0;
 }
 
-// The navbar items now sit in the bar the whole time and move with it (no
-// staggered fade-in), so this is a plain wrapper. `anim`, `from` and `to` are
-// kept so the call sites stay unchanged.
+/** Fades and lifts a navbar child in, between two points of the navbar animation. */
 function StaggerIn({
+  anim,
+  from,
+  to,
   style,
   children,
 }: {
-  anim?: Animated.Value;
-  from?: number;
-  to?: number;
+  anim: Animated.Value;
+  from: number;
+  to: number;
   style?: ComponentProps<typeof Animated.View>['style'];
   children: ReactNode;
 }) {
-  return <Animated.View style={style}>{children}</Animated.View>;
+  return (
+    <Animated.View
+      style={[
+        style,
+        {
+          opacity: anim.interpolate({ inputRange: [0, from, to, 1], outputRange: [0, 0, 1, 1] }),
+          transform: [
+            {
+              translateY: anim.interpolate({ inputRange: [0, from, to, 1], outputRange: [6, 6, 0, 0] }),
+            },
+          ],
+        },
+      ]}>
+      {children}
+    </Animated.View>
+  );
 }
 
 /** The "hide topic colours" pill: grows from a small circle to the full pill. */
