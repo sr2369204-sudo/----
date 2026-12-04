@@ -117,6 +117,21 @@ export const DEFAULT_POSITION_OPTIONS: PositionOptions = {
   maxTrigramHits: 60,
 };
 
+/**
+ * The stretch of the mushaf he is looking at.
+ *
+ * A phrase such as "الحمد لله رب العالمين" occurs in five places, so on its own
+ * it is never certain, and the page sits on «أبحث عن الموضع» while he recites
+ * the ayah right in front of him. When two places tie, the one on his screen is
+ * the one he means; that is a tie-break, never a guess about a phrase that only
+ * fits elsewhere.
+ */
+export type RecitationAnchor = {
+  surahNumber: number;
+  fromAyah: number;
+  toAyah: number;
+};
+
 /** `three-word phrase -> flat indices where it starts`. */
 export type TrigramIndex = Map<string, number[]>;
 
@@ -153,6 +168,23 @@ export function trigramIndexOf(
   const index = buildTrigramIndex(corpus, options.maxTrigramHits);
   indexCache.set(corpus, index);
   return index;
+}
+
+/** The flat word range of a surah's ayahs, for the page on screen. */
+function anchorSlice(
+  corpus: RecitationCorpus,
+  anchor: RecitationAnchor,
+): { from: number; to: number } | null {
+  let from = -1;
+  let to = -1;
+  for (let index = 0; index < corpus.refs.length; index += 1) {
+    const ref = corpus.refs[index];
+    if (ref.surahNumber !== anchor.surahNumber) continue;
+    if (ref.ayahNumber < anchor.fromAyah || ref.ayahNumber > anchor.toAyah) continue;
+    if (from < 0) from = index;
+    to = index;
+  }
+  return from < 0 ? null : { from, to };
 }
 
 function expectedSlice(corpus: RecitationCorpus, from: number, to: number): ExpectedWord[] {
@@ -256,6 +288,7 @@ function tryLock(
   index: TrigramIndex,
   heard: string[],
   options: PositionOptions,
+  anchor: { from: number; to: number } | null = null,
 ): Candidate | null {
   if (heard.length < options.minLockWords) return null;
   const starts = candidateStarts(index, heard, options);
@@ -284,9 +317,21 @@ function tryLock(
     const candidate = scoreOf(start);
     if (candidate.score > runnerUp) runnerUp = candidate.score;
   }
-  // The phrase fits somewhere else just as well: he could be at either place,
-  // so nothing is shown as certain and the next phrase decides.
-  if (best.score - runnerUp < options.lockMargin) return null;
+  // The phrase fits somewhere else just as well: he could be at either place.
+  // Unless one of those places is on the page in front of him, in which case
+  // that is the one he means.
+  if (best.score - runnerUp < options.lockMargin) {
+    if (anchor) {
+      let anchored: Candidate | null = null;
+      for (const start of starts) {
+        if (start < anchor.from || start > anchor.to) continue;
+        const candidate = scoreOf(start);
+        if (!anchored || candidate.score > anchored.score) anchored = candidate;
+      }
+      if (anchored && anchored.score >= best.score - 1e-9) return anchored;
+    }
+    return null;
+  }
   return best;
 }
 
@@ -375,6 +420,8 @@ export type PositionTracker = {
   feed(heardWords: string[]): PositionUpdate;
   /** Forgets the position, as when the session starts or he stops. */
   reset(): void;
+  /** The page on screen, used only to settle a tie between two places. */
+  setAnchor(anchor: RecitationAnchor | null): void;
 };
 
 export function positionOf(corpus: RecitationCorpus, cursor: number): RecitationPosition | null {
@@ -398,6 +445,8 @@ export function createPositionTracker(
 
   let cursor: number | null = null;
   let status: PositionStatus = 'searching';
+  let anchorRange: { from: number; to: number } | null = null;
+  let anchorKey = '';
   let misses = 0;
   let pending: string[] = [];
 
@@ -428,7 +477,15 @@ export function createPositionTracker(
       misses = 0;
       pending = [];
     },
-    feed(heardWords: string[]): PositionUpdate {
+    /** The page on screen, used only to settle a tie between two places. */
+  setAnchor(anchor: RecitationAnchor | null): void {
+    const key = anchor ? `${anchor.surahNumber}:${anchor.fromAyah}:${anchor.toAyah}` : '';
+    if (key === anchorKey) return;
+    anchorKey = key;
+    anchorRange = anchor ? anchorSlice(corpus, anchor) : null;
+  },
+
+  feed(heardWords: string[]): PositionUpdate {
       const heard = heardWords.map(normalizeWord).filter((word) => word.length > 0);
       if (heard.length === 0) {
         return update({ ...empty, status });
@@ -439,7 +496,7 @@ export function createPositionTracker(
         // phrase alone may be too little to place, two in a row usually are not.
         pending = pending.concat(heard).slice(-settings.pendingLimit);
         const wordsInHand = pending.length;
-        const lock = tryLock(corpus, trigrams, pending, settings);
+        const lock = tryLock(corpus, trigrams, pending, settings, anchorRange);
         if (!lock) {
           return update({ ...empty, status: 'searching', heard: heard.length });
         }
@@ -486,7 +543,7 @@ export function createPositionTracker(
       // from the words of this phrase.
       misses = 0;
       pending = heard.slice(-settings.pendingLimit);
-      const lock = tryLock(corpus, trigrams, pending, settings);
+      const lock = tryLock(corpus, trigrams, pending, settings, anchorRange);
       if (lock) {
         cursor = lock.cursor;
         pending = [];

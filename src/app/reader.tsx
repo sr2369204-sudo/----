@@ -615,6 +615,30 @@ export default function ReaderScreen() {
 
   const page = pageQuery.data?.page;
 
+  // The page in front of him. A phrase that fits two places - and "الحمد لله رب
+  // العالمين" fits five - settles on this one, so reciting the ayah he can see
+  // places him at once instead of leaving the status line searching.
+  const recitationAnchor = useMemo(() => {
+    const ayahs = page?.ayahs ?? [];
+    if (ayahs.length === 0) return null;
+    // A page can hold the end of one surah and the start of the next; the
+    // anchor follows the surah the page opens with, which is where he starts.
+    const surahNumber = ayahs[0].surahNumber;
+    let fromAyah = Infinity;
+    let toAyah = -Infinity;
+    for (const ayah of ayahs) {
+      if (ayah.surahNumber !== surahNumber) continue;
+      if (ayah.ayahNumber < fromAyah) fromAyah = ayah.ayahNumber;
+      if (ayah.ayahNumber > toAyah) toAyah = ayah.ayahNumber;
+    }
+    if (!Number.isFinite(fromAyah) || !Number.isFinite(toAyah)) return null;
+    return { surahNumber, fromAyah, toAyah };
+  }, [page]);
+
+  useEffect(() => {
+    live.setAnchor(recitationAnchor);
+  }, [live.setAnchor, recitationAnchor]);
+
   // The ayah the reciter is on right now. It drives the frame drawn around the
   // ayah on the page as well as the automatic page turn that keeps the reader
   // in step with the recitation.

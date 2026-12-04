@@ -22,6 +22,7 @@ import {
 } from './phrase.ts';
 import {
   createPositionTracker,
+  type RecitationAnchor,
   type PositionOptions,
   type PositionStatus,
   type PositionTracker,
@@ -198,6 +199,11 @@ export class RecitationSession {
     this.sampleRate = rate;
     this.cutter = new PhraseCutter({ ...this.cutterOptions, sampleRate: rate });
     this.stream?.setSampleRate(rate);
+  }
+
+  /** Tells the tracker which page is on screen, for settling a tie. */
+  setAnchor(anchor: RecitationAnchor | null): void {
+    this.tracker.setAnchor(anchor);
   }
 
   start(): void {

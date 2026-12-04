@@ -20,6 +20,7 @@ import { getBundledAyahText, getSurahAyahCount } from '@/features/offline-data';
 import { buildCorpus, type RecitationCorpus } from './corpus';
 import { marksFromUpdate, mergeMarks, statesFrom, type WordMark } from './paint';
 import { LiveTranscriber } from './live';
+import type { RecitationAnchor } from './position';
 import { RecitationRecogniser } from './recogniser';
 import { RecitationSession, type RecitationSnapshot } from './session';
 
@@ -97,6 +98,8 @@ export type LiveRecitation = {
   preparing: boolean;
   start: () => Promise<void>;
   stop: () => void;
+  /** The page on screen, so a phrase that fits two places settles on this one. */
+  setAnchor: (anchor: RecitationAnchor | null) => void;
   /** True when the Worker answers, false when it does not, null while asking. */
   checkWorker: () => Promise<boolean>;
 };
@@ -133,6 +136,8 @@ export function useLiveRecitation(): LiveRecitation {
   // wait after he pauses is only the model. If it cannot be opened the session
   // falls back to one request per phrase.
   const live = useRef<LiveTranscriber | null>(null);
+  // The page on screen, so a phrase that fits two places settles on this one.
+  const anchorRef = useRef<RecitationAnchor | null>(null);
 
   const onBuffer = useCallback((buffer: { data: ArrayBuffer; sampleRate: number; channels: number }) => {
     const session = sessionRef.current;
@@ -237,6 +242,7 @@ export function useLiveRecitation(): LiveRecitation {
         },
       });
       sessionRef.current = session;
+      session.setAnchor(anchorRef.current);
       session.start();
       // Wakes the Worker while he is still getting ready, so the first phrase
       // does not pay for a cold start.
@@ -248,6 +254,12 @@ export function useLiveRecitation(): LiveRecitation {
       setPreparing(false);
     }
   }, [recogniser, stream]);
+
+  /** Called by the reader when the page in front of him changes. */
+  const setAnchor = useCallback((anchor: RecitationAnchor | null) => {
+    anchorRef.current = anchor;
+    sessionRef.current?.setAnchor(anchor);
+  }, []);
 
   const stop = useCallback(() => {
     stream.stop();
@@ -273,6 +285,7 @@ export function useLiveRecitation(): LiveRecitation {
     preparing,
     start,
     stop,
+    setAnchor,
     checkWorker,
   };
 }
