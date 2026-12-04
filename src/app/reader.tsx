@@ -294,7 +294,7 @@ export default function ReaderScreen() {
     Animated.timing(navGrow, {
       toValue: 1,
       duration: NAV_OPEN_MS,
-      easing: Easing.inOut(Easing.quad),
+      easing: NAV_EASING[NAV_VARIANT],
       useNativeDriver: false,
     }).start();
   }, [navAnimation, navGrow]);
@@ -2079,43 +2079,7 @@ export default function ReaderScreen() {
           shadowRadius: 12,
           shadowOffset: { width: 0, height: 4 },
           elevation: 8,
-          opacity: navGrow.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 1, 1] }),
-          left: navGrow.interpolate({
-            inputRange: [0, NAV_DROP_END, 1],
-            outputRange: NAV_VARIANT === 1 ? [(windowWidth - NAV_CIRCLE) / 2, (windowWidth - NAV_CIRCLE) / 2, 0] : [0, 0, 0],
-          }),
-          width: navGrow.interpolate({
-            inputRange: [0, NAV_DROP_END, 1],
-            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE, NAV_CIRCLE, windowWidth] : [windowWidth, windowWidth, windowWidth],
-          }),
-          height: navGrow.interpolate({
-            inputRange: [0, NAV_DROP_END, 1],
-            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE, NAV_CIRCLE, navFullHeight] : [0, 8, navFullHeight],
-          }),
-          borderBottomLeftRadius: navGrow.interpolate({
-            inputRange: [0, NAV_DROP_END, 1],
-            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0] : [40, 40, 0],
-          }),
-          borderBottomRightRadius: navGrow.interpolate({
-            inputRange: [0, NAV_DROP_END, 1],
-            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0] : [40, 40, 0],
-          }),
-          borderTopLeftRadius: navGrow.interpolate({
-            inputRange: [0, NAV_DROP_END, 1],
-            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0] : [0, 0, 0],
-          }),
-          borderTopRightRadius: navGrow.interpolate({
-            inputRange: [0, NAV_DROP_END, 1],
-            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0] : [0, 0, 0],
-          }),
-          transform: [
-            {
-              translateY: navGrow.interpolate({
-                inputRange: [0, NAV_DROP_END, 1],
-                outputRange: NAV_VARIANT === 1 ? [-(NAV_CIRCLE + insets.top + 20), 10, 0] : [0, 0, 0],
-              }),
-            },
-          ],
+          ...navShapeStyle(navGrow, windowWidth, navFullHeight),
         }}
       >
       <Animated.View
@@ -2131,10 +2095,7 @@ export default function ReaderScreen() {
             // region too: the system status bar then reads as the same colour
             // and shade as the navbar.
             top: 0,
-            left: navGrow.interpolate({
-              inputRange: [0, NAV_DROP_END, 1],
-              outputRange: NAV_VARIANT === 1 ? [-(windowWidth - NAV_CIRCLE) / 2, -(windowWidth - NAV_CIRCLE) / 2, 0] : [0, 0, 0],
-            }) as unknown as number,
+            left: navInnerLeft(navGrow, windowWidth) as unknown as number,
             right: undefined,
             width: windowWidth,
             paddingTop: 10,
@@ -2573,12 +2534,52 @@ export default function ReaderScreen() {
 }
 
 /** Navbar open: a circle drops in (first part), then fills out to the full bar. */
-const NAV_OPEN_MS = 1200;
-const NAV_DROP_END = 0.34;
-const NAV_CIRCLE = 46;
-// 1 = circle drops in under the status bar and opens like a sun; 2 = the bar
-// unrolls downward out of the status bar with round corners flattening.
-const NAV_VARIANT: 1 | 2 = 1;
+const NAV_OPEN_MS = 900;
+// Navbar entrance options (the animation sits on the bar below the status band):
+// 1 = drops from the top and bounces once, 2 = fades and scales out of the top
+// edge, 3 = wipes in from the right (the RTL start side).
+const NAV_VARIANT: 1 | 2 | 3 = 1;
+const NAV_EASING = {
+  1: Easing.out(Easing.bounce),
+  2: Easing.out(Easing.cubic),
+  3: Easing.inOut(Easing.cubic),
+} as const;
+
+function navShapeStyle(grow: Animated.Value, windowWidth: number, fullHeight: number) {
+  const lerp = (out: number[]) => grow.interpolate({ inputRange: [0, 1], outputRange: out });
+  if (NAV_VARIANT === 1) {
+    return {
+      left: 0,
+      width: windowWidth,
+      height: fullHeight,
+      opacity: grow.interpolate({ inputRange: [0, 0.05, 1], outputRange: [0, 1, 1] }),
+      transform: [{ translateY: lerp([-(fullHeight + 40), 0]) }],
+    };
+  }
+  if (NAV_VARIANT === 2) {
+    return {
+      left: 0,
+      width: windowWidth,
+      height: fullHeight,
+      opacity: grow.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 1, 1] }),
+      transform: [
+        { translateY: lerp([-(fullHeight / 2), 0]) },
+        { scaleY: lerp([0.4, 1]) },
+        { scaleX: lerp([0.86, 1]) },
+      ],
+    };
+  }
+  return {
+    left: lerp([windowWidth, 0]),
+    width: lerp([0, windowWidth]),
+    height: fullHeight,
+    opacity: grow.interpolate({ inputRange: [0, 0.05, 1], outputRange: [0, 1, 1] }),
+  };
+}
+
+function navInnerLeft(grow: Animated.Value, windowWidth: number) {
+  return NAV_VARIANT === 3 ? grow.interpolate({ inputRange: [0, 1], outputRange: [-windowWidth, 0] }) : 0;
+}
 
 /** Fades and lifts a navbar child in, between two points of the navbar animation. */
 function StaggerIn({
