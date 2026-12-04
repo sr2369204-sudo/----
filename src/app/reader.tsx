@@ -2515,7 +2515,7 @@ export default function ReaderScreen() {
 }
 
 /** Navbar open: a circle drops in (first part), then fills out to the full bar. */
-const NAV_OPEN_MS = 900;
+const NAV_OPEN_MS = 1100;
 // Navbar entrance options (the animation sits on the bar below the status band):
 // 1 = drops from the top and bounces once, 2 = fades and scales out of the top
 // edge, 3 = wipes in from the right (the RTL start side).
@@ -2524,7 +2524,7 @@ const NAV_OPEN_MS = 900;
 const NAV_EXT = 40;
 const NAV_VARIANT: 1 | 2 | 3 = 1;
 const NAV_EASING = {
-  1: Easing.out(Easing.back(1.8)),
+  1: Easing.bezier(0.22, 0.61, 0.36, 1),
   2: Easing.out(Easing.cubic),
   3: Easing.inOut(Easing.cubic),
 } as const;
@@ -2536,8 +2536,11 @@ function navShapeStyle(grow: Animated.Value, windowWidth: number, fullHeight: nu
       left: 0,
       width: windowWidth,
       height: fullHeight,
-      opacity: grow.interpolate({ inputRange: [0, 0.05, 1], outputRange: [0, 1, 1] }),
-      transform: [{ translateY: lerp([-(fullHeight + 40), 0]) }],
+      // Gentle: a short slide out from under the status band, fully opaque with its
+      // items the whole time, no overshoot.
+      // Fully opaque from the first frame (only fully hidden at rest).
+      opacity: grow.interpolate({ inputRange: [0, 0.03, 1], outputRange: [0, 1, 1] }),
+      transform: [{ translateY: lerp([-44, 0]) }],
     };
   }
   if (NAV_VARIANT === 2) {
