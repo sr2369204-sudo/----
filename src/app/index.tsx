@@ -146,7 +146,7 @@ export default function HomeScreen() {
           queryFn: () => new MushafPageCache(database).getPage(target),
         });
       }
-    }, 1500);
+    }, 0);
     return () => clearTimeout(timer);
   }, [database, lastPageToWarm, queryClient]);
 
