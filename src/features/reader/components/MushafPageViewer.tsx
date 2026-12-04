@@ -42,21 +42,6 @@ export type TopicBand = {
   ayahIds: string[];
 };
 
-/** One word's verdict from the recitation check, painted on the page. */
-/** Which words the reciter has produced: revealed ones appear, wrong ones glow. */
-export type Tasmi3WordStates = {
-  active: boolean;
-  revealed: string[];
-  wrong: string[];
-};
-
-export type Tasmi3Mark = {
-  /** `ok` and `close` are not mistakes; `missing` means the word was skipped. */
-  status: 'ok' | 'close' | 'wrong' | 'missing';
-  /** The word that was heard in its place, when it differs. */
-  heard?: string;
-};
-
 type Props = {
   page: MushafPage;
   /**
@@ -84,17 +69,6 @@ type Props = {
   topicBands?: TopicBand[];
   /** Ayah ids whose text is hidden during memorisation recording. */
   hiddenAyahIds?: string[];
-  /**
-   * Verdict per word from the recitation check, keyed by word id. Painted as a
-   * background behind the word so the tajweed colours of the glyphs stay as
-   * they are.
-   */
-  tasmi3Marks?: Record<string, Tasmi3Mark>;
-  /**
-   * Which words the reciter has produced so far: the ones he got right appear,
-   * the ones he got wrong glow red and stay hidden.
-   */
-  tasmi3WordStates?: Tasmi3WordStates;
   /**
    * Document id of the ayah being recited right now, drawn as its own frame so
    * the reader can follow the reciter without opening the word/ayah tools.
@@ -217,8 +191,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   selectedElementIds,
   topicBands = NO_TOPIC_BANDS,
   hiddenAyahIds = [],
-  tasmi3Marks = NO_TASMI3_MARKS,
-  tasmi3WordStates = EMPTY_TASMI3_WORD_STATES,
   activeAyahId,
   activeWordId = null,
   recitationFocus = false,
@@ -418,36 +390,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       );
     } else {
       webViewRef.current?.injectJavaScript(
-        `window.setTasmi3Hidden?.(${JSON.stringify(hiddenAyahIds)}); true;`,
+        `window.setHiddenAyahs?.(${JSON.stringify(hiddenAyahIds)}); true;`,
       );
     }
   }, [hiddenAyahIds]);
-
-  const syncTasmi3Marks = useCallback(() => {
-    if (Platform.OS === 'web') {
-      iframeRef.current?.contentWindow?.postMessage(
-        { source: 'mushaf-page-parent', tasmi3Marks },
-        '*',
-      );
-    } else {
-      webViewRef.current?.injectJavaScript(
-        `window.setTasmi3Marks?.(${JSON.stringify(tasmi3Marks)}); true;`,
-      );
-    }
-  }, [tasmi3Marks]);
-
-  const syncTasmi3WordStates = useCallback(() => {
-    if (Platform.OS === 'web') {
-      iframeRef.current?.contentWindow?.postMessage(
-        { source: 'mushaf-page-parent', tasmi3WordStates },
-        '*',
-      );
-    } else {
-      webViewRef.current?.injectJavaScript(
-        `window.setTasmi3WordStates?.(${JSON.stringify(tasmi3WordStates)}); true;`,
-      );
-    }
-  }, [tasmi3WordStates]);
 
   const syncHighlights = useCallback((entries: HighlightElementMap) => {
     if (Platform.OS === 'web') {
@@ -481,8 +427,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncRecitationWord();
     syncRecitationFocus();
     syncHiddenAyahs();
-    syncTasmi3Marks();
-    syncTasmi3WordStates();
     syncHighlights(highlightEntries);
     syncTopicBands();
   }, [
@@ -493,8 +437,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncRecitationWord,
     syncHiddenAyahs,
     syncSelectedElement,
-    syncTasmi3Marks,
-    syncTasmi3WordStates,
     syncTopicBands,
   ]);
 
@@ -507,14 +449,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(() => {
     syncHiddenAyahs();
   }, [hiddenAyahIds, syncHiddenAyahs]);
-
-  useEffect(() => {
-    syncTasmi3Marks();
-  }, [syncTasmi3Marks]);
-
-  useEffect(() => {
-    syncTasmi3WordStates();
-  }, [syncTasmi3WordStates]);
 
   const onNativeMessage = useCallback(
     (event: WebViewMessageEvent): void => {
@@ -924,38 +858,16 @@ body {
   box-shadow: 0 0 0 1.5px ${isDark ? 'rgba(217, 169, 74, 0.9)' : 'rgba(75, 110, 67, 0.7)'};
   outline: none;
 }
-.tasmi3-hidden {
+.masked-ayah {
   filter: blur(9px);
   user-select: none;
 }
-body.tasmi3-hidden-page .word,
-body.tasmi3-hidden-page .ayah-marker,
-body.tasmi3-hidden-page .basmala-word,
-body.tasmi3-hidden-page .st-name {
+body.masked-page .word,
+body.masked-page .ayah-marker,
+body.masked-page .basmala-word,
+body.masked-page .st-name {
   filter: blur(9px);
   user-select: none;
-}
-/* Recitation check: every word starts hidden, appears on its own when it is
-   recited correctly, and a word that came back wrong stays hidden and glows
-   red instead. Nothing else is drawn on the page. */
-body.tasmi3-word-session .word {
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-body.tasmi3-word-session .word.tasmi3-word-revealed {
-  opacity: 1;
-}
-body.tasmi3-word-session .word.tasmi3-word-wrong {
-  opacity: 0.55;
-  filter: blur(5px);
-  border-radius: 6px;
-  box-shadow: 0 0 0 1.5px rgba(198, 40, 40, 0.85), 0 0 12px rgba(198, 40, 40, 0.55);
-}
-.tasmi3-wrong { box-shadow: inset 0 -2px 0 rgba(198, 40, 40, 0.85); }
-.tasmi3-close { box-shadow: inset 0 -2px 0 rgba(201, 151, 60, 0.9); }
-.tasmi3-missing {
-  opacity: 0.55;
-  text-decoration: underline dotted rgba(120, 120, 120, 0.9);
 }
 /* The ayah selection is drawn as an overlay box, never as a class on the
    words themselves: the frame then reads as one continuous rectangle around a
@@ -1286,71 +1198,15 @@ function selectRecitationWord(id) {
 }
 window.selectRecitationWord = selectRecitationWord;
 
-function setTasmi3Hidden(ids) {
+function setHiddenAyahs(ids) {
   const hidden = new Set(Array.isArray(ids) ? ids : []);
-  document.body.classList.toggle("tasmi3-hidden-page", hidden.has("*"));
+  document.body.classList.toggle("masked-page", hidden.has("*"));
   document.querySelectorAll("[data-surah][data-ayah]").forEach((element) => {
     const id = "ayah-" + element.dataset.surah + "-" + element.dataset.ayah;
-    element.classList.toggle("tasmi3-hidden", hidden.has(id));
+    element.classList.toggle("masked-ayah", hidden.has(id));
   });
 }
-window.setTasmi3Hidden = setTasmi3Hidden;
-
-/**
- * Paints the verdict of a recitation check on the words of this page.
- *
- * Marks live on the elements as classes, so they can be cleared and redrawn
- * without rebuilding the page: the document a neighbour page was pre-rendered
- * as must stay byte-identical when it becomes the current page.
- */
-function setTasmi3Marks(marks) {
-  document
-    .querySelectorAll(".tasmi3-ok, .tasmi3-close, .tasmi3-wrong, .tasmi3-missing")
-    .forEach((element) => {
-      element.classList.remove("tasmi3-ok", "tasmi3-close", "tasmi3-wrong", "tasmi3-missing");
-      element.removeAttribute("data-tasmi3-heard");
-    });
-  if (!marks || typeof marks !== "object") {
-    return;
-  }
-  for (const wordId of Object.keys(marks)) {
-    const element = document.getElementById("word-" + wordId);
-    if (!element) continue;
-    const mark = marks[wordId];
-    const status = mark && typeof mark === "object" ? mark.status : mark;
-    if (
-      status !== "ok" &&
-      status !== "close" &&
-      status !== "wrong" &&
-      status !== "missing"
-    ) {
-      continue;
-    }
-    element.classList.add("tasmi3-" + status);
-    if (mark && mark.heard) {
-      element.setAttribute("data-tasmi3-heard", mark.heard);
-    }
-  }
-}
-window.setTasmi3Marks = setTasmi3Marks;
-
-/**
- * Shows the words he has recited correctly and marks the ones he did not.
- *
- * The words stay in the page: only their state changes, so the page never
- * reflows and a revealed word keeps its exact place on the line.
- */
-function setTasmi3WordStates(states) {
-  const revealed = new Set(states && Array.isArray(states.revealed) ? states.revealed : []);
-  const wrong = new Set(states && Array.isArray(states.wrong) ? states.wrong : []);
-  document.body.classList.toggle("tasmi3-word-session", !!(states && states.active));
-  document.querySelectorAll(".word").forEach((element) => {
-    const id = (element.id || "").replace(/^word-/, "");
-    element.classList.toggle("tasmi3-word-revealed", revealed.has(id));
-    element.classList.toggle("tasmi3-word-wrong", wrong.has(id));
-  });
-}
-window.setTasmi3WordStates = setTasmi3WordStates;
+window.setHiddenAyahs = setHiddenAyahs;
 
 /**
  * Applies saved highlights without touching the document markup.
@@ -1772,7 +1628,7 @@ window.addEventListener("message", (event) => {
       setRecitationFocus(event.data.recitationFocus);
     }
     if (event.data.hiddenAyahIds !== undefined) {
-      setTasmi3Hidden(event.data.hiddenAyahIds);
+      setHiddenAyahs(event.data.hiddenAyahIds);
     }
     if (event.data.highlights !== undefined) {
       applyMushafHighlights(event.data.highlights);
@@ -1847,8 +1703,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Stable empty list so a page with no bands never re-renders on a new array. */
-const NO_TASMI3_MARKS: Record<string, Tasmi3Mark> = {};
-const EMPTY_TASMI3_WORD_STATES: Tasmi3WordStates = { active: false, revealed: [], wrong: [] };
 const NO_TOPIC_BANDS: TopicBand[] = [];
 
 const styles = StyleSheet.create({

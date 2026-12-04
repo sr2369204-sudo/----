@@ -67,11 +67,7 @@ import {
 import { getOfflineWordUri } from '@/features/reader/services/word-audio-offline';
 import { LocalQuranCache } from '@/features/quran/services/local-quran-cache';
 import type { MushafPage, QuranSurahDirectory } from '@/features/quran/types';
-import type {
-  ElementRect,
-  Tasmi3WordStates,
-  TopicBand,
-} from '@/features/reader/components/MushafPageViewer';
+import type { ElementRect, TopicBand } from '@/features/reader/components/MushafPageViewer';
 import {
   RecitationPlayMenu,
   RecitationPlayer,
@@ -84,11 +80,6 @@ import {
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
-import { Tasmi3Panel } from '@/features/reader/components/Tasmi3Panel';
-import type { ExpectedWord } from '@/features/tasmi3/align';
-import { buildExpectedWords } from '@/features/tasmi3/expected-words';
-import { verseKeysForScope } from '@/features/tasmi3/scope';
-import { getBundledAyahText, getSurahAyahCount } from '@/features/offline-data';
 import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
 import { perfStart } from '@/features/reader/services/reader-perf';
 import {
@@ -130,6 +121,9 @@ const PAGE_QUERY_RETRY_COUNT = 2;
 const MUSHAF_FONT_SIZE = 44;
 /** Gap between the floating recitation player and the bottom safe area. */
 const RECITATION_PLAYER_BOTTOM_GAP = 10;
+
+/** No ayah is masked: the memorisation mask belongs to the recitation check. */
+const NO_HIDDEN_AYAHS: string[] = [];
 /**
  * Fills for the thematic-section bands, cycled in order so two neighbouring
  * sections on the same page never share a colour. Translucent, so the words
@@ -205,15 +199,8 @@ export default function ReaderScreen() {
   const pendingSeekRef = useRef<number | null>(null);
   const seekArmedRef = useRef(false);
   const [scopeDialogOpen, setScopeDialogOpen] = useState(false);
-  const [scopeIntent, setScopeIntent] = useState<'play' | 'tasmi3'>('play');
   const [recitationBusy, setRecitationBusy] = useState(false);
   const [recitationError, setRecitationError] = useState<string | null>(null);
-  const [tasmi3Session, setTasmi3Session] = useState<RecitationScope | null>(null);
-  const [tasmi3Revealed, setTasmi3Revealed] = useState(false);
-  // Verdict per word from the last recitation check, painted on the page.
-  const [tasmi3WordStates, setTasmi3WordStates] = useState<Tasmi3WordStates>(EMPTY_TASMI3_WORD_STATES);
-  // The words the learner is expected to say for the chosen scope.
-  const [tasmi3Expected, setTasmi3Expected] = useState<ExpectedWord[] | null>(null);
   const [selectionAnchor, setSelectionAnchor] = useState<ElementRect | null>(null);
   const [highlightRevision, setHighlightRevision] = useState(0);
   const [displaySaveError, setDisplaySaveError] = useState<string | null>(null);
@@ -671,9 +658,6 @@ export default function ReaderScreen() {
   const activeAyahId = activeTrack
     ? `ayah-${activeTrack.surahNumber}-${activeTrack.ayahNumber}`
     : null;
-  // Nothing is hidden as a whole any more: every word starts hidden and appears
-  // on its own once he recites it correctly.
-  const tasmi3HiddenAyahIds = useMemo(() => [], []);
 
   // Focus mode: while the recitation is actually playing, the reader keeps the
   // chrome out of the way and follows the reciting ayah alone.
@@ -1383,72 +1367,6 @@ export default function ReaderScreen() {
     queue.tracks = resolveOfflineTracks(reciterId, queue.tracks);
     loadRecitationQueue(queue, null);
   }, [loadRecitationQueue, pageVerseKeys, player, reciterId]);
-
-  const startTasmi3 = useCallback((requestedScope: RecitationScope) => {
-    const selectedScope =
-      requestedScope.type === 'pageRange' &&
-      requestedScope.fromPage === requestedScope.toPage &&
-      selection?.type === 'ayah'
-        ? {
-            type: 'ayah',
-            surahNumber: selection.surahNumber,
-            ayahNumber: selection.ayah.ayahNumber,
-          } as RecitationScope
-        : requestedScope.type === 'pageRange' &&
-            requestedScope.fromPage === requestedScope.toPage &&
-            selection?.type === 'range'
-          ? {
-              type: 'ayahRange',
-              surahNumber: selection.surahNumber,
-              fromAyah: selection.startAyah,
-              toAyah: selection.endAyah,
-            } as RecitationScope
-          : requestedScope;
-    // Memorisation mode reads the page already on screen, so it never fetches
-    // audio and therefore works with no connection.
-    audioRequest.current += 1;
-    player.pause();
-    recitationPlaylist.pause();
-    setTasmi3Session(selectedScope);
-    setTasmi3Revealed(false);
-    setScopeDialogOpen(false);
-    useReaderSelectionStore.getState().clearSelection();
-    // Memorisation mode hides its ayahs, so the chrome goes away with them.
-    hideNavbar();
-  }, [hideNavbar, player, recitationPlaylist, selection]);
-
-  // The words of the memorisation scope, gathered once when the session starts
-  // (and again when the reader turns to another page, so the words on screen
-  // carry their document ids and the verdict can be painted on them).
-  useEffect(() => {
-    if (!tasmi3Session) {
-      setTasmi3Expected(null);
-      setTasmi3WordStates(EMPTY_TASMI3_WORD_STATES);
-      return;
-    }
-    let cancelled = false;
-    setTasmi3WordStates(EMPTY_TASMI3_WORD_STATES);
-    void (async () => {
-      try {
-        const keys = await verseKeysForScope(tasmi3Session, {
-          pageVerseKeys,
-          juzVerseKeys: (juzNumber) => quranContentProvider.getVerseKeysForJuz(juzNumber),
-          surahAyahCount: getSurahAyahCount,
-        });
-        if (cancelled) return;
-        setTasmi3Expected(
-          buildExpectedWords(keys, pageQuery.data?.page ?? null, getBundledAyahText),
-        );
-      } catch {
-        if (!cancelled) {
-          setTasmi3Expected(null);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [tasmi3Session, pageQuery.data, pageVerseKeys]);
 
   const playSelection = useCallback(async (currentSelection: ReaderSelection) => {
     if (currentSelection.type === 'range') {
@@ -2258,8 +2176,7 @@ export default function ReaderScreen() {
           showTajweed={showTajweed}
           isDark={isNightTheme}
           highlights={highlights}
-          hiddenAyahIds={tasmi3HiddenAyahIds}
-          tasmi3WordStates={tasmi3WordStates}
+          hiddenAyahIds={NO_HIDDEN_AYAHS}
           selectedElementIds={selectedElementIds}
           topicBands={topicBands}
           activeAyahId={activeAyahId}
@@ -2277,7 +2194,7 @@ export default function ReaderScreen() {
       {/* Turns the thematic-section colours back off. It floats over the page —
           it is not tied to the navbar, which hides on a tap — so the reader can
           always clear the bands and get back to a plain page. */}
-      {topicPillReady && !recitationQueue && !tasmi3Session && (
+      {topicPillReady && !recitationQueue && (
         <PopPill
           // The eye (and the expanded pill) show and hide together with the navbar.
           visible={navVisible}
@@ -2289,7 +2206,7 @@ export default function ReaderScreen() {
         />
       )}
 
-      {!recitationQueue && !tasmi3Session && (
+      {!recitationQueue && (
         <Animated.View
           pointerEvents={navVisible ? 'box-none' : 'none'}
           {...recitationFabResponder.panHandlers}
@@ -2302,23 +2219,11 @@ export default function ReaderScreen() {
           ]}>
           <PopFab
             visible={navVisible}
-            delay={300}
-            label="بدء التسميع"
-            icon="mic"
-            colors={colors}
-            onPress={() => {
-              setScopeIntent('tasmi3');
-              setScopeDialogOpen(true);
-            }}
-          />
-          <PopFab
-            visible={navVisible}
             delay={0}
             label="فتح مشغل التلاوة"
             icon="play"
             colors={colors}
             onPress={() => {
-              setScopeIntent('play');
               setScopeDialogOpen(true);
             }}
           />
@@ -2357,7 +2262,6 @@ export default function ReaderScreen() {
           onPrevious={() => skipRecitationAyah(-1)}
           onClose={closeRecitation}
           onOpenPicker={() => {
-            setScopeIntent('play');
             setScopeDialogOpen(true);
           }}
           onOpenReciterPicker={() => setReciterPickerOpen(true)}
@@ -2488,8 +2392,7 @@ export default function ReaderScreen() {
 
       {scopeDialogOpen && (
         <RecitationScopeDialog
-          key={`${reciterId}-${scopeIntent}`}
-          intent={scopeIntent}
+          key={reciterId}
           visible
           colors={colors}
           reciters={reciters}
@@ -2503,8 +2406,7 @@ export default function ReaderScreen() {
           error={recitationError}
           onSelectReciter={selectReciter}
           onConfirm={(scope) => void startRecitation(scope)}
-          onTasmi3={startTasmi3}
-          chapterOnly={scopeIntent === 'play' && isFullSurahReciter(reciterId)}
+          chapterOnly={isFullSurahReciter(reciterId)}
           ayahSeek={hasAyahTimings(reciterId)}
           onClose={() => {
             setScopeDialogOpen(false);
@@ -2539,26 +2441,11 @@ export default function ReaderScreen() {
           onClose={() => setReciterPickerOpen(false)}
         />
       )}
-      {tasmi3Session && (
-        <Tasmi3Panel
-          visible
-          scope={tasmi3Session}
-          expectedWords={tasmi3Expected}
-          onWords={setTasmi3WordStates}
-          onHide={() => setTasmi3Revealed(false)}
-          onReveal={() => setTasmi3Revealed(true)}
-          onExit={() => {
-            setTasmi3Session(null);
-            setTasmi3Revealed(false);
-          }}
-        />
-      )}
     </View>
   );
 }
 
 /** Navbar open: a circle drops in (first part), then fills out to the full bar. */
-const EMPTY_TASMI3_WORD_STATES: Tasmi3WordStates = { active: false, revealed: [], wrong: [] };
 const NAV_OPEN_MS = 650;
 // Navbar entrance options (the animation sits on the bar below the status band):
 // 1 = drops from the top and bounces once, 2 = fades and scales out of the top

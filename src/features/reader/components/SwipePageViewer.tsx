@@ -26,8 +26,6 @@ import {
   MushafPageViewer,
   type ElementRect,
   type PageTurnDirection,
-  type Tasmi3Mark,
-  type Tasmi3WordStates,
   type TopicBand,
 } from './MushafPageViewer';
 
@@ -48,10 +46,6 @@ export type SwipePageViewerProps = {
   /** Coloured bands grouping the current page's ayahs by thematic section. */
   topicBands?: TopicBand[];
   hiddenAyahIds?: string[];
-  /** Verdict per word from the recitation check, keyed by word id. */
-  tasmi3Marks?: Record<string, Tasmi3Mark>;
-  /** Which words the reciter produced: revealed ones appear, wrong ones glow. */
-  tasmi3WordStates?: Tasmi3WordStates;
   /** Document id of the ayah being recited right now, if any. */
   activeAyahId: string | null;
   /** Document id of the word being recited right now, if any. */
@@ -109,8 +103,6 @@ export function SwipePageViewer({
   selectedElementIds,
   topicBands = NO_TOPIC_BANDS,
   hiddenAyahIds = NO_HIDDEN_AYAHS,
-  tasmi3Marks = NO_TASMI3_MARKS,
-  tasmi3WordStates = EMPTY_TASMI3_WORD_STATES,
   activeAyahId,
   activeWordId,
   recitationFocus,
@@ -421,8 +413,6 @@ export function SwipePageViewer({
                     // Keep the memorisation mask on preloaded neighbours too,
                     // so a page is blurred before it becomes visible after a swipe.
                     hiddenAyahIds={hiddenAyahIds}
-                    tasmi3Marks={isCurrent ? tasmi3Marks : NO_TASMI3_MARKS}
-                    tasmi3WordStates={isCurrent ? tasmi3WordStates : EMPTY_TASMI3_WORD_STATES}
                     activeAyahId={isCurrent ? activeAyahId : null}
                     activeWordId={isCurrent ? activeWordId : null}
                     recitationFocus={isCurrent ? recitationFocus : false}
@@ -469,8 +459,6 @@ type PageSlotProps = {
   /** Coloured bands grouping the current page's ayahs by thematic section. */
   topicBands: TopicBand[];
   hiddenAyahIds: string[];
-  tasmi3Marks: Record<string, Tasmi3Mark>;
-  tasmi3WordStates: Tasmi3WordStates;
   /** Document id of the ayah being recited right now, if any. */
   activeAyahId: string | null;
   /** Document id of the word being recited right now, if any. */
@@ -517,8 +505,6 @@ const PageSlot = memo(function PageSlot({
   selectedElementIds,
   topicBands,
   hiddenAyahIds,
-  tasmi3Marks,
-  tasmi3WordStates,
   activeAyahId,
   activeWordId,
   recitationFocus,
@@ -583,8 +569,6 @@ const PageSlot = memo(function PageSlot({
         selectedElementIds={selectedElementIds}
         topicBands={topicBands}
         hiddenAyahIds={hiddenAyahIds}
-        tasmi3Marks={tasmi3Marks}
-        tasmi3WordStates={tasmi3WordStates}
         activeAyahId={activeAyahId}
         activeWordId={activeWordId}
         recitationFocus={recitationFocus}
@@ -606,8 +590,6 @@ const PageSlot = memo(function PageSlot({
 
 const NO_HIGHLIGHTS: Highlight[] = [];
 const NO_HIDDEN_AYAHS: string[] = [];
-const EMPTY_TASMI3_WORD_STATES: Tasmi3WordStates = { active: false, revealed: [], wrong: [] };
-const NO_TASMI3_MARKS: Record<string, Tasmi3Mark> = {};
 const NO_TOPIC_BANDS: TopicBand[] = [];
 
 const styles = StyleSheet.create({

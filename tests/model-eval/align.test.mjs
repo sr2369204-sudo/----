@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/features/offline-data');
+const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/features/offline-data');
 // The app bundler provides `require` for the JSON files; load them directly here.
 globalThis.require = (file) => JSON.parse(readFileSync(path.join(dir, file), 'utf8'));
 
@@ -15,10 +15,10 @@ const {
   isCloseWord,
   normalizeWord,
   splitTranscript,
-} = await import('../src/features/tasmi3/align.ts');
-const { buildExpectedWords } = await import('../src/features/tasmi3/expected-words.ts');
-const { verseKeysForScope } = await import('../src/features/tasmi3/scope.ts');
-const { getBundledAyahText, getSurahAyahCount } = await import('../src/features/offline-data/index.ts');
+} = await import('./align.ts');
+const { buildExpectedWords } = await import('./expected-words.ts');
+const { verseKeysForScope } = await import('./scope.ts');
+const { getBundledAyahText, getSurahAyahCount } = await import('../../src/features/offline-data/index.ts');
 
 function words(list) {
   return list.map((text, index) => ({
