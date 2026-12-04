@@ -2297,9 +2297,8 @@ export default function ReaderScreen() {
           always clear the bands and get back to a plain page. */}
       {topicPillReady && !recitationQueue && !tasmi3Session && (
         <PopPill
-          // The small eye button is there from the moment the reader opens; the
-          // expanded pill still follows the navbar tap.
-          visible={navVisible || !topicOverlayOn}
+          // The eye (and the expanded pill) show and hide together with the navbar.
+          visible={navVisible}
           expanded={topicOverlayOn}
           bottom={insets.bottom + 24}
           label="إخفاء ألوان التفصيل"
