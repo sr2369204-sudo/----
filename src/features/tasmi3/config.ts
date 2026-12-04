@@ -4,10 +4,10 @@
  * The address belongs to a small Cloudflare Worker kept in `server/tasmi3-worker`
  * (see its README). It holds no secret of its own: the Worker calls the speech
  * model through its own binding, so nothing that could be abused ever ships in
- * the app bundle. Leave it empty until the Worker is deployed; the tasmi3 panel
- * then keeps recording and saving takes and says plainly that the check is off.
+ * the app bundle. The deployed Worker lives on the account's workers.dev
+ * address; if it is ever moved, change this one line.
  */
-export const TASMI3_ENDPOINT = '';
+export const TASMI3_ENDPOINT = 'https://tasmi3-worker.mohamed-saeed.workers.dev';
 
 /**
  * A fixed transcript that replaces the server, for working on the screen with
