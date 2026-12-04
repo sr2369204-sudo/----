@@ -339,3 +339,88 @@ export function alignPartial(
 ): AlignedWord[] {
   return alignChunk(expected, cursor, heardWords).marks.filter((word) => word.status !== 'missing');
 }
+
+export type AyahVerdict = {
+  /** `ayah-<surah>-<ayah>` of the judged ayah. */
+  key: string;
+  correct: boolean;
+  /** Words of the ayah that did not match. */
+  wrongWords: number;
+  totalWords: number;
+};
+
+export type AyahJudgement = {
+  verdicts: AyahVerdict[];
+  /** Where the next segment continues from. */
+  nextCursor: number;
+};
+
+/** The key the page uses for one ayah. */
+export function ayahKey(surahNumber: number, ayahNumber: number): string {
+  return `ayah-${surahNumber}-${ayahNumber}`;
+}
+
+/**
+ * Judges whole ayahs from one stretch of heard words.
+ *
+ * An ayah is correct when every word matched or, in a longer ayah, when one
+ * word did not: a single short particle heard wrong should not keep a whole
+ * ayah hidden. Judging stops at the first ayah that is not correct, and the
+ * cursor stays at its first word, so reciting it again is judged again.
+ */
+export function judgeAyahs(
+  expected: ExpectedWord[],
+  cursor: number,
+  heardWords: string[],
+): AyahJudgement {
+  const from = Math.max(0, Math.min(cursor, expected.length));
+  if (from >= expected.length || heardWords.length === 0) {
+    return { verdicts: [], nextCursor: from };
+  }
+  const alignment = alignRecitation(expected.slice(from), heardWords);
+
+  // Group the aligned words by ayah, in order. A heard word with no written
+  // counterpart belongs to the ayah it was heard inside.
+  const groups: Array<{ key: string; words: AlignedWord[]; start: number; end: number }> = [];
+  alignment.words.forEach((word, index) => {
+    const last = groups[groups.length - 1];
+    if (!word.surahNumber || !word.ayahNumber) {
+      if (last) {
+        last.words.push(word);
+        last.end = index;
+      }
+      return;
+    }
+    const key = ayahKey(word.surahNumber, word.ayahNumber);
+    if (last && last.key === key) {
+      last.words.push(word);
+      last.end = index;
+      return;
+    }
+    groups.push({ key, words: [word], start: index, end: index });
+  });
+
+  const verdicts: AyahVerdict[] = [];
+  let nextCursor = from;
+  for (const group of groups) {
+    // An ayah only counts once every one of its words was reached: a segment
+    // that ends mid-ayah says nothing about it yet.
+    const total = group.words.filter((word) => word.status !== 'extra').length;
+    if (group.words.some((word) => word.status === 'missing') || total === 0) {
+      break;
+    }
+    const wrongWords = group.words.filter(
+      (word) => word.status === 'wrong' || word.status === 'extra',
+    ).length;
+    const tolerance = total >= 4 ? 1 : 0;
+    const correct = wrongWords <= tolerance;
+    verdicts.push({ key: group.key, correct, wrongWords, totalWords: total });
+    if (!correct) {
+      // Stay on this ayah: reciting it again must be judged again.
+      nextCursor = from + group.start;
+      return { verdicts, nextCursor };
+    }
+    nextCursor = from + group.end + 1;
+  }
+  return { verdicts, nextCursor };
+}

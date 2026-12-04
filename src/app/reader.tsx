@@ -67,7 +67,11 @@ import {
 import { getOfflineWordUri } from '@/features/reader/services/word-audio-offline';
 import { LocalQuranCache } from '@/features/quran/services/local-quran-cache';
 import type { MushafPage, QuranSurahDirectory } from '@/features/quran/types';
-import type { ElementRect, Tasmi3Mark, TopicBand } from '@/features/reader/components/MushafPageViewer';
+import type {
+  ElementRect,
+  Tasmi3WordStates,
+  TopicBand,
+} from '@/features/reader/components/MushafPageViewer';
 import {
   RecitationPlayMenu,
   RecitationPlayer,
@@ -207,7 +211,7 @@ export default function ReaderScreen() {
   const [tasmi3Session, setTasmi3Session] = useState<RecitationScope | null>(null);
   const [tasmi3Revealed, setTasmi3Revealed] = useState(false);
   // Verdict per word from the last recitation check, painted on the page.
-  const [tasmi3Marks, setTasmi3Marks] = useState<Record<string, Tasmi3Mark>>(EMPTY_TASMI3_MARKS);
+  const [tasmi3WordStates, setTasmi3WordStates] = useState<Tasmi3WordStates>(EMPTY_TASMI3_WORD_STATES);
   // The words the learner is expected to say for the chosen scope.
   const [tasmi3Expected, setTasmi3Expected] = useState<ExpectedWord[] | null>(null);
   const [selectionAnchor, setSelectionAnchor] = useState<ElementRect | null>(null);
@@ -667,14 +671,9 @@ export default function ReaderScreen() {
   const activeAyahId = activeTrack
     ? `ayah-${activeTrack.surahNumber}-${activeTrack.ayahNumber}`
     : null;
-  const tasmi3HiddenAyahIds = useMemo(() => {
-    if (!tasmi3Session || tasmi3Revealed) {
-      return [];
-    }
-    // The learner should not see any ayah while memorisation mode is active,
-    // including pages reached by swiping beyond the selected range.
-    return ['*'];
-  }, [tasmi3Revealed, tasmi3Session]);
+  // Nothing is hidden as a whole any more: every word starts hidden and appears
+  // on its own once he recites it correctly.
+  const tasmi3HiddenAyahIds = useMemo(() => [], []);
 
   // Focus mode: while the recitation is actually playing, the reader keeps the
   // chrome out of the way and follows the reciting ayah alone.
@@ -1424,11 +1423,11 @@ export default function ReaderScreen() {
   useEffect(() => {
     if (!tasmi3Session) {
       setTasmi3Expected(null);
-      setTasmi3Marks(EMPTY_TASMI3_MARKS);
+      setTasmi3WordStates(EMPTY_TASMI3_WORD_STATES);
       return;
     }
     let cancelled = false;
-    setTasmi3Marks(EMPTY_TASMI3_MARKS);
+    setTasmi3WordStates(EMPTY_TASMI3_WORD_STATES);
     void (async () => {
       try {
         const keys = await verseKeysForScope(tasmi3Session, {
@@ -2260,7 +2259,7 @@ export default function ReaderScreen() {
           isDark={isNightTheme}
           highlights={highlights}
           hiddenAyahIds={tasmi3HiddenAyahIds}
-          tasmi3Marks={tasmi3Marks}
+          tasmi3WordStates={tasmi3WordStates}
           selectedElementIds={selectedElementIds}
           topicBands={topicBands}
           activeAyahId={activeAyahId}
@@ -2545,7 +2544,7 @@ export default function ReaderScreen() {
           visible
           scope={tasmi3Session}
           expectedWords={tasmi3Expected}
-          onMarks={setTasmi3Marks}
+          onWords={setTasmi3WordStates}
           onHide={() => setTasmi3Revealed(false)}
           onReveal={() => setTasmi3Revealed(true)}
           onExit={() => {
@@ -2559,7 +2558,7 @@ export default function ReaderScreen() {
 }
 
 /** Navbar open: a circle drops in (first part), then fills out to the full bar. */
-const EMPTY_TASMI3_MARKS: Record<string, Tasmi3Mark> = {};
+const EMPTY_TASMI3_WORD_STATES: Tasmi3WordStates = { active: false, revealed: [], wrong: [] };
 const NAV_OPEN_MS = 650;
 // Navbar entrance options (the animation sits on the bar below the status band):
 // 1 = drops from the top and bounces once, 2 = fades and scales out of the top

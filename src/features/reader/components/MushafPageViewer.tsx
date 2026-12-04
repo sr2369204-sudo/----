@@ -43,6 +43,13 @@ export type TopicBand = {
 };
 
 /** One word's verdict from the recitation check, painted on the page. */
+/** Which words the reciter has produced: revealed ones appear, wrong ones glow. */
+export type Tasmi3WordStates = {
+  active: boolean;
+  revealed: string[];
+  wrong: string[];
+};
+
 export type Tasmi3Mark = {
   /** `ok` and `close` are not mistakes; `missing` means the word was skipped. */
   status: 'ok' | 'close' | 'wrong' | 'missing';
@@ -83,6 +90,11 @@ type Props = {
    * they are.
    */
   tasmi3Marks?: Record<string, Tasmi3Mark>;
+  /**
+   * Which words the reciter has produced so far: the ones he got right appear,
+   * the ones he got wrong glow red and stay hidden.
+   */
+  tasmi3WordStates?: Tasmi3WordStates;
   /**
    * Document id of the ayah being recited right now, drawn as its own frame so
    * the reader can follow the reciter without opening the word/ayah tools.
@@ -206,6 +218,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   topicBands = NO_TOPIC_BANDS,
   hiddenAyahIds = [],
   tasmi3Marks = NO_TASMI3_MARKS,
+  tasmi3WordStates = EMPTY_TASMI3_WORD_STATES,
   activeAyahId,
   activeWordId = null,
   recitationFocus = false,
@@ -423,6 +436,19 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [tasmi3Marks]);
 
+  const syncTasmi3WordStates = useCallback(() => {
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(
+        { source: 'mushaf-page-parent', tasmi3WordStates },
+        '*',
+      );
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.setTasmi3WordStates?.(${JSON.stringify(tasmi3WordStates)}); true;`,
+      );
+    }
+  }, [tasmi3WordStates]);
+
   const syncHighlights = useCallback((entries: HighlightElementMap) => {
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -456,6 +482,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncRecitationFocus();
     syncHiddenAyahs();
     syncTasmi3Marks();
+    syncTasmi3WordStates();
     syncHighlights(highlightEntries);
     syncTopicBands();
   }, [
@@ -467,6 +494,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncHiddenAyahs,
     syncSelectedElement,
     syncTasmi3Marks,
+    syncTasmi3WordStates,
     syncTopicBands,
   ]);
 
@@ -483,6 +511,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(() => {
     syncTasmi3Marks();
   }, [syncTasmi3Marks]);
+
+  useEffect(() => {
+    syncTasmi3WordStates();
+  }, [syncTasmi3WordStates]);
 
   const onNativeMessage = useCallback(
     (event: WebViewMessageEvent): void => {
@@ -903,9 +935,22 @@ body.tasmi3-hidden-page .st-name {
   filter: blur(9px);
   user-select: none;
 }
-/* Recitation check: the page is left exactly as it is, and only a word that
-   needs a second look carries a thin line under it. No background, no colour
-   change, nothing on a word that was recited correctly. */
+/* Recitation check: every word starts hidden, appears on its own when it is
+   recited correctly, and a word that came back wrong stays hidden and glows
+   red instead. Nothing else is drawn on the page. */
+body.tasmi3-word-session .word {
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+body.tasmi3-word-session .word.tasmi3-word-revealed {
+  opacity: 1;
+}
+body.tasmi3-word-session .word.tasmi3-word-wrong {
+  opacity: 0.55;
+  filter: blur(5px);
+  border-radius: 6px;
+  box-shadow: 0 0 0 1.5px rgba(198, 40, 40, 0.85), 0 0 12px rgba(198, 40, 40, 0.55);
+}
 .tasmi3-wrong { box-shadow: inset 0 -2px 0 rgba(198, 40, 40, 0.85); }
 .tasmi3-close { box-shadow: inset 0 -2px 0 rgba(201, 151, 60, 0.9); }
 .tasmi3-missing {
@@ -1288,6 +1333,24 @@ function setTasmi3Marks(marks) {
   }
 }
 window.setTasmi3Marks = setTasmi3Marks;
+
+/**
+ * Shows the words he has recited correctly and marks the ones he did not.
+ *
+ * The words stay in the page: only their state changes, so the page never
+ * reflows and a revealed word keeps its exact place on the line.
+ */
+function setTasmi3WordStates(states) {
+  const revealed = new Set(states && Array.isArray(states.revealed) ? states.revealed : []);
+  const wrong = new Set(states && Array.isArray(states.wrong) ? states.wrong : []);
+  document.body.classList.toggle("tasmi3-word-session", !!(states && states.active));
+  document.querySelectorAll(".word").forEach((element) => {
+    const id = (element.id || "").replace(/^word-/, "");
+    element.classList.toggle("tasmi3-word-revealed", revealed.has(id));
+    element.classList.toggle("tasmi3-word-wrong", wrong.has(id));
+  });
+}
+window.setTasmi3WordStates = setTasmi3WordStates;
 
 /**
  * Applies saved highlights without touching the document markup.
@@ -1785,6 +1848,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Stable empty list so a page with no bands never re-renders on a new array. */
 const NO_TASMI3_MARKS: Record<string, Tasmi3Mark> = {};
+const EMPTY_TASMI3_WORD_STATES: Tasmi3WordStates = { active: false, revealed: [], wrong: [] };
 const NO_TOPIC_BANDS: TopicBand[] = [];
 
 const styles = StyleSheet.create({

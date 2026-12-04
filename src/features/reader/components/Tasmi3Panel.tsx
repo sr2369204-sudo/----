@@ -28,9 +28,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SeekBar } from '@/components/ui/seek-bar';
 import { TASMI3_ENABLED } from '@/features/tasmi3/config';
-import { checkRecitationChunk, Tasmi3Error } from '@/features/tasmi3/services/tasmi3-client';
+import { transcribeRecording, Tasmi3Error } from '@/features/tasmi3/services/tasmi3-client';
 import { toArabicNumberString } from '@/features/reader/services/mushaf-page-markup';
-import type { Tasmi3Mark } from '@/features/reader/components/MushafPageViewer';
+import type { Tasmi3WordStates } from '@/features/reader/components/MushafPageViewer';
 import { SqliteAnnotationRepository } from '@/features/annotations/repositories/sqlite-annotation-repository';
 import type { Recording } from '@/features/annotations/types';
 import {
@@ -38,7 +38,14 @@ import {
   formatRecordingStamp,
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
-import { alignChunk, alignPartial, splitTranscript, type ExpectedWord } from '@/features/tasmi3/align';
+import {
+  alignChunk,
+  alignPartial,
+  isCloseWord,
+  normalizeWord,
+  splitTranscript,
+  type ExpectedWord,
+} from '@/features/tasmi3/align';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -54,8 +61,8 @@ type Props = {
   scope: RecitationScope;
   /** Words of the scope, in order; null until they are known. */
   expectedWords: ExpectedWord[] | null;
-  /** Called with the verdict per word so the page can paint them. */
-  onMarks: (marks: Record<string, Tasmi3Mark>) => void;
+  /** Called with the words he has recited and the ones that came back wrong. */
+  onWords: (states: Tasmi3WordStates) => void;
   onHide: () => void;
   onReveal: () => void;
   onExit: () => void;
@@ -68,7 +75,7 @@ export function Tasmi3Panel({
   visible,
   scope,
   expectedWords,
-  onMarks,
+  onWords,
   onHide,
   onReveal,
   onExit,
@@ -107,7 +114,10 @@ export function Tasmi3Panel({
     timer: null as ReturnType<typeof setInterval> | null,
   });
   const cursorRef = useRef(0);
-  const marksRef = useRef<Record<string, Tasmi3Mark>>({});
+  // Words he recited correctly, and words that came back wrong. A wrong word
+  // can be retried in place without losing the words already revealed.
+  const revealedRef = useRef<Set<string>>(new Set());
+  const wrongRef = useRef<Set<string>>(new Set());
   const checkingRef = useRef(false);
   const busyRef = useRef(false);
   // The on-device engine is loaded only when it exists in this binary: in Expo
@@ -217,9 +227,10 @@ export function Tasmi3Panel({
     // the encoder together take a second or two on a phone.
     setPhase('starting');
     setElapsedMs(0);
-    onMarks({});
     cursorRef.current = 0;
-    marksRef.current = {};
+    revealedRef.current = new Set();
+    wrongRef.current = new Set();
+    publishWords();
     live.current = {
       active: true,
       base: `tasmi3-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -275,13 +286,24 @@ export function Tasmi3Panel({
     }
   }
 
+  /** Hands the page the current state of every word in the scope. */
+  function publishWords(): void {
+    onWords({
+      active: true,
+      revealed: [...revealedRef.current],
+      wrong: [...wrongRef.current],
+    });
+  }
+
   /**
-   * Judges what the phone heard and paints it on the page.
+   * Judges one stretch of heard words against the words that come next.
    *
-   * A draft only marks words that were actually heard, because the recogniser
-   * rewrites its own text as it goes; a final moves the cursor forward.
+   * A word that matches, or differs by a single letter, is revealed; a word
+   * that came back different stays hidden and glows red. A wrong word is kept
+   * on a retry list, so saying it again on its own fixes it without losing
+   * anything already revealed.
    */
-  function handleHeardText(text: string, final: boolean): void {
+  function judgeHeard(text: string, final: boolean): void {
     if (!expectedWords || expectedWords.length === 0) {
       return;
     }
@@ -289,25 +311,52 @@ export function Tasmi3Panel({
     if (heard.length === 0) {
       return;
     }
-    const marks = { ...marksRef.current };
-    if (final) {
-      const chunk = alignChunk(expectedWords, cursorRef.current, heard);
-      cursorRef.current = chunk.nextCursor;
-      for (const word of chunk.marks) {
-        if (!word.wordId || word.status === 'extra') continue;
-        marks[word.wordId] = { status: word.status, heard: word.heard };
-      }
-    } else {
-      for (const word of alignPartial(expectedWords, cursorRef.current, heard)) {
-        if (!word.wordId || word.status === 'extra') continue;
-        // A draft never overwrites a word already judged by a final.
-        if (marks[word.wordId]) continue;
-        marks[word.wordId] = { status: word.status, heard: word.heard };
+
+    // A word that came back wrong can be fixed by saying it again on its own.
+    if (final && wrongRef.current.size > 0) {
+      const first = expectedWords.find((word) => word.wordId && wrongRef.current.has(word.wordId));
+      if (first && first.wordId) {
+        const said = normalizeWord(heard[0]);
+        const wanted = normalizeWord(first.text);
+        if (said === wanted || isCloseWord(wanted, said)) {
+          revealedRef.current.add(first.wordId);
+          wrongRef.current.delete(first.wordId);
+          heard.shift();
+        }
       }
     }
-    marksRef.current = marks;
-    onMarks(marks);
+    if (heard.length === 0) {
+      publishWords();
+      return;
+    }
+
+    const chunk = alignChunk(expectedWords, cursorRef.current, heard);
+    if (final) {
+      cursorRef.current = chunk.nextCursor;
+    }
+    for (const word of chunk.marks) {
+      if (!word.wordId || word.status === 'extra') continue;
+      if (word.status === 'ok' || word.status === 'close') {
+        revealedRef.current.add(word.wordId);
+        wrongRef.current.delete(word.wordId);
+      } else if (word.status === 'wrong' && final) {
+        // A draft may be unsure; only a finished phrase glows red.
+        wrongRef.current.add(word.wordId);
+      }
+    }
+    publishWords();
   }
+
+  /**
+   * Judges what the phone heard and paints it on the page.
+   *
+   * A draft only marks words that were actually heard, because the recogniser
+   * rewrites its own text as it goes; a final moves the cursor forward.
+   */
+  function handleHeardText(text: string, final: boolean): void {
+    judgeHeard(text, final);
+  }
+
 
   /** Closes the segment being recorded and moves it somewhere durable. */
   async function closeSegment(): Promise<{ uri: string; durationMs: number } | null> {
@@ -377,15 +426,8 @@ export function Tasmi3Panel({
     checkingRef.current = true;
     setCheckState('running');
     try {
-      const chunk = await checkRecitationChunk(fileUri, expectedWords, cursorRef.current);
-      cursorRef.current = chunk.nextCursor;
-      const marks = { ...marksRef.current };
-      for (const word of chunk.marks) {
-        if (!word.wordId || word.status === 'extra') continue;
-        marks[word.wordId] = { status: word.status, heard: word.heard };
-      }
-      marksRef.current = marks;
-      onMarks(marks);
+      const transcript = await transcribeRecording(fileUri);
+      judgeHeard(transcript, true);
       setCheckState('done');
     } catch (checkError) {
       setCheckState('idle');
@@ -531,10 +573,11 @@ export function Tasmi3Panel({
   }
 
   async function exitTasmi3(): Promise<void> {
-    onMarks({});
+    onWords({ active: false, revealed: [], wrong: [] });
     setCheckState('idle');
     cursorRef.current = 0;
-    marksRef.current = {};
+    revealedRef.current = new Set();
+    wrongRef.current = new Set();
     if (live.current.timer) {
       clearInterval(live.current.timer);
       live.current.timer = null;
