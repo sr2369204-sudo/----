@@ -2043,11 +2043,32 @@ export default function ReaderScreen() {
     <View style={[styles.safeArea, { backgroundColor: colors.background }]}>
       {/* The navbar and the floating recitation button share one visibility
           state: the first tap anywhere on the page brings both up. */}
+      {/* The status-bar band is painted by its own strip that just fades in, so
+          the animated part below it is only the bar itself (not the tall
+          status + bar block). */}
+      <Animated.View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: insets.top,
+          // Above the bar (and its shadow) so no shadow/border line shows at the
+          // seam; transparent shadow colour keeps Android's elevation from
+          // casting one back.
+          zIndex: 101,
+          elevation: 9,
+          shadowColor: 'transparent',
+          backgroundColor: colors.surface,
+          opacity: navGrow.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0, 1, 1] }),
+        }}
+      />
       <Animated.View
         pointerEvents={navVisible ? 'auto' : 'none'}
         style={{
           position: 'absolute',
-          top: 0,
+          top: insets.top,
           zIndex: 100,
           overflow: 'hidden',
           backgroundColor: colors.surface,
@@ -2058,30 +2079,40 @@ export default function ReaderScreen() {
           shadowRadius: 12,
           shadowOffset: { width: 0, height: 4 },
           elevation: 8,
-          // Like a sun: a small circle drops in from above the screen, then
-          // opens out from its centre, slowly, until it is the full bar.
           opacity: navGrow.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 1, 1] }),
           left: navGrow.interpolate({
             inputRange: [0, NAV_DROP_END, 1],
-            outputRange: [(windowWidth - NAV_CIRCLE) / 2, (windowWidth - NAV_CIRCLE) / 2, 0],
+            outputRange: NAV_VARIANT === 1 ? [(windowWidth - NAV_CIRCLE) / 2, (windowWidth - NAV_CIRCLE) / 2, 0] : [0, 0, 0],
           }),
           width: navGrow.interpolate({
             inputRange: [0, NAV_DROP_END, 1],
-            outputRange: [NAV_CIRCLE, NAV_CIRCLE, windowWidth],
+            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE, NAV_CIRCLE, windowWidth] : [windowWidth, windowWidth, windowWidth],
           }),
           height: navGrow.interpolate({
             inputRange: [0, NAV_DROP_END, 1],
-            outputRange: [NAV_CIRCLE, NAV_CIRCLE, navFullHeight],
+            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE, NAV_CIRCLE, navFullHeight] : [0, 8, navFullHeight],
           }),
-          borderRadius: navGrow.interpolate({
+          borderBottomLeftRadius: navGrow.interpolate({
             inputRange: [0, NAV_DROP_END, 1],
-            outputRange: [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0],
+            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0] : [40, 40, 0],
+          }),
+          borderBottomRightRadius: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0] : [40, 40, 0],
+          }),
+          borderTopLeftRadius: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0] : [0, 0, 0],
+          }),
+          borderTopRightRadius: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: NAV_VARIANT === 1 ? [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0] : [0, 0, 0],
           }),
           transform: [
             {
               translateY: navGrow.interpolate({
                 inputRange: [0, NAV_DROP_END, 1],
-                outputRange: [-(NAV_CIRCLE + 20), insets.top + 10, 0],
+                outputRange: NAV_VARIANT === 1 ? [-(NAV_CIRCLE + insets.top + 20), 10, 0] : [0, 0, 0],
               }),
             },
           ],
@@ -2090,7 +2121,7 @@ export default function ReaderScreen() {
       <Animated.View
         onLayout={(event) => {
           const height = event.nativeEvent.layout.height;
-          setNavbarHeight(height);
+          setNavbarHeight(height + insets.top);
           if (height > 0) setNavFullHeight(height);
         }}
         style={[
@@ -2102,11 +2133,11 @@ export default function ReaderScreen() {
             top: 0,
             left: navGrow.interpolate({
               inputRange: [0, NAV_DROP_END, 1],
-              outputRange: [-(windowWidth - NAV_CIRCLE) / 2, -(windowWidth - NAV_CIRCLE) / 2, 0],
+              outputRange: NAV_VARIANT === 1 ? [-(windowWidth - NAV_CIRCLE) / 2, -(windowWidth - NAV_CIRCLE) / 2, 0] : [0, 0, 0],
             }) as unknown as number,
             right: undefined,
             width: windowWidth,
-            paddingTop: insets.top + 10,
+            paddingTop: 10,
             borderBottomWidth: 0,
             shadowOpacity: 0,
             elevation: 0,
@@ -2545,6 +2576,9 @@ export default function ReaderScreen() {
 const NAV_OPEN_MS = 1200;
 const NAV_DROP_END = 0.34;
 const NAV_CIRCLE = 46;
+// 1 = circle drops in under the status bar and opens like a sun; 2 = the bar
+// unrolls downward out of the status bar with round corners flattening.
+const NAV_VARIANT: 1 | 2 = 1;
 
 /** Fades and lifts a navbar child in, between two points of the navbar animation. */
 function StaggerIn({
