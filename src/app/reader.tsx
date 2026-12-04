@@ -284,10 +284,16 @@ export default function ReaderScreen() {
     setNavVisible(true);
     Animated.timing(navAnimation, {
       toValue: 1,
-      duration: 560,
+      duration: NAV_OPEN_MS,
+      easing: Easing.inOut(Easing.quad),
       useNativeDriver: Platform.OS !== 'web',
     }).start();
-    Animated.timing(navGrow, { toValue: 1, duration: 560, useNativeDriver: false }).start();
+    Animated.timing(navGrow, {
+      toValue: 1,
+      duration: NAV_OPEN_MS,
+      easing: Easing.inOut(Easing.quad),
+      useNativeDriver: false,
+    }).start();
   }, [navAnimation, navGrow]);
 
   const hideNavbar = useCallback(() => {
@@ -295,10 +301,10 @@ export default function ReaderScreen() {
     setNavVisible(false);
     Animated.timing(navAnimation, {
       toValue: 0,
-      duration: 220,
+      duration: 300,
       useNativeDriver: Platform.OS !== 'web',
     }).start();
-    Animated.timing(navGrow, { toValue: 0, duration: 220, useNativeDriver: false }).start();
+    Animated.timing(navGrow, { toValue: 0, duration: 300, useNativeDriver: false }).start();
   }, [navAnimation, navGrow]);
 
   // A tap toggles the chrome: the first one brings the navbar and the recitation
@@ -2038,7 +2044,6 @@ export default function ReaderScreen() {
         style={{
           position: 'absolute',
           top: 0,
-          right: 0,
           zIndex: 100,
           overflow: 'hidden',
           backgroundColor: colors.surface,
@@ -2049,16 +2054,36 @@ export default function ReaderScreen() {
           shadowRadius: 12,
           shadowOffset: { width: 0, height: 4 },
           elevation: 8,
-          opacity: navGrow.interpolate({ inputRange: [0, 0.08, 1], outputRange: [0, 1, 1] }),
-          // Grows from a small circle at the top-right corner to the full bar,
-          // the same way the topic-colours pill grows.
-          width: navGrow.interpolate({ inputRange: [0, 0.12, 1], outputRange: [44, 44, windowWidth] }),
-          height: navGrow.interpolate({ inputRange: [0, 0.12, 1], outputRange: [44, 44, navFullHeight] }),
-          borderBottomLeftRadius: navGrow.interpolate({ inputRange: [0, 0.12, 1], outputRange: [22, 22, 0] }),
-          borderBottomRightRadius: navGrow.interpolate({ inputRange: [0, 0.12, 1], outputRange: [22, 22, 0] }),
+          // Like a sun: a small circle drops in from above the screen, then
+          // opens out from its centre, slowly, until it is the full bar.
+          opacity: navGrow.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 1, 1] }),
+          left: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: [(windowWidth - NAV_CIRCLE) / 2, (windowWidth - NAV_CIRCLE) / 2, 0],
+          }),
+          width: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: [NAV_CIRCLE, NAV_CIRCLE, windowWidth],
+          }),
+          height: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: [NAV_CIRCLE, NAV_CIRCLE, navFullHeight],
+          }),
+          borderRadius: navGrow.interpolate({
+            inputRange: [0, NAV_DROP_END, 1],
+            outputRange: [NAV_CIRCLE / 2, NAV_CIRCLE / 2, 0],
+          }),
+          transform: [
+            {
+              translateY: navGrow.interpolate({
+                inputRange: [0, NAV_DROP_END, 1],
+                outputRange: [-(NAV_CIRCLE + 20), insets.top + 10, 0],
+              }),
+            },
+          ],
         }}
       >
-      <View
+      <Animated.View
         onLayout={(event) => {
           const height = event.nativeEvent.layout.height;
           setNavbarHeight(height);
@@ -2071,8 +2096,11 @@ export default function ReaderScreen() {
             // region too: the system status bar then reads as the same colour
             // and shade as the navbar.
             top: 0,
-            left: undefined,
-            right: 0,
+            left: navGrow.interpolate({
+              inputRange: [0, NAV_DROP_END, 1],
+              outputRange: [-(windowWidth - NAV_CIRCLE) / 2, -(windowWidth - NAV_CIRCLE) / 2, 0],
+            }) as unknown as number,
+            right: undefined,
             width: windowWidth,
             paddingTop: insets.top + 10,
             borderBottomWidth: 0,
@@ -2081,7 +2109,7 @@ export default function ReaderScreen() {
           },
         ]}
       >
-        <StaggerIn anim={navAnimation} from={0.55} to={0.8}>
+        <StaggerIn anim={navAnimation} from={0.62} to={0.84}>
         <Link href="/" replace asChild>
           <Pressable
             accessibilityRole="button"
@@ -2100,7 +2128,7 @@ export default function ReaderScreen() {
         </Link>
         </StaggerIn>
 
-        <StaggerIn anim={navAnimation} from={0.65} to={0.9} style={{ flex: 1 }}>
+        <StaggerIn anim={navAnimation} from={0.7} to={0.92} style={{ flex: 1 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="الانتقال إلى موضع آخر"
@@ -2124,7 +2152,7 @@ export default function ReaderScreen() {
         </Pressable>
         </StaggerIn>
 
-        <StaggerIn anim={navAnimation} from={0.75} to={1}>
+        <StaggerIn anim={navAnimation} from={0.78} to={1}>
         <View style={styles.navLeftActions}>
           <Pressable
             accessibilityRole="button"
@@ -2173,7 +2201,7 @@ export default function ReaderScreen() {
           </Link>
         </View>
         </StaggerIn>
-      </View>
+      </Animated.View>
       </Animated.View>
 
       {pageLoading && !noInitialPage ? (
@@ -2507,6 +2535,11 @@ export default function ReaderScreen() {
     </View>
   );
 }
+
+/** Navbar open: a circle drops in (first part), then fills out to the full bar. */
+const NAV_OPEN_MS = 1200;
+const NAV_DROP_END = 0.34;
+const NAV_CIRCLE = 46;
 
 /** Fades and lifts a navbar child in, between two points of the navbar animation. */
 function StaggerIn({
