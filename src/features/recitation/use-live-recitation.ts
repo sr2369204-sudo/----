@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBundledAyahText, getSurahAyahCount } from '@/features/offline-data';
 
 import { buildCorpus, type RecitationCorpus } from './corpus';
+import { marksFromUpdate, mergeMarks, statesFrom, type WordMark } from './paint';
 import { RecitationRecogniser } from './recogniser';
 import { RecitationSession, type RecitationSnapshot } from './session';
 
@@ -68,6 +69,8 @@ export type PermissionState = 'unknown' | 'granted' | 'denied';
 
 export type LiveRecitation = {
   snapshot: RecitationSnapshot;
+  /** Word states for the page: `[surah, ayah, position, wrong]`. */
+  states: Array<[number, number, number, number]>;
   diagnostics: StreamDiagnostics;
   isStreaming: boolean;
   permission: PermissionState;
@@ -90,6 +93,8 @@ export function useLiveRecitation(): LiveRecitation {
   const [diagnostics, setDiagnostics] = useState<StreamDiagnostics>(EMPTY_DIAGNOSTICS);
   const [permission, setPermission] = useState<PermissionState>('unknown');
   const [preparing, setPreparing] = useState(false);
+  const [states, setStates] = useState<Array<[number, number, number, number]>>([]);
+  const marksRef = useRef<WordMark[]>([]);
 
   const sessionRef = useRef<RecitationSession | null>(null);
   const corpusRef = useRef<RecitationCorpus | null>(null);
@@ -101,6 +106,7 @@ export function useLiveRecitation(): LiveRecitation {
   const onBuffer = useCallback((buffer: { data: ArrayBuffer; sampleRate: number; channels: number }) => {
     const session = sessionRef.current;
     if (!session) return;
+    if (buffer.sampleRate) session.setSampleRate(buffer.sampleRate);
     const samples = new Int16Array(buffer.data);
     let sum = 0;
     for (let i = 0; i < samples.length; i += 1) {
@@ -164,10 +170,16 @@ export function useLiveRecitation(): LiveRecitation {
       if (!corpusRef.current) {
         corpusRef.current = createCorpus();
       }
+      marksRef.current = [];
+      setStates([]);
       const session = new RecitationSession({
         corpus: corpusRef.current,
         recogniser,
         onUpdate: setSnapshot,
+        onJudged: (update) => {
+          marksRef.current = mergeMarks(marksRef.current, marksFromUpdate(update));
+          setStates(statesFrom(marksRef.current));
+        },
       });
       sessionRef.current = session;
       session.start();
@@ -183,6 +195,9 @@ export function useLiveRecitation(): LiveRecitation {
     stream.stop();
     sessionRef.current?.stop();
     sessionRef.current = null;
+    // The page goes back to how it draws itself: no colour is left behind.
+    marksRef.current = [];
+    setStates([]);
     setSnapshot((previous) => ({ ...previous, listening: false }));
   }, [stream]);
 
@@ -190,6 +205,7 @@ export function useLiveRecitation(): LiveRecitation {
 
   return {
     snapshot,
+    states,
     diagnostics,
     isStreaming,
     permission,

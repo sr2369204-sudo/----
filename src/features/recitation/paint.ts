@@ -103,6 +103,16 @@ export function recitationStatesScript(marks: WordMark[]): string {
   return `window.setRecitationStates?.(${JSON.stringify(entries)}); true;`;
 }
 
+/** The same marks in the compact form the page takes. */
+export function statesFrom(marks: WordMark[]): Array<[number, number, number, number]> {
+  return marks.map((mark) => [
+    mark.surahNumber,
+    mark.ayahNumber,
+    mark.position,
+    mark.state === 'wrong' ? 1 : 0,
+  ]);
+}
+
 /** The script that puts every word back to how the page draws it. */
 export function clearRecitationScript(): string {
   return 'window.setRecitationStates?.([]); true;';

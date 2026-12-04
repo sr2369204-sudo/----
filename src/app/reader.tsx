@@ -79,6 +79,8 @@ import {
   type RepeatMode,
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
+import { useLiveRecitation } from '@/features/recitation/use-live-recitation';
+import type { RecitationSnapshot } from '@/features/recitation/session';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
 import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
 import { perfStart } from '@/features/reader/services/reader-perf';
@@ -164,6 +166,8 @@ export default function ReaderScreen() {
   const rawPageNumber = firstParam(params.pageNumber);
   const rawAyahNumber = firstParam(params.ayahNumber);
   const colors = useTheme();
+  // Live recitation: the microphone, the phrases and the words they land on.
+  const live = useLiveRecitation();
   // The Mushaf page goes fully dark (black page, light text) only in the night
   // appearance; the regular dark appearance keeps it on the light parchment.
   const isNightTheme = useIsNightTheme();
@@ -2095,7 +2099,9 @@ export default function ReaderScreen() {
             <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
           </View>
           <Text style={[styles.navPageSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
-            صفحة {toArabicDigits(activePageNumber ?? 1)} · الجزء {toArabicDigits(page?.juzNumber ?? 1)}
+            {live.snapshot.listening
+              ? recitationStatusLine(live.snapshot)
+              : `صفحة ${toArabicDigits(activePageNumber ?? 1)} · الجزء ${toArabicDigits(page?.juzNumber ?? 1)}`}
           </Text>
         </Pressable>
         </StaggerIn>
@@ -2177,6 +2183,7 @@ export default function ReaderScreen() {
           isDark={isNightTheme}
           highlights={highlights}
           hiddenAyahIds={NO_HIDDEN_AYAHS}
+          recitationStates={live.states}
           selectedElementIds={selectedElementIds}
           topicBands={topicBands}
           activeAyahId={activeAyahId}
@@ -2225,6 +2232,22 @@ export default function ReaderScreen() {
             colors={colors}
             onPress={() => {
               setScopeDialogOpen(true);
+            }}
+          />
+          {/* The live recitation button sits in the same stack as the player's,
+              so the reader keeps exactly one kind of floating control. */}
+          <PopFab
+            visible={navVisible}
+            delay={90}
+            label={live.snapshot.listening ? 'إيقاف التسميع' : 'بدء التسميع المباشر'}
+            icon="mic"
+            colors={colors}
+            onPress={() => {
+              if (live.snapshot.listening) {
+                live.stop();
+              } else {
+                void live.start();
+              }
             }}
           />
         </Animated.View>
@@ -2618,6 +2641,25 @@ function PopPill({
 }
 
 /** Round floating button that slides in from the left edge, then (play) pulses a ring once. */
+/**
+ * One short line for the navbar while he recites.
+ *
+ * It takes the place of the page number line that is already there, in the same
+ * element and the same style, so nothing on the screen moves and nothing new
+ * appears over the page.
+ */
+function recitationStatusLine(snapshot: RecitationSnapshot): string {
+  if (snapshot.error === 'busy') return 'التصحيح مشغول الآن';
+  if (snapshot.error === 'network') return 'لا اتصال بالسيرفر';
+  if (snapshot.error === 'rejected') return 'تعذر التصحيح';
+  if (snapshot.working) return 'جارٍ التصحيح…';
+  if (snapshot.status === 'following') {
+    return `مطابق ${toArabicDigits(snapshot.matched)} · فروق ${toArabicDigits(snapshot.differences)}`;
+  }
+  if (snapshot.status === 'uncertain') return 'لم أتأكد… أكمل التلاوة';
+  return snapshot.transcriptions === 0 ? 'أسمع…' : 'أبحث عن الموضع…';
+}
+
 function PopFab({
   icon,
   label,

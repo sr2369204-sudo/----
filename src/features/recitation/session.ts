@@ -82,7 +82,9 @@ export type RecitationSessionOptions = {
 };
 
 export class RecitationSession {
-  private readonly cutter: PhraseCutter;
+  private cutter: PhraseCutter;
+  private readonly cutterOptions: Partial<PhraseCutterOptions>;
+  private sampleRate: number;
   private readonly tracker: PositionTracker;
   private readonly recogniser: Pick<RecitationRecogniser, 'transcribe'>;
   private readonly onUpdate?: (snapshot: RecitationSnapshot) => void;
@@ -92,7 +94,9 @@ export class RecitationSession {
   private snapshot: RecitationSnapshot = { ...EMPTY };
 
   constructor(options: RecitationSessionOptions) {
-    this.cutter = new PhraseCutter(options.cutter);
+    this.cutterOptions = options.cutter ?? {};
+    this.sampleRate = this.cutterOptions.sampleRate ?? 16000;
+    this.cutter = new PhraseCutter(this.cutterOptions);
     this.tracker = createPositionTracker(options.corpus, options.position);
     this.recogniser = options.recogniser;
     this.onUpdate = options.onUpdate;
@@ -109,6 +113,19 @@ export class RecitationSession {
       buffered: this.cutter.buffered,
       roomLevel: this.cutter.roomLevel,
     };
+  }
+
+  /**
+   * Tells the cutter the rate the microphone really delivers.
+   *
+   * The hardware does not always honour the rate that was asked for, and a
+   * phrase labelled with the wrong rate is played back at the wrong speed - the
+   * recogniser then hears something that was never said.
+   */
+  setSampleRate(rate: number): void {
+    if (!rate || rate === this.sampleRate) return;
+    this.sampleRate = rate;
+    this.cutter = new PhraseCutter({ ...this.cutterOptions, sampleRate: rate });
   }
 
   start(): void {
@@ -145,7 +162,7 @@ export class RecitationSession {
     const phrases = this.cutter.push(samples);
     this.snapshot = {
       ...this.snapshot,
-      secondsHeard: this.snapshot.secondsHeard + samples.length / 16000,
+      secondsHeard: this.snapshot.secondsHeard + samples.length / this.sampleRate,
     };
     for (const phrase of phrases) this.enqueue(phrase);
     if (phrases.length === 0) this.publish();
