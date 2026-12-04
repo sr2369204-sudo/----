@@ -58,7 +58,21 @@ export default {
     let bytes;
     try {
       const contentType = request.headers.get('content-type') || '';
-      if (contentType.includes('multipart/form-data')) {
+      if (contentType.includes('application/json')) {
+        // The app sends the segment as base64 JSON: React Native's multipart
+        // file parts depend on the XHR bridge, and a failure there looks
+        // exactly like a dead network. Plain JSON has no such dependency.
+        const payload = await request.json();
+        const base64 = typeof payload?.audio === 'string' ? payload.audio : '';
+        if (!base64) {
+          return json({ error: 'no audio in the request' }, 400);
+        }
+        const binary = atob(base64);
+        bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index += 1) {
+          bytes[index] = binary.charCodeAt(index);
+        }
+      } else if (contentType.includes('multipart/form-data')) {
         const form = await request.formData();
         const file = form.get('audio');
         if (!file || typeof file === 'string') {

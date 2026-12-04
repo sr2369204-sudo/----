@@ -6,6 +6,8 @@
  * itself runs here, so a wrong transcript can never hide a mistake and the app
  * needs nothing but a text answer back.
  */
+import { File } from 'expo-file-system';
+
 import {
   alignChunk,
   splitTranscript,
@@ -32,21 +34,22 @@ export async function transcribeRecording(fileUri: string): Promise<string> {
     throw new Tasmi3Error('التصحيح غير مفعّل في هذا الإصدار.', 'refused');
   }
 
-  const body = new FormData();
-  // React Native uploads the file straight from disk: no base64 copy of the
-  // take is ever held in memory.
-  body.append('audio', {
-    uri: fileUri,
-    name: 'tasmi3.m4a',
-    type: 'audio/mp4',
-  } as unknown as Blob);
+  // The segment is read here and sent as base64 JSON. React Native's multipart
+  // file parts go through the XHR bridge, and when that path fails it throws
+  // the same "Network request failed" as a dead connection, which is how a
+  // phone with working internet was told it had none.
+  const base64 = await new File(fileUri).base64();
+  if (!base64) {
+    throw new Tasmi3Error('المقطع فاضي. جرّب تقرا تاني.', 'refused');
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
   try {
     const response = await fetch(TASMI3_ENDPOINT, {
       method: 'POST',
-      body,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ audio: base64 }),
       signal: controller.signal,
     });
     const payload = (await response.json().catch(() => null)) as
@@ -70,11 +73,27 @@ export async function transcribeRecording(fileUri: string): Promise<string> {
     if (error instanceof Error && error.name === 'AbortError') {
       throw new Tasmi3Error('التصحيح خد وقت طويل. جرّب تاني.', 'server');
     }
-    // The upload can fail for reasons that have nothing to do with the
-    // connection, so the line says what it knows instead of blaming the net.
-    throw new Tasmi3Error('مش قادر أوصل بسيرفر التصحيح. جرّب تاني بعد شوية.', 'offline');
+    // Ask the server whether it is there before blaming the connection: the
+    // upload can fail for reasons that have nothing to do with the network.
+    const reachable = await serverReachable();
+    throw new Tasmi3Error(
+      reachable
+        ? 'السيرفر شغال بس المقطع مش اتبعت. جرّب تاني.'
+        : 'مش قادر أوصل بسيرفر التصحيح. جرّب تاني بعد شوية.',
+      reachable ? 'server' : 'offline',
+    );
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** Whether the correction server answers at all right now. */
+async function serverReachable(): Promise<boolean> {
+  try {
+    const response = await fetch(`${TASMI3_ENDPOINT}/health`, { method: 'GET' });
+    return response.ok;
+  } catch {
+    return false;
   }
 }
 

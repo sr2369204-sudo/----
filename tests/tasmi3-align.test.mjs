@@ -10,6 +10,7 @@ globalThis.require = (file) => JSON.parse(readFileSync(path.join(dir, file), 'ut
 
 const {
   alignChunk,
+  alignPartial,
   alignRecitation,
   isCloseWord,
   normalizeWord,
@@ -194,4 +195,23 @@ test('a segment with nothing recognisable leaves the cursor alone', () => {
   const chunk = alignChunk(expected, 0, []);
   assert.deepEqual(chunk.marks, []);
   assert.equal(chunk.nextCursor, 0);
+});
+
+test('alignPartial leaves the words not yet spoken alone', () => {
+  const expected = words(['بسم', 'الله', 'الرحمن', 'الرحيم']);
+  const marks = alignPartial(expected, 0, ['بسم', 'الله']);
+  assert.deepEqual(
+    marks.map((word) => [word.text, word.status]),
+    [
+      ['بسم', 'ok'],
+      ['الله', 'ok'],
+    ],
+  );
+});
+
+test('alignPartial still reports a word that was recited wrongly', () => {
+  const expected = words(['الله', 'أكبر']);
+  const marks = alignPartial(expected, 0, ['الله', 'أعظم']);
+  assert.equal(marks.length, 2);
+  assert.equal(marks[1].status, 'wrong');
 });

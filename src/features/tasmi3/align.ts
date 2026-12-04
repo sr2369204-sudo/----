@@ -323,3 +323,19 @@ export function alignChunk(
   const consumed = marks.filter((word) => word.status !== 'extra').length;
   return { marks, nextCursor: from + consumed };
 }
+
+/**
+ * Judges the words heard so far in a phrase that is still being spoken.
+ *
+ * A streaming recogniser rewrites its own interim text as it hears more, so a
+ * word it has not reached yet must not be shown as skipped: only words that
+ * were actually heard carry a verdict, and nothing is final until the phrase
+ * ends. The cursor is left alone for the same reason.
+ */
+export function alignPartial(
+  expected: ExpectedWord[],
+  cursor: number,
+  heardWords: string[],
+): AlignedWord[] {
+  return alignChunk(expected, cursor, heardWords).marks.filter((word) => word.status !== 'missing');
+}
