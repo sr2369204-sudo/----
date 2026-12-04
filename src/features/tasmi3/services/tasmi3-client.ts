@@ -26,9 +26,17 @@ export class Tasmi3Error extends Error {
   }
 }
 
-export async function transcribeRecording(fileUri: string): Promise<string> {
+export type TranscriptResult = {
+  text: string;
+  /** Size of the audio that was uploaded, for the panel's diagnostic line. */
+  bytes: number;
+  /** HTTP status of the upload, or "mock" when the fixed transcript is used. */
+  status: string;
+};
+
+export async function transcribeRecording(fileUri: string): Promise<TranscriptResult> {
   if (TASMI3_MOCK_TRANSCRIPT !== null) {
-    return TASMI3_MOCK_TRANSCRIPT;
+    return { text: TASMI3_MOCK_TRANSCRIPT, bytes: 0, status: 'mock' };
   }
   if (!TASMI3_ENDPOINT) {
     throw new Tasmi3Error('التصحيح غير مفعّل في هذا الإصدار.', 'refused');
@@ -38,7 +46,9 @@ export async function transcribeRecording(fileUri: string): Promise<string> {
   // file parts go through the XHR bridge, and when that path fails it throws
   // the same "Network request failed" as a dead connection, which is how a
   // phone with working internet was told it had none.
-  const base64 = await new File(fileUri).base64();
+  const file = new File(fileUri);
+  const bytes = file.size ?? 0;
+  const base64 = await file.base64();
   if (!base64) {
     throw new Tasmi3Error('المقطع فاضي. جرّب تقرا تاني.', 'refused');
   }
@@ -65,7 +75,7 @@ export async function transcribeRecording(fileUri: string): Promise<string> {
     if (!text) {
       throw new Tasmi3Error('مسمعتش حاجة في التسجيل. جرّب تاني وأنا سامع.', 'server');
     }
-    return text;
+    return { text, bytes, status: String(response.status) };
   } catch (error) {
     if (error instanceof Tasmi3Error) {
       throw error;
@@ -103,6 +113,6 @@ export async function checkRecitationChunk(
   expected: ExpectedWord[],
   cursor: number,
 ): Promise<ChunkCheck> {
-  const transcript = await transcribeRecording(fileUri);
-  return alignChunk(expected, cursor, splitTranscript(transcript));
+  const result = await transcribeRecording(fileUri);
+  return alignChunk(expected, cursor, splitTranscript(result.text));
 }

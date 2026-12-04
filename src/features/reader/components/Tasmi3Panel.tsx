@@ -10,6 +10,7 @@ import {
   useAudioRecorder,
   useAudioRecorderState,
 } from 'expo-audio';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Directory, File, Paths } from 'expo-file-system';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -67,12 +68,22 @@ const PAUSE_MS = 600;
 const MIN_SPEECH_MS = 700;
 /** Level, in dBFS, above which the microphone is hearing a voice. */
 const SPEECH_DB = -38;
+/**
+ * True in Expo Go, where the on-device engine cannot exist at all.
+ *
+ * Its native module is absent, and asking for it there does not fail fast: it
+ * starts an 80 MB model download first. That await used to sit in front of the
+ * window timer, which is why a take could hear nothing at all.
+ */
+const IS_EXPO_GO = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 /** One window of audio. Short on purpose: the answer lands one window later. */
 const WINDOW_MS = 2000;
 /** How many words past the cursor a phrase may reach. */
 const LOOKAHEAD_WORDS = 8;
 /** How many words before the cursor a window may re-read, for the seam. */
 const BACKTRACK_WORDS = 2;
+/** Below this a window is a header with no audio in it; it is not sent. */
+const MIN_WINDOW_BYTES = 1200;
 /**
  * Speech, not music: 16 kHz mono is what the recogniser wants anyway, and a
  * small file is most of the difference between a fast answer and a slow one.
@@ -162,6 +173,15 @@ export function Tasmi3Panel({
   // A plain switch for the hiding itself, with no microphone and no server, so
   // the page can be shown hidden on its own.
   const [pageHidden, setPageHidden] = useState(false);
+  // One line he can read and report: what the last window weighed, what the
+  // upload answered, and how many words came back. Hidden until he long-presses
+  // the hide switch, so it never clutters a working screen.
+  const [diag, setDiag] = useState<{ bytes: number | null; upload: string; words: number | null }>({
+    bytes: null,
+    upload: '—',
+    words: null,
+  });
+  const [diagVisible, setDiagVisible] = useState(false);
   // Segments of the take being played, and which one is sounding.
   const playbackParts = useRef<{ parts: string[]; index: number } | null>(null);
   const [expanded, setExpanded] = useState(true);
@@ -292,28 +312,41 @@ export function Tasmi3Panel({
       clockRef.current = setInterval(() => setElapsedMs((value) => value + 200), 200);
       onHide();
       setExpanded(true);
-      // Listen on the phone when the native engine is in this build; otherwise
-      // fall back to the short segments that go to the server.
-      try {
-        deviceEngine.current = await import('@/features/tasmi3/services/on-device');
-        await deviceEngine.current.startListening({
-          onText: handleHeardText,
-          onError: () => setError('السمع وقف. جرّب تبدأ تاني.'),
-        });
-        setOnDevice(true);
-      } catch {
-        deviceEngine.current = null;
-        setOnDevice(false);
-      }
       // A recorder only hands over a closed file, so the take is recorded in
       // short windows: each one is closed, sent for transcription, and at once
       // replaced by the next. Nothing here waits for the take to end - the
       // windows are the reason an answer arrives while he is still reciting.
       vad.current = { speechStartedAt: 0, lastVoiceAt: 0, silentSince: 0, meterSeen: false };
-      if (!deviceEngine.current) {
-        live.current.timer = setInterval(() => {
-          void rotateSegment();
-        }, WINDOW_MS);
+      live.current.timer = setInterval(() => {
+        void rotateSegment();
+      }, WINDOW_MS);
+      // The on-device engine is a bonus, and it is never waited for: its model
+      // is tens of megabytes and its module is missing in Expo Go. The windows
+      // above are already running, so the check is live with or without it.
+      if (!IS_EXPO_GO) {
+        void (async () => {
+          try {
+            const engine = await import('@/features/tasmi3/services/on-device');
+            await engine.startListening({
+              onText: handleHeardText,
+              onError: () => setError('السمع وقف. جرّب تبدأ تاني.'),
+            });
+            if (!live.current.active) {
+              await engine.stopListening().catch(() => undefined);
+              return;
+            }
+            deviceEngine.current = engine;
+            setOnDevice(true);
+            // One engine is enough: the windows stop once the phone listens.
+            if (live.current.timer) {
+              clearInterval(live.current.timer);
+              live.current.timer = null;
+            }
+          } catch {
+            deviceEngine.current = null;
+            setOnDevice(false);
+          }
+        })();
       }
     } catch (recordingError) {
       live.current.active = false;
@@ -487,16 +520,21 @@ export function Tasmi3Panel({
   }
 
 
-  /** Closes the segment being recorded and moves it somewhere durable. */
-  async function closeSegment(): Promise<{ uri: string; durationMs: number } | null> {
+  /**
+   * Closes the segment being recorded and moves it somewhere durable.
+   *
+   * The byte size is part of the answer, not a detail: on Android a stop that
+   * fails is swallowed by expo-audio and comes back as a status without a url,
+   * so the size of the file is the only honest way to tell whether a window
+   * actually captured anything.
+   */
+  async function closeSegment(): Promise<{ uri: string; durationMs: number; bytes: number } | null> {
     const durationMs = recorderState.durationMillis;
     try {
       await recorder.stop();
     } catch (stopError) {
-      // A stop that throws leaves the recorder running. The caller has to know
-      // instead of carrying on as if the segment were closed.
+      // Keep going: the file may still hold what was recorded before the stop.
       console.warn('tasmi3: could not close the segment', stopError);
-      return null;
     }
     const uri = recorder.uri;
     if (!uri) {
@@ -509,8 +547,13 @@ export function Tasmi3Panel({
     const extension = RecordingPresets.HIGH_QUALITY.extension ?? '.m4a';
     const index = String(live.current.parts.length + 1).padStart(3, '0');
     const destination = new File(directory, `${live.current.base}-${index}${extension}`);
-    await new File(uri).move(destination);
-    return { uri: destination.uri, durationMs };
+    try {
+      await new File(uri).move(destination);
+    } catch (moveError) {
+      console.warn('tasmi3: could not keep the segment', moveError);
+      return null;
+    }
+    return { uri: destination.uri, durationMs, bytes: destination.size ?? 0 };
   }
 
   /**
@@ -528,21 +571,28 @@ export function Tasmi3Panel({
     vad.current = { speechStartedAt: 0, lastVoiceAt: 0, silentSince: 0, meterSeen: vad.current.meterSeen };
     try {
       const segment = await closeSegment();
-      if (!segment) {
-        return;
-      }
-      live.current.parts.push(segment.uri);
-      live.current.totalMs += segment.durationMs;
-      await recorder.prepareToRecordAsync();
-      recorder.record();
-      if (spoke) {
-        void checkSegment(segment.uri);
+      if (segment) {
+        live.current.parts.push(segment.uri);
+        live.current.totalMs += segment.durationMs;
+        setDiag((current) => ({ ...current, bytes: segment.bytes }));
+        if (spoke && segment.bytes >= MIN_WINDOW_BYTES) {
+          void checkSegment(segment.uri);
+        }
       }
     } catch (rotationError) {
-      live.current.active = false;
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-      setError(friendlyError(rotationError, 'تعذر متابعة التسجيل.'));
+      // One bad window must not end the take: the next one is worth more.
+      setError(friendlyError(rotationError, 'تعذر قراءة المقطع.'));
     } finally {
+      // Whatever happened above, the microphone has to be recording again, or
+      // the rest of the take is silence and nothing is ever checked.
+      try {
+        await recorder.prepareToRecordAsync();
+        recorder.record();
+      } catch (restartError) {
+        live.current.active = false;
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+        setError(friendlyError(restartError, 'تعذر متابعة التسجيل.'));
+      }
       busyRef.current = false;
     }
   }
@@ -575,16 +625,22 @@ export function Tasmi3Panel({
         }
         setCheckState('running');
         try {
-          const transcript = await transcribeRecording(next);
-          judgeHeard(transcript, true);
+          const result = await transcribeRecording(next);
+          setDiag({
+            bytes: result.bytes,
+            upload: result.status,
+            words: splitTranscript(result.text).length,
+          });
+          judgeHeard(result.text, true);
           setCheckState('done');
         } catch (checkError) {
-          setCheckState('idle');
-          setError(
+          const message =
             checkError instanceof Tasmi3Error
               ? checkError.message
-              : friendlyError(checkError, 'تعذر تصحيح المقطع.'),
-          );
+              : friendlyError(checkError, 'تعذر تصحيح المقطع.');
+          setDiag((current) => ({ ...current, upload: 'فشل' }));
+          setCheckState('idle');
+          setError(message);
         }
       }
     } finally {
@@ -830,11 +886,18 @@ export function Tasmi3Panel({
             accessibilityRole="button"
             accessibilityLabel={pageHidden ? 'إظهار الصفحة' : 'إخفاء الصفحة'}
             onPress={togglePageHidden}
+            onLongPress={() => setDiagVisible((visible) => !visible)}
             style={({ pressed }) => [styles.hideToggle, pressed && styles.pressed]}>
             <Text style={[styles.hideToggleText, { color: colors.primary }]}>
               {pageHidden ? 'إظهار الصفحة' : 'إخفاء الصفحة'}
             </Text>
           </Pressable>
+
+          {diagVisible && (
+            <Text style={[styles.diagLine, { color: colors.textSecondary }]}>
+              {`مقطع ${diag.bytes === null ? '—' : `${Math.round(diag.bytes / 1024)} كب`} · رفع ${diag.upload} · كلمات ${diag.words === null ? '—' : diag.words}`}
+            </Text>
+          )}
 
           {checkState !== 'idle' && (
             <Text style={[styles.checkLine, { color: colors.textSecondary }]}>
@@ -1061,6 +1124,7 @@ const styles = StyleSheet.create({
   checkLine: { fontSize: 11, fontWeight: '700', textAlign: 'center', opacity: 0.8 },
   hideToggle: { alignSelf: 'center', paddingVertical: 6, paddingHorizontal: 14 },
   hideToggleText: { fontSize: 12, fontWeight: '700' },
+  diagLine: { fontSize: 11, textAlign: 'center', marginTop: 2, opacity: 0.85 },
   error: { color: '#C62828', fontSize: 13, textAlign: 'center' },
   pressed: { opacity: 0.78 },
   disabled: { opacity: 0.55 },
