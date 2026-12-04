@@ -42,6 +42,14 @@ export type TopicBand = {
   ayahIds: string[];
 };
 
+/** One word's verdict from the recitation check, painted on the page. */
+export type Tasmi3Mark = {
+  /** `ok` and `close` are not mistakes; `missing` means the word was skipped. */
+  status: 'ok' | 'close' | 'wrong' | 'missing';
+  /** The word that was heard in its place, when it differs. */
+  heard?: string;
+};
+
 type Props = {
   page: MushafPage;
   /**
@@ -69,6 +77,12 @@ type Props = {
   topicBands?: TopicBand[];
   /** Ayah ids whose text is hidden during memorisation recording. */
   hiddenAyahIds?: string[];
+  /**
+   * Verdict per word from the recitation check, keyed by word id. Painted as a
+   * background behind the word so the tajweed colours of the glyphs stay as
+   * they are.
+   */
+  tasmi3Marks?: Record<string, Tasmi3Mark>;
   /**
    * Document id of the ayah being recited right now, drawn as its own frame so
    * the reader can follow the reciter without opening the word/ayah tools.
@@ -191,6 +205,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   selectedElementIds,
   topicBands = NO_TOPIC_BANDS,
   hiddenAyahIds = [],
+  tasmi3Marks = NO_TASMI3_MARKS,
   activeAyahId,
   activeWordId = null,
   recitationFocus = false,
@@ -395,6 +410,19 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [hiddenAyahIds]);
 
+  const syncTasmi3Marks = useCallback(() => {
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(
+        { source: 'mushaf-page-parent', tasmi3Marks },
+        '*',
+      );
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.setTasmi3Marks?.(${JSON.stringify(tasmi3Marks)}); true;`,
+      );
+    }
+  }, [tasmi3Marks]);
+
   const syncHighlights = useCallback((entries: HighlightElementMap) => {
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -427,6 +455,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncRecitationWord();
     syncRecitationFocus();
     syncHiddenAyahs();
+    syncTasmi3Marks();
     syncHighlights(highlightEntries);
     syncTopicBands();
   }, [
@@ -437,6 +466,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncRecitationWord,
     syncHiddenAyahs,
     syncSelectedElement,
+    syncTasmi3Marks,
     syncTopicBands,
   ]);
 
@@ -449,6 +479,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(() => {
     syncHiddenAyahs();
   }, [hiddenAyahIds, syncHiddenAyahs]);
+
+  useEffect(() => {
+    syncTasmi3Marks();
+  }, [syncTasmi3Marks]);
 
   const onNativeMessage = useCallback(
     (event: WebViewMessageEvent): void => {
@@ -869,6 +903,21 @@ body.tasmi3-hidden-page .st-name {
   filter: blur(9px);
   user-select: none;
 }
+/* Recitation check: a wash behind the word, never a change to its colour, so
+   the tajweed palette of the glyphs stays readable. */
+.tasmi3-ok { border-radius: 4px; background: rgba(46, 125, 50, 0.16); }
+.tasmi3-close { border-radius: 4px; background: rgba(217, 169, 74, 0.34); }
+.tasmi3-wrong {
+  border-radius: 4px;
+  background: rgba(198, 40, 40, 0.22);
+  box-shadow: inset 0 -2px 0 rgba(198, 40, 40, 0.8);
+}
+.tasmi3-missing {
+  border-radius: 4px;
+  background: rgba(120, 120, 120, 0.22);
+  opacity: 0.5;
+  text-decoration: line-through;
+}
 /* The ayah selection is drawn as an overlay box, never as a class on the
    words themselves: the frame then reads as one continuous rectangle around a
    whole ayah (or a run of ayahs) instead of a per-word highlight. */
@@ -1207,6 +1256,44 @@ function setTasmi3Hidden(ids) {
   });
 }
 window.setTasmi3Hidden = setTasmi3Hidden;
+
+/**
+ * Paints the verdict of a recitation check on the words of this page.
+ *
+ * Marks live on the elements as classes, so they can be cleared and redrawn
+ * without rebuilding the page: the document a neighbour page was pre-rendered
+ * as must stay byte-identical when it becomes the current page.
+ */
+function setTasmi3Marks(marks) {
+  document
+    .querySelectorAll(".tasmi3-ok, .tasmi3-close, .tasmi3-wrong, .tasmi3-missing")
+    .forEach((element) => {
+      element.classList.remove("tasmi3-ok", "tasmi3-close", "tasmi3-wrong", "tasmi3-missing");
+      element.removeAttribute("data-tasmi3-heard");
+    });
+  if (!marks || typeof marks !== "object") {
+    return;
+  }
+  for (const wordId of Object.keys(marks)) {
+    const element = document.getElementById("word-" + wordId);
+    if (!element) continue;
+    const mark = marks[wordId];
+    const status = mark && typeof mark === "object" ? mark.status : mark;
+    if (
+      status !== "ok" &&
+      status !== "close" &&
+      status !== "wrong" &&
+      status !== "missing"
+    ) {
+      continue;
+    }
+    element.classList.add("tasmi3-" + status);
+    if (mark && mark.heard) {
+      element.setAttribute("data-tasmi3-heard", mark.heard);
+    }
+  }
+}
+window.setTasmi3Marks = setTasmi3Marks;
 
 /**
  * Applies saved highlights without touching the document markup.
@@ -1703,6 +1790,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Stable empty list so a page with no bands never re-renders on a new array. */
+const NO_TASMI3_MARKS: Record<string, Tasmi3Mark> = {};
 const NO_TOPIC_BANDS: TopicBand[] = [];
 
 const styles = StyleSheet.create({

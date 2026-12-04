@@ -27,6 +27,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SeekBar } from '@/components/ui/seek-bar';
+import type { AlignedWord, Alignment } from '@/features/tasmi3/align';
+import { TASMI3_ENABLED } from '@/features/tasmi3/config';
+import { checkRecitation, Tasmi3Error } from '@/features/tasmi3/services/tasmi3-client';
+import { toArabicNumberString } from '@/features/reader/services/mushaf-page-markup';
+import type { Tasmi3Mark } from '@/features/reader/components/MushafPageViewer';
 import { SqliteAnnotationRepository } from '@/features/annotations/repositories/sqlite-annotation-repository';
 import type { Recording } from '@/features/annotations/types';
 import {
@@ -34,6 +39,7 @@ import {
   formatRecordingStamp,
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
+import type { ExpectedWord } from '@/features/tasmi3/align';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -45,12 +51,30 @@ const RECENT_RECORDINGS_LIMIT = 3;
 type Props = {
   visible: boolean;
   scope: RecitationScope;
+  /** Words of the scope, in order; null until they are known. */
+  expectedWords: ExpectedWord[] | null;
+  /** Called with the verdict per word so the page can paint them. */
+  onMarks: (marks: Record<string, Tasmi3Mark>) => void;
   onHide: () => void;
   onReveal: () => void;
   onExit: () => void;
 };
 
-export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props) {
+type VerdictState =
+  | { state: 'idle' }
+  | { state: 'running' }
+  | { state: 'done'; alignment: Alignment }
+  | { state: 'error'; message: string };
+
+export function Tasmi3Panel({
+  visible,
+  scope,
+  expectedWords,
+  onMarks,
+  onHide,
+  onReveal,
+  onExit,
+}: Props) {
   const colors = useTheme();
   const insets = useSafeAreaInsets();
   const database = useSQLiteContext();
@@ -69,6 +93,7 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
   const [busy, setBusy] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [verdict, setVerdict] = useState<VerdictState>({ state: 'idle' });
   const [expanded, setExpanded] = useState(true);
   const [pan] = useState(() => new Animated.ValueXY());
   const panOffset = useRef({ x: 0, y: 0 });
@@ -146,6 +171,8 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
 
   async function startRecording(): Promise<void> {
     setError(null);
+    setVerdict({ state: 'idle' });
+    onMarks({});
     player.pause();
     setPlayingId(null);
     try {
@@ -162,6 +189,36 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
     } catch (recordingError) {
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
       setError(friendlyError(recordingError, 'تعذر بدء التسجيل.'));
+    }
+  }
+
+  /**
+   * Sends the take to be transcribed and paints the verdict on the page.
+   *
+   * The take is already saved by the time this runs, so a failed check costs
+   * nothing but the check: the recording stays in the list to listen to.
+   */
+  async function runCheck(fileUri: string): Promise<void> {
+    if (!TASMI3_ENABLED || !expectedWords || expectedWords.length === 0) {
+      return;
+    }
+    setVerdict({ state: 'running' });
+    try {
+      const alignment = await checkRecitation(fileUri, expectedWords);
+      setVerdict({ state: 'done', alignment });
+      const marks: Record<string, Tasmi3Mark> = {};
+      for (const word of alignment.words) {
+        if (word.status === 'extra' || !word.wordId) continue;
+        marks[word.wordId] = { status: word.status, heard: word.heard };
+      }
+      onMarks(marks);
+    } catch (checkError) {
+      setVerdict({
+        state: 'error',
+        message: checkError instanceof Tasmi3Error
+          ? checkError.message
+          : friendlyError(checkError, 'تعذر تصحيح التسجيل.'),
+      });
     }
   }
 
@@ -194,6 +251,7 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
       await queryClient.invalidateQueries({ queryKey: ['recordings'] });
       onReveal();
       setExpanded(true);
+      void runCheck(destination.uri);
     } catch (recordingError) {
       setError(friendlyError(recordingError, 'تعذر حفظ التسجيل.'));
     } finally {
@@ -258,6 +316,8 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
   }
 
   async function exitTasmi3(): Promise<void> {
+    onMarks({});
+    setVerdict({ state: 'idle' });
     if (recorderState.isRecording) {
       await recorder.stop().catch(() => undefined);
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
@@ -342,6 +402,66 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
               ? formatRecordingDuration(recorderState.durationMillis)
               : 'اضغط لبدء التسميع'}
           </Text>
+
+          {verdict.state === 'running' && (
+            <View style={[styles.checkNotice, { backgroundColor: colors.backgroundSelected }]}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={[styles.checkNoticeText, { color: colors.text }]}>
+                بسمع تسجيلك وبقارنه بالآيات…
+              </Text>
+            </View>
+          )}
+
+          {verdict.state === 'error' && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {verdict.message}
+            </Text>
+          )}
+
+          {verdict.state === 'done' && (
+            <View style={[styles.checkCard, { borderColor: colors.border }]}>
+              <View style={styles.checkHead}>
+                <Text style={[styles.checkScore, { color: colors.primary }]}>
+                  {`${toArabicNumberString(verdict.alignment.summary.percent)}٪`}
+                </Text>
+                <Text style={[styles.checkVerdict, { color: colors.text }]}>
+                  {verdictLabel(verdict.alignment)}
+                </Text>
+              </View>
+              <View style={styles.checkCounts}>
+                <CountChip label="صح" value={verdict.alignment.summary.ok} color="#2E7D32" />
+                <CountChip label="قريب" value={verdict.alignment.summary.close} color="#B98900" />
+                <CountChip label="غلط" value={verdict.alignment.summary.wrong} color="#C62828" />
+                <CountChip label="ناقص" value={verdict.alignment.summary.missing} color="#6B6B6B" />
+                <CountChip label="زيادة" value={verdict.alignment.summary.extra} color="#6B6B6B" />
+              </View>
+              {verdict.alignment.mistakes.length === 0 ? (
+                <Text style={[styles.checkClean, { color: colors.textSecondary }]}>
+                  مفيش غلطات في الكلمات.
+                </Text>
+              ) : (
+                <ScrollView
+                  style={styles.mistakeList}
+                  contentContainerStyle={styles.mistakeListContent}
+                  showsVerticalScrollIndicator={false}>
+                  {verdict.alignment.mistakes.slice(0, 20).map((word, index) => (
+                    <View
+                      key={`${word.surahNumber ?? 0}:${word.ayahNumber ?? 0}:${word.position ?? 0}:${index}`}
+                      style={[styles.mistakeRow, { borderColor: colors.border }]}>
+                      <Text style={[styles.mistakeRef, { color: colors.textSecondary }]}>
+                        {word.surahNumber && word.ayahNumber
+                          ? `${toArabicNumberString(word.surahNumber)}:${toArabicNumberString(word.ayahNumber)}`
+                          : '—'}
+                      </Text>
+                      <Text style={[styles.mistakeText, { color: colors.text }]}>
+                        {describeMistake(word)}
+                      </Text>
+                    </View>
+                  ))}
+                </ScrollView>
+              )}
+            </View>
+          )}
 
           {recordings.length > 0 && (
             <View style={styles.recordings}>
@@ -501,6 +621,42 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
   );
 }
 
+function CountChip({ label, value, color }: { label: string; value: number; color: string }) {
+  return (
+    <View style={[styles.countChip, { borderColor: color }]}>
+      <Text style={[styles.countValue, { color }]}>{toArabicNumberString(value)}</Text>
+      <Text style={[styles.countLabel, { color }]}>{label}</Text>
+    </View>
+  );
+}
+
+function verdictLabel(alignment: Alignment): string {
+  const { summary } = alignment;
+  if (summary.total === 0) {
+    return 'مفيش آيات للتصحيح.';
+  }
+  if (summary.wrong + summary.missing === 0) {
+    return 'تسميعك مطابق للآيات.';
+  }
+  if (summary.percent >= 90) {
+    return 'قريب جدًا. راجع اللي تحت.';
+  }
+  if (summary.percent >= 70) {
+    return 'كويس، وفيه كلمات محتاجة مراجعة.';
+  }
+  return 'فيه كلمات كتير محتاجة مراجعة.';
+}
+
+function describeMistake(word: AlignedWord): string {
+  if (word.status === 'extra') {
+    return `زيادة: ${word.text}`;
+  }
+  if (word.status === 'missing') {
+    return `نسيت: ${word.text}`;
+  }
+  return `${word.text} ← ${word.heard ?? ''}`;
+}
+
 function describeScope(scope: RecitationScope): string {
   if (scope.type === 'pageRange') {
     return scope.fromPage === scope.toPage
@@ -559,6 +715,22 @@ const styles = StyleSheet.create({
   recordingDelete: { width: 26, height: 26, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   exitButton: { minHeight: 40, borderRadius: 12, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' },
   exitLabel: { fontSize: 12, fontWeight: '700' },
+  checkNotice: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, borderRadius: 14, padding: 12 },
+  checkNoticeText: { flex: 1, fontSize: 13, textAlign: 'right' },
+  checkCard: { gap: 10, borderWidth: 1, borderRadius: 16, padding: 12 },
+  checkHead: { flexDirection: 'row-reverse', alignItems: 'baseline', gap: 8 },
+  checkScore: { fontSize: 26, fontWeight: '900' },
+  checkVerdict: { flex: 1, fontSize: 13, lineHeight: 20, textAlign: 'right' },
+  checkCounts: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 6 },
+  countChip: { minWidth: 46, alignItems: 'center', borderWidth: 1, borderRadius: 10, paddingVertical: 4, paddingHorizontal: 6 },
+  countValue: { fontSize: 14, fontWeight: '900' },
+  countLabel: { fontSize: 10, fontWeight: '700' },
+  checkClean: { fontSize: 13, textAlign: 'right' },
+  mistakeList: { maxHeight: 168 },
+  mistakeListContent: { gap: 6 },
+  mistakeRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 8 },
+  mistakeRef: { fontSize: 11, fontWeight: '800', minWidth: 34, textAlign: 'center' },
+  mistakeText: { flex: 1, fontSize: 13, textAlign: 'right' },
   error: { color: '#C62828', fontSize: 13, textAlign: 'center' },
   pressed: { opacity: 0.78 },
   disabled: { opacity: 0.55 },
