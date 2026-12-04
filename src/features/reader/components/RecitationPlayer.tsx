@@ -720,6 +720,8 @@ type ScopeDialogProps = {
   onClose: () => void;
   chapterOnly: boolean;
   ayahSeek?: boolean;
+  /** Which button opened the dialog: the player or tasmi3 (memorisation check). */
+  intent?: 'play' | 'tasmi3';
 };
 
 export function RecitationScopeDialog({
@@ -740,7 +742,9 @@ export function RecitationScopeDialog({
   onClose,
   chapterOnly,
   ayahSeek = false,
+  intent = 'play',
 }: ScopeDialogProps) {
+  const isTasmi3 = intent === 'tasmi3';
   const [mode, setMode] = useState<Mode>(() => (chapterOnly ? 'surah' : 'current'));
   const [surahValue, setSurahValue] = useState(String(currentSurahNumber));
   const [juzValue, setJuzValue] = useState(String(currentJuzNumber));
@@ -824,9 +828,11 @@ export function RecitationScopeDialog({
                   <Ionicons name="book" size={16} color={colors.primary} />
                 </View>
                 <View>
-                  <Text style={[styles.dialogTitle, { color: colors.text }]}>إعدادات التلاوة</Text>
+                  <Text style={[styles.dialogTitle, { color: colors.text }]}>
+                    {isTasmi3 ? 'التسميع' : 'إعدادات التلاوة'}
+                  </Text>
                   <Text style={[styles.dialogSubtitle, { color: colors.textSecondary }]}>
-                    اختر القارئ والنطاق ثم ابدأ
+                    {isTasmi3 ? 'اختر النطاق ثم ابدأ' : 'اختر القارئ والنطاق ثم ابدأ'}
                   </Text>
                 </View>
               </View>
@@ -842,6 +848,8 @@ export function RecitationScopeDialog({
           </View>
 
           <View style={styles.dialogContent}>
+            {!isTasmi3 && (
+              <>
             <View style={styles.sectionLabelRow}>
               <View style={[styles.sectionBullet, { backgroundColor: colors.accent }]} />
               <Text style={[styles.sectionLabel, { color: colors.text }]}>اختر القارئ</Text>
@@ -898,6 +906,8 @@ export function RecitationScopeDialog({
                 })
               )}
             </ScrollView>
+              </>
+            )}
 
             <View style={styles.sectionLabelRow}>
               <View style={[styles.sectionBullet, { backgroundColor: colors.accent }]} />
@@ -1046,6 +1056,7 @@ export function RecitationScopeDialog({
           )}
 
           <View style={styles.footerRow}>
+            {isTasmi3 && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="بدء التسميع"
@@ -1069,7 +1080,9 @@ export function RecitationScopeDialog({
               <Ionicons name="mic" size={17} color={colors.accent} />
               <Text style={[styles.secondaryConfirmLabel, { color: colors.accent }]}>تسميع</Text>
             </Pressable>
+            )}
 
+            {!isTasmi3 && (
             <Pressable
               accessibilityRole="button"
               disabled={busy}
@@ -1089,6 +1102,7 @@ export function RecitationScopeDialog({
                 </View>
               )}
             </Pressable>
+            )}
           </View>
         </View>
       </View>

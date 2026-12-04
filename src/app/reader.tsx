@@ -195,6 +195,7 @@ export default function ReaderScreen() {
   const pendingSeekRef = useRef<number | null>(null);
   const seekArmedRef = useRef(false);
   const [scopeDialogOpen, setScopeDialogOpen] = useState(false);
+  const [scopeIntent, setScopeIntent] = useState<'play' | 'tasmi3'>('play');
   const [recitationBusy, setRecitationBusy] = useState(false);
   const [recitationError, setRecitationError] = useState<string | null>(null);
   const [tasmi3Session, setTasmi3Session] = useState<RecitationScope | null>(null);
@@ -2193,7 +2194,7 @@ export default function ReaderScreen() {
       {/* Turns the thematic-section colours back off. It floats over the page —
           it is not tied to the navbar, which hides on a tap — so the reader can
           always clear the bands and get back to a plain page. */}
-      {topicOverlayOn && !recitationQueue && !tasmi3Session && (
+      {topicOverlayOn && navVisible && !recitationQueue && !tasmi3Session && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="إخفاء ألوان التفصيل الموضوعي"
@@ -2219,21 +2220,32 @@ export default function ReaderScreen() {
         <Animated.View
           {...recitationFabResponder.panHandlers}
           style={[
-            styles.recitationFab,
+            styles.recitationFabStack,
             {
-              backgroundColor: colors.primary,
-              borderColor: colors.surface,
               bottom: insets.bottom + 24,
               transform: recitationFabPan.getTranslateTransform(),
             },
           ]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="فتح مشغل التلاوة"
-            onPress={() => setScopeDialogOpen(true)}
-            style={({ pressed }) => [styles.recitationFabButton, pressed && styles.recitationFabPressed]}>
-            <Ionicons name="musical-notes" size={22} color={colors.background} />
-          </Pressable>
+          <PopFab
+            delay={300}
+            label="بدء التسميع"
+            icon="mic"
+            colors={colors}
+            onPress={() => {
+              setScopeIntent('tasmi3');
+              setScopeDialogOpen(true);
+            }}
+          />
+          <PopFab
+            delay={0}
+            label="فتح مشغل التلاوة"
+            icon="play"
+            colors={colors}
+            onPress={() => {
+              setScopeIntent('play');
+              setScopeDialogOpen(true);
+            }}
+          />
         </Animated.View>
       )}
 
@@ -2268,7 +2280,10 @@ export default function ReaderScreen() {
           onNext={() => skipRecitationAyah(1)}
           onPrevious={() => skipRecitationAyah(-1)}
           onClose={closeRecitation}
-          onOpenPicker={() => setScopeDialogOpen(true)}
+          onOpenPicker={() => {
+            setScopeIntent('play');
+            setScopeDialogOpen(true);
+          }}
           onOpenReciterPicker={() => setReciterPickerOpen(true)}
           reciters={reciters}
           reciterId={reciterId}
@@ -2397,7 +2412,8 @@ export default function ReaderScreen() {
 
       {scopeDialogOpen && (
         <RecitationScopeDialog
-           key={reciterId}
+          key={`${reciterId}-${scopeIntent}`}
+          intent={scopeIntent}
           visible
           colors={colors}
           reciters={reciters}
@@ -2412,7 +2428,7 @@ export default function ReaderScreen() {
           onSelectReciter={selectReciter}
           onConfirm={(scope) => void startRecitation(scope)}
           onTasmi3={startTasmi3}
-          chapterOnly={isFullSurahReciter(reciterId)}
+          chapterOnly={scopeIntent === 'play' && isFullSurahReciter(reciterId)}
           ayahSeek={hasAyahTimings(reciterId)}
           onClose={() => {
             setScopeDialogOpen(false);
@@ -2460,6 +2476,52 @@ export default function ReaderScreen() {
         />
       )}
     </View>
+  );
+}
+
+/** Round floating button that pops up from below with a small bounce. */
+function PopFab({
+  icon,
+  label,
+  delay,
+  colors,
+  onPress,
+}: {
+  icon: 'mic' | 'play';
+  label: string;
+  delay: number;
+  colors: ReturnType<typeof useTheme>;
+  onPress: () => void;
+}) {
+  const anim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.sequence([
+      Animated.delay(delay),
+      Animated.spring(anim, { toValue: 1, friction: 4, tension: 120, useNativeDriver: true }),
+    ]).start();
+  }, [anim, delay]);
+  return (
+    <Animated.View
+      style={[
+        styles.recitationFab,
+        {
+          backgroundColor: colors.primary,
+          borderColor: colors.surface,
+          opacity: anim.interpolate({ inputRange: [0, 0.4], outputRange: [0, 1], extrapolate: 'clamp' }),
+          transform: [
+            { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [70, 0] }) },
+            { scale: anim.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) },
+          ],
+        },
+      ]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        onPress={onPress}
+        style={({ pressed }) => [styles.recitationFabButton, pressed && styles.recitationFabPressed]}>
+        <Ionicons name={icon} size={22} color={colors.background} />
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -2818,9 +2880,14 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     elevation: 3,
   },
-  recitationFab: {
+  recitationFabStack: {
     position: 'absolute',
     left: 18,
+    width: 52,
+    gap: 14,
+    zIndex: 30,
+  },
+  recitationFab: {
     width: 52,
     height: 52,
     borderRadius: 26,
