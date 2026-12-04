@@ -1,0 +1,201 @@
+/**
+ * Wires the live microphone to the recitation session.
+ *
+ * expo-audio's `useAudioStream` hands over PCM buffers while the microphone
+ * keeps running - nothing is stopped or restarted to obtain a phrase - and the
+ * session cuts phrases out of that stream by listening for the pauses. This hook
+ * is the only place that touches the microphone; everything it feeds is plain
+ * arrays, so the rest can be tested without a device.
+ *
+ * It also keeps the numbers the self-test screen shows: how many buffers
+ * arrived, how loud they were, how big the phrases are. When the microphone
+ * fails on a phone, those numbers say whether the stream never started, arrived
+ * silent, or arrived fine and the fault is elsewhere.
+ */
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync, useAudioStream } from 'expo-audio';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { getBundledAyahText, getSurahAyahCount } from '@/features/offline-data';
+
+import { buildCorpus, type RecitationCorpus } from './corpus';
+import { RecitationRecogniser } from './recogniser';
+import { RecitationSession, type RecitationSnapshot } from './session';
+
+export type StreamDiagnostics = {
+  buffers: number;
+  samples: number;
+  sampleRate: number;
+  channels: number;
+  /** Level of the last buffer, 0-1 of full scale. */
+  level: number;
+  /** Longest buffer seen, in seconds. */
+  longestBuffer: number;
+  phraseState: 'quiet' | 'speech';
+  bufferedSeconds: number;
+  roomLevel: number;
+};
+
+const EMPTY_DIAGNOSTICS: StreamDiagnostics = {
+  buffers: 0,
+  samples: 0,
+  sampleRate: 0,
+  channels: 0,
+  level: 0,
+  longestBuffer: 0,
+  phraseState: 'quiet',
+  bufferedSeconds: 0,
+  roomLevel: 0,
+};
+
+const EMPTY_SNAPSHOT: RecitationSnapshot = {
+  listening: false,
+  working: false,
+  phrases: 0,
+  transcriptions: 0,
+  secondsHeard: 0,
+  lastPhraseSeconds: 0,
+  lastText: '',
+  lastRoundTripMs: 0,
+  position: null,
+  status: 'searching',
+  matched: 0,
+  heard: 0,
+  differences: 0,
+  error: null,
+};
+
+export type PermissionState = 'unknown' | 'granted' | 'denied';
+
+export type LiveRecitation = {
+  snapshot: RecitationSnapshot;
+  diagnostics: StreamDiagnostics;
+  isStreaming: boolean;
+  permission: PermissionState;
+  /** The mushaf index is being built before the first phrase can be placed. */
+  preparing: boolean;
+  start: () => Promise<void>;
+  stop: () => void;
+  /** True when the Worker answers, false when it does not, null while asking. */
+  checkWorker: () => Promise<boolean>;
+};
+
+/** Builds the whole-mushaf word list and its index once, on first use. */
+function createCorpus(): RecitationCorpus {
+  const counts = Array.from({ length: 114 }, (_, index) => getSurahAyahCount(index + 1));
+  return buildCorpus(getBundledAyahText, counts);
+}
+
+export function useLiveRecitation(): LiveRecitation {
+  const [snapshot, setSnapshot] = useState<RecitationSnapshot>(EMPTY_SNAPSHOT);
+  const [diagnostics, setDiagnostics] = useState<StreamDiagnostics>(EMPTY_DIAGNOSTICS);
+  const [permission, setPermission] = useState<PermissionState>('unknown');
+  const [preparing, setPreparing] = useState(false);
+
+  const sessionRef = useRef<RecitationSession | null>(null);
+  const corpusRef = useRef<RecitationCorpus | null>(null);
+  /** Diagnostics are for the eye, not for every buffer: five a second is plenty. */
+  const lastDiagnosticsAt = useRef(0);
+  const counters = useRef({ buffers: 0, samples: 0, longestBuffer: 0 });
+  const recogniser = useMemo(() => new RecitationRecogniser(), []);
+
+  const onBuffer = useCallback((buffer: { data: ArrayBuffer; sampleRate: number; channels: number }) => {
+    const session = sessionRef.current;
+    if (!session) return;
+    const samples = new Int16Array(buffer.data);
+    let sum = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      const value = samples[i] / 32768;
+      sum += value * value;
+    }
+    const level = samples.length > 0 ? Math.sqrt(sum / samples.length) : 0;
+    const seconds = buffer.sampleRate > 0 ? samples.length / buffer.sampleRate : 0;
+    const now = Date.now();
+    const counted = counters.current;
+    counted.buffers += 1;
+    counted.samples += samples.length;
+    counted.longestBuffer = Math.max(counted.longestBuffer, seconds);
+    if (now - lastDiagnosticsAt.current >= 200) {
+      lastDiagnosticsAt.current = now;
+      const cutter = session.cutterState;
+      setDiagnostics({
+        buffers: counted.buffers,
+        samples: counted.samples,
+        sampleRate: buffer.sampleRate,
+        channels: buffer.channels,
+        level,
+        longestBuffer: counted.longestBuffer,
+        phraseState: cutter.state,
+        bufferedSeconds: cutter.buffered / (buffer.sampleRate || 16000),
+        roomLevel: cutter.roomLevel,
+      });
+    }
+    session.pushBuffer(buffer.data, 'int16');
+  }, []);
+
+  const { stream, isStreaming } = useAudioStream({
+    sampleRate: 16000,
+    channels: 1,
+    encoding: 'int16',
+    onBuffer,
+  });
+
+  useEffect(() => {
+    void getRecordingPermissionsAsync().then((result) => {
+      setPermission(result.granted ? 'granted' : 'unknown');
+    });
+    // Leaving the screen must not leave the microphone open.
+    return () => {
+      try {
+        stream.stop();
+      } catch {
+        // Nothing to release.
+      }
+      sessionRef.current = null;
+    };
+  }, [stream]);
+
+  const start = useCallback(async () => {
+    const asked = await requestRecordingPermissionsAsync();
+    setPermission(asked.granted ? 'granted' : 'denied');
+    if (!asked.granted) return;
+
+    setPreparing(true);
+    try {
+      if (!corpusRef.current) {
+        corpusRef.current = createCorpus();
+      }
+      const session = new RecitationSession({
+        corpus: corpusRef.current,
+        recogniser,
+        onUpdate: setSnapshot,
+      });
+      sessionRef.current = session;
+      session.start();
+      setDiagnostics(EMPTY_DIAGNOSTICS);
+      counters.current = { buffers: 0, samples: 0, longestBuffer: 0 };
+      await stream.start();
+    } finally {
+      setPreparing(false);
+    }
+  }, [recogniser, stream]);
+
+  const stop = useCallback(() => {
+    stream.stop();
+    sessionRef.current?.stop();
+    sessionRef.current = null;
+    setSnapshot((previous) => ({ ...previous, listening: false }));
+  }, [stream]);
+
+  const checkWorker = useCallback(() => recogniser.reachable(), [recogniser]);
+
+  return {
+    snapshot,
+    diagnostics,
+    isStreaming,
+    permission,
+    preparing,
+    start,
+    stop,
+    checkWorker,
+  };
+}

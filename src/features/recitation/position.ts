@@ -426,6 +426,7 @@ export function createPositionTracker(
         // While searching, the words of consecutive phrases are kept: a short
         // phrase alone may be too little to place, two in a row usually are not.
         pending = pending.concat(heard).slice(-settings.pendingLimit);
+        const wordsInHand = pending.length;
         const lock = tryLock(corpus, trigrams, pending, settings);
         if (!lock) {
           return update({ ...empty, status: 'searching', heard: heard.length });
@@ -437,7 +438,7 @@ export function createPositionTracker(
           status: 'following',
           position: positionOf(corpus, cursor),
           matched: lock.matched,
-          heard: heard.length,
+          heard: wordsInHand,
           confidence: lock.score,
           marks: [],
         });

@@ -73,11 +73,22 @@ alef forms, hamza, ta-marbuta, small high letters).
 
 ## What the screen shows
 
-Per his spec: matched word green, confirmed difference red, uncertain neutral,
-and a small bar with listening / processing / matched count / differences count.
-No scope picker: the session starts from the microphone button and the position
-comes from the voice. The page itself is not redesigned; the states are classes
-on the word elements that the page script already toggles.
+His rule, said twice: **the page must not change**. The mushaf keeps its exact
+design, font, frame, spacing and gestures. While he recites, the only thing that
+changes is the colour of a word, and every word returns to normal when he stops.
+
+- matched: green
+- a confirmed difference: red
+- uncertain, or not reached yet: the word as it is
+
+Nothing is drawn on the page itself: no cards, no counters, no lists, no overlay
+that shifts the text, no change to the page chrome. The word states are classes
+on the word elements the page already has (`word-<id>`), so the page's own layout
+is untouched by construction.
+
+The status he asked for - listening, processing, matched count, differences count
+- is one thin strip **outside** the page, in the space the reader already uses
+for its own controls, so it never covers a line of the mushaf and never moves it.
 
 ## Order of work
 
@@ -86,7 +97,9 @@ on the word elements that the page script already toggles.
 2. Audio path (`useAudioStream` -> phrases), with a self-test screen that shows
    buffer counts, phrase sizes and the last transcript, so a failure is visible
    on the device instead of guessed at.
-3. Word states on the page (green / red / neutral) and the status bar.
+3. Word states on the page (green / red / neutral), plus the status strip
+   outside the page. The page's own markup, styles and gestures are not edited
+   beyond toggling a class on a word.
 4. Scenario tests: slow, fast, skip a word, substitute, add, repeat, stop
    mid-ayah, go back, change surah, background noise.
 
