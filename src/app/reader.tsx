@@ -2515,7 +2515,7 @@ export default function ReaderScreen() {
 }
 
 /** Navbar open: a circle drops in (first part), then fills out to the full bar. */
-const NAV_OPEN_MS = 1100;
+const NAV_OPEN_MS = 650;
 // Navbar entrance options (the animation sits on the bar below the status band):
 // 1 = drops from the top and bounces once, 2 = fades and scales out of the top
 // edge, 3 = wipes in from the right (the RTL start side).
