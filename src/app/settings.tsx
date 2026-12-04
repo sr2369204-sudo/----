@@ -352,7 +352,11 @@ export default function SettingsScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="اختبار التسميع المباشر"
-            style={[styles.card, styles.testLink, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            style={StyleSheet.flatten([
+              styles.card,
+              styles.testLink,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ])}>
             <Ionicons name="mic-outline" size={20} color={colors.primary} />
             <Text style={[styles.body, { color: colors.text }]}>اختبار التسميع المباشر</Text>
           </Pressable>
