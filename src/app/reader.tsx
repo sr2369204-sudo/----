@@ -220,7 +220,7 @@ export default function ReaderScreen() {
   const [topicOverlayOn, setTopicOverlayOn] = useState(false);
   // Once the colours have been turned on, the pill stays as a small button
   // (the place they are shown and hidden from) even while they are hidden.
-  const [topicPillReady, setTopicPillReady] = useState(false);
+  const [topicPillReady, setTopicPillReady] = useState(true);
   // The thematic section the reader chose: jumped to and highlighted once its
   // page is the one actually on screen. A ref, not state, so applying the jump
   // never adds a second render pass.
@@ -2226,12 +2226,12 @@ export default function ReaderScreen() {
               style={({ pressed }) =>
                 StyleSheet.flatten([
                   styles.navIconBtn,
-                  { backgroundColor: colors.backgroundSelected, borderColor: colors.border },
+                  { backgroundColor: colors.surface, borderColor: colors.primary, borderWidth: 1.5 },
                   pressed && { opacity: 0.75 },
                 ])
               }
             >
-              <Ionicons name="settings-outline" size={18} color={colors.text} />
+              <Ionicons name="settings-outline" size={20} color={colors.primary} />
             </Pressable>
           </Link>
         </View>
@@ -2297,7 +2297,9 @@ export default function ReaderScreen() {
           always clear the bands and get back to a plain page. */}
       {topicPillReady && !recitationQueue && !tasmi3Session && (
         <PopPill
-          visible={navVisible}
+          // The small eye button is there from the moment the reader opens; the
+          // expanded pill still follows the navbar tap.
+          visible={navVisible || !topicOverlayOn}
           expanded={topicOverlayOn}
           bottom={insets.bottom + 24}
           label="إخفاء ألوان التفصيل"
