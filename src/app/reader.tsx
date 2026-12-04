@@ -27,11 +27,12 @@ import {
   setAudioModeAsync,
 } from 'expo-audio';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Animated,
+  Easing,
   Modal,
   PanResponder,
   Platform,
@@ -278,7 +279,7 @@ export default function ReaderScreen() {
     setNavVisible(true);
     Animated.timing(navAnimation, {
       toValue: 1,
-      duration: 200,
+      duration: 380,
       useNativeDriver: Platform.OS !== 'web',
     }).start();
   }, [navAnimation]);
@@ -288,7 +289,7 @@ export default function ReaderScreen() {
     setNavVisible(false);
     Animated.timing(navAnimation, {
       toValue: 0,
-      duration: 200,
+      duration: 180,
       useNativeDriver: Platform.OS !== 'web',
     }).start();
   }, [navAnimation]);
@@ -2037,12 +2038,15 @@ export default function ReaderScreen() {
             paddingTop: insets.top + 10,
             backgroundColor: colors.surface,
             borderBottomColor: colors.border,
-            opacity: navAnimation,
+            opacity: navAnimation.interpolate({
+              inputRange: [0, 0.3, 1],
+              outputRange: [0, 1, 1],
+            }),
             transform: [
               {
                 translateY: navAnimation.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [-220, 0],
+                  inputRange: [0, 0.55, 1],
+                  outputRange: [-220, 0, 0],
                 }),
               },
             ],
@@ -2050,6 +2054,7 @@ export default function ReaderScreen() {
         ]}
         pointerEvents={navVisible ? 'auto' : 'none'}
       >
+        <StaggerIn anim={navAnimation} from={0.5} to={0.78}>
         <Link href="/" replace asChild>
           <Pressable
             accessibilityRole="button"
@@ -2066,7 +2071,9 @@ export default function ReaderScreen() {
             <Text style={[styles.navActionText, { color: colors.primary }]}>السور</Text>
           </Pressable>
         </Link>
+        </StaggerIn>
 
+        <StaggerIn anim={navAnimation} from={0.62} to={0.9} style={{ flex: 1 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="الانتقال إلى موضع آخر"
@@ -2088,7 +2095,9 @@ export default function ReaderScreen() {
             صفحة {toArabicDigits(activePageNumber ?? 1)} · الجزء {toArabicDigits(page?.juzNumber ?? 1)}
           </Text>
         </Pressable>
+        </StaggerIn>
 
+        <StaggerIn anim={navAnimation} from={0.74} to={1}>
         <View style={styles.navLeftActions}>
           <Pressable
             accessibilityRole="button"
@@ -2136,6 +2145,7 @@ export default function ReaderScreen() {
             </Pressable>
           </Link>
         </View>
+        </StaggerIn>
       </Animated.View>
 
       {pageLoading && !noInitialPage ? (
@@ -2194,26 +2204,14 @@ export default function ReaderScreen() {
       {/* Turns the thematic-section colours back off. It floats over the page —
           it is not tied to the navbar, which hides on a tap — so the reader can
           always clear the bands and get back to a plain page. */}
-      {topicOverlayOn && navVisible && !recitationQueue && !tasmi3Session && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="إخفاء ألوان التفصيل الموضوعي"
+      {topicOverlayOn && !recitationQueue && !tasmi3Session && (
+        <PopPill
+          visible={navVisible}
+          bottom={insets.bottom + 24}
+          label="إخفاء ألوان التفصيل"
+          colors={colors}
           onPress={() => setTopicOverlayOn(false)}
-          style={({ pressed }) => [
-            styles.topicDismiss,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.primary,
-              bottom: insets.bottom + 24,
-            },
-            pressed && { opacity: 0.8 },
-          ]}
-        >
-          <Ionicons name="close-circle" size={18} color={colors.primary} />
-          <Text style={[styles.topicDismissText, { color: colors.primary }]}>
-            إخفاء ألوان التفصيل
-          </Text>
-        </Pressable>
+        />
       )}
 
       {!recitationQueue && !tasmi3Session && (
@@ -2482,7 +2480,105 @@ export default function ReaderScreen() {
   );
 }
 
-/** Round floating button that pops up from below with a small bounce. */
+/** Fades and lifts a navbar child in, between two points of the navbar animation. */
+function StaggerIn({
+  anim,
+  from,
+  to,
+  style,
+  children,
+}: {
+  anim: Animated.Value;
+  from: number;
+  to: number;
+  style?: ComponentProps<typeof Animated.View>['style'];
+  children: ReactNode;
+}) {
+  return (
+    <Animated.View
+      style={[
+        style,
+        {
+          opacity: anim.interpolate({ inputRange: [0, from, to, 1], outputRange: [0, 0, 1, 1] }),
+          transform: [
+            {
+              translateY: anim.interpolate({ inputRange: [0, from, to, 1], outputRange: [6, 6, 0, 0] }),
+            },
+          ],
+        },
+      ]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+/** The "hide topic colours" pill: grows from a small circle to the full pill. */
+function PopPill({
+  visible,
+  bottom,
+  label,
+  colors,
+  onPress,
+}: {
+  visible: boolean;
+  bottom: number;
+  label: string;
+  colors: ReturnType<typeof useTheme>;
+  onPress: () => void;
+}) {
+  const anim = useRef(new Animated.Value(0)).current;
+  const [fullWidth, setFullWidth] = useState(170);
+  useEffect(() => {
+    Animated.timing(anim, {
+      toValue: visible ? 1 : 0,
+      duration: visible ? 380 : 180,
+      useNativeDriver: false,
+    }).start();
+  }, [anim, visible]);
+  return (
+    <Animated.View
+      pointerEvents={visible ? 'auto' : 'none'}
+      style={[
+        styles.topicDismiss,
+        {
+          bottom,
+          height: 38,
+          paddingHorizontal: 0,
+          paddingVertical: 0,
+          overflow: 'hidden',
+          backgroundColor: colors.surface,
+          borderColor: colors.primary,
+          opacity: anim.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 1, 1] }),
+          width: anim.interpolate({ inputRange: [0, 0.15, 1], outputRange: [38, 38, fullWidth] }),
+        },
+      ]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="إخفاء ألوان التفصيل الموضوعي"
+        onPress={onPress}
+        style={styles.topicDismissInner}
+        onLayout={(event) => {
+          const width = Math.ceil(event.nativeEvent.layout.width);
+          if (width > 38 && width !== fullWidth) setFullWidth(width);
+        }}>
+        <Ionicons name="close-circle" size={18} color={colors.primary} />
+        <Animated.Text
+          numberOfLines={1}
+          style={[
+            styles.topicDismissText,
+            {
+              color: colors.primary,
+              opacity: anim.interpolate({ inputRange: [0, 0.55, 1], outputRange: [0, 0, 1] }),
+            },
+          ]}>
+          {label}
+        </Animated.Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+/** Round floating button that slides in from the left edge, then (play) pulses a ring once. */
 function PopFab({
   icon,
   label,
@@ -2499,14 +2595,26 @@ function PopFab({
   onPress: () => void;
 }) {
   const anim = useRef(new Animated.Value(0)).current;
+  const ring = useRef(new Animated.Value(1)).current;
   useEffect(() => {
     if (visible) {
       Animated.sequence([
         Animated.delay(delay),
-        Animated.spring(anim, { toValue: 1, friction: 4, tension: 120, useNativeDriver: true }),
-      ]).start();
+        Animated.timing(anim, {
+          toValue: 1,
+          duration: 380,
+          easing: Easing.bezier(0.2, 0.8, 0.2, 1),
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        // One faint ring pulses around the play button once it has arrived.
+        if (icon === 'play') {
+          ring.setValue(0);
+          Animated.timing(ring, { toValue: 1, duration: 650, useNativeDriver: true }).start();
+        }
+      });
     } else {
-      // Slides back down and fades out; the mic (delay > 0) leaves last.
+      // Slides back out to the left and fades.
       Animated.timing(anim, {
         toValue: 0,
         duration: 180,
@@ -2524,11 +2632,27 @@ function PopFab({
           borderColor: colors.surface,
           opacity: anim.interpolate({ inputRange: [0, 0.4], outputRange: [0, 1], extrapolate: 'clamp' }),
           transform: [
-            { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [70, 0] }) },
-            { scale: anim.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) },
+            { translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [-80, 0] }) },
           ],
         },
       ]}>
+      {icon === 'play' && (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: -2,
+            left: -2,
+            width: 52,
+            height: 52,
+            borderRadius: 26,
+            borderWidth: 2,
+            borderColor: colors.primary,
+            opacity: ring.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0, 0.7, 0] }),
+            transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 1.7] }) }],
+          }}
+        />
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -2944,6 +3068,17 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
     elevation: 6,
     zIndex: 31,
+  },
+  topicDismissInner: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 6,
+    paddingRight: 9,
+    paddingLeft: 12,
   },
   topicDismissText: {
     fontSize: 13,
