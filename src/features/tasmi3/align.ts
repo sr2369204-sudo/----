@@ -309,26 +309,54 @@ export function alignChunk(
   heardWords: string[],
   /** How many words past the cursor a phrase may reach; Infinity reads all. */
   lookahead: number = Number.POSITIVE_INFINITY,
+  /**
+   * How many words before the cursor the phrase may also cover.
+   *
+   * Audio arrives in windows, so a word can be cut in half at the seam and be
+   * heard properly only in the next window. Re-reading the last couple of words
+   * lets that window settle the word instead of leaving it unsettled.
+   */
+  backtrack: number = 0,
 ): ChunkCheck {
   const from = Math.max(0, Math.min(cursor, expected.length));
   // A phrase is compared with the place the reader is at, not with the whole
   // page: on a long scope the same words recur, and a wide search locks onto a
   // later repetition of what was just recited.
   const reach = Number.isFinite(lookahead) ? Math.max(1, Math.floor(lookahead)) : expected.length;
-  const to = Math.min(expected.length, from + reach);
-  const alignment = alignRecitation(expected.slice(from, to), heardWords);
-  let lastReached = -1;
-  alignment.words.forEach((word, index) => {
-    if (word.status !== 'missing') {
-      lastReached = index;
+  const back = Number.isFinite(backtrack) ? Math.max(0, Math.floor(backtrack)) : 0;
+  let best: ChunkCheck | null = null;
+  let bestScore = -1;
+  // Nearest start first, so a tie keeps the phrase where the reader already is.
+  for (let start = from; start >= Math.max(0, from - back); start -= 1) {
+    const to = Math.min(expected.length, start + reach);
+    const alignment = alignRecitation(expected.slice(start, to), heardWords);
+    let lastReached = -1;
+    alignment.words.forEach((word, index) => {
+      if (word.status !== 'missing') {
+        lastReached = index;
+      }
+    });
+    if (lastReached < 0) {
+      if (!best) {
+        best = { marks: [], nextCursor: from };
+        bestScore = 0;
+      }
+      continue;
     }
-  });
-  if (lastReached < 0) {
-    return { marks: [], nextCursor: from };
+    const marks = alignment.words.slice(0, lastReached + 1);
+    const consumed = marks.filter((word) => word.status !== 'extra').length;
+    const score = marks.filter((word) => word.status === 'ok' || word.status === 'close').length;
+    if (score > bestScore) {
+      best = {
+        marks,
+        // A window that re-reads a word already passed never moves the reader
+        // backwards: the page only ever advances.
+        nextCursor: Math.min(expected.length, Math.max(from, start + consumed)),
+      };
+      bestScore = score;
+    }
   }
-  const marks = alignment.words.slice(0, lastReached + 1);
-  const consumed = marks.filter((word) => word.status !== 'extra').length;
-  return { marks, nextCursor: from + consumed };
+  return best ?? { marks: [], nextCursor: from };
 }
 
 /**

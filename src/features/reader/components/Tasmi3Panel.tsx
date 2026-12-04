@@ -61,20 +61,29 @@ const RECENT_RECORDINGS_LIMIT = 3;
  * the recogniser answer with something that was never said; a pause-based cut
  * hands it whole phrases, which it transcribes accurately and returns faster.
  */
-/** The longest one segment may run, whatever he does. */
-const MAX_SEGMENT_MS = 15000;
 /** Quiet for this long after speech closes the segment. */
 const PAUSE_MS = 600;
 /** Speech shorter than this is not worth a request. */
 const MIN_SPEECH_MS = 700;
 /** Level, in dBFS, above which the microphone is hearing a voice. */
 const SPEECH_DB = -38;
-/** Used only when the recorder reports no level at all. */
-const FALLBACK_CHUNK_MS = 9000;
+/** One window of audio. Short on purpose: the answer lands one window later. */
+const WINDOW_MS = 2000;
 /** How many words past the cursor a phrase may reach. */
 const LOOKAHEAD_WORDS = 8;
-/** The reader's own quality preset, plus the level the pause detection needs. */
-const RECORDING_OPTIONS = { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true };
+/** How many words before the cursor a window may re-read, for the seam. */
+const BACKTRACK_WORDS = 2;
+/**
+ * Speech, not music: 16 kHz mono is what the recogniser wants anyway, and a
+ * small file is most of the difference between a fast answer and a slow one.
+ */
+const RECORDING_OPTIONS = {
+  ...RecordingPresets.HIGH_QUALITY,
+  sampleRate: 16000,
+  numberOfChannels: 1,
+  bitRate: 32000,
+  isMeteringEnabled: true,
+};
 
 type Props = {
   visible: boolean;
@@ -141,6 +150,8 @@ export function Tasmi3Panel({
   const revealedRef = useRef<Set<string>>(new Set());
   const wrongRef = useRef<Set<string>>(new Set());
   const checkingRef = useRef(false);
+  // Windows waiting for their turn at the transcriber, oldest first.
+  const pendingChecks = useRef<string[]>([]);
   const busyRef = useRef(false);
   // Where the voice started and stopped inside the segment being recorded.
   const vad = useRef({ speechStartedAt: 0, lastVoiceAt: 0, silentSince: 0, meterSeen: false });
@@ -257,6 +268,7 @@ export function Tasmi3Panel({
     cursorRef.current = 0;
     revealedRef.current = new Set();
     wrongRef.current = new Set();
+    pendingChecks.current = [];
     publishWords();
     live.current = {
       active: true,
@@ -294,17 +306,14 @@ export function Tasmi3Panel({
         setOnDevice(false);
       }
       // A recorder only hands over a closed file, so the take is recorded in
-      // segments, each closed at a pause and at once replaced by the next. They
-      // stay one take and are played back in order.
+      // short windows: each one is closed, sent for transcription, and at once
+      // replaced by the next. Nothing here waits for the take to end - the
+      // windows are the reason an answer arrives while he is still reciting.
       vad.current = { speechStartedAt: 0, lastVoiceAt: 0, silentSince: 0, meterSeen: false };
       if (!deviceEngine.current) {
-        // If this recorder never reports a level, fall back to plain cuts so a
-        // take can still be checked at all.
         live.current.timer = setInterval(() => {
-          if (!vad.current.meterSeen) {
-            void rotateSegment();
-          }
-        }, FALLBACK_CHUNK_MS);
+          void rotateSegment();
+        }, WINDOW_MS);
       }
     } catch (recordingError) {
       live.current.active = false;
@@ -384,6 +393,7 @@ export function Tasmi3Panel({
       cursorRef.current,
       heard,
       heard.length + LOOKAHEAD_WORDS,
+      BACKTRACK_WORDS,
     );
     if (final) {
       const matched = chunk.marks.filter(
@@ -399,22 +409,42 @@ export function Tasmi3Panel({
       }
       cursorRef.current = chunk.nextCursor;
     }
-    for (const word of chunk.marks) {
-      if (!word.wordId || word.status === 'extra') continue;
+    const lastMark = chunk.marks.length - 1;
+    chunk.marks.forEach((word, index) => {
+      if (!word.wordId || word.status === 'extra') {
+        return;
+      }
       if (word.status === 'ok' || word.status === 'close') {
         revealedRef.current.add(word.wordId);
         wrongRef.current.delete(word.wordId);
-      } else if (word.status === 'wrong' && final) {
-        // A draft may be unsure; only a finished phrase glows red.
-        wrongRef.current.add(word.wordId);
+        return;
       }
-    }
+      if (word.status !== 'wrong' || !final) {
+        return;
+      }
+      // A word already shown as correct stays correct: a later window hearing
+      // the seam differently must not take back what he recited.
+      if (revealedRef.current.has(word.wordId)) {
+        return;
+      }
+      // The first and last words of a window sit on a cut, where hearing half a
+      // word is normal. They stay hidden rather than glow; a later window that
+      // hears the whole word settles it either way.
+      if (index === 0 || index === lastMark) {
+        return;
+      }
+      wrongRef.current.add(word.wordId);
+    });
     publishWords();
   }
 
-  // Closes the segment at a pause. The recorder reports the level a few times a
-  // second; a stretch of quiet after speech is the end of a phrase, and a cut
-  // there hands the recogniser whole words instead of half of one.
+  // Closes a window early at a pause, when the device reports a level at all.
+  //
+  // This is an extra, never the mechanism: the timer above is what makes the
+  // check live, because on the phone this was tested on no level ever arrived
+  // and every window waited for the take to end. When the level does arrive, a
+  // quiet stretch after speech closes the window sooner, which hands the
+  // recogniser a whole word rather than half of one at the seam.
   useEffect(() => {
     if (phase !== 'recording' || !live.current.active || deviceEngine.current) {
       return;
@@ -437,11 +467,8 @@ export function Tasmi3Panel({
     const speechMs =
       vad.current.speechStartedAt === 0 ? 0 : vad.current.lastVoiceAt - vad.current.speechStartedAt;
     const quietMs = vad.current.silentSince === 0 ? 0 : now - vad.current.silentSince;
-    const durationMs = recorderState.durationMillis ?? 0;
     const phraseEnded = speechMs >= MIN_SPEECH_MS && quietMs >= PAUSE_MS;
-    const tooLong = durationMs >= MAX_SEGMENT_MS && speechMs >= MIN_SPEECH_MS;
-    const idling = durationMs >= MAX_SEGMENT_MS * 2;
-    if (phraseEnded || tooLong || idling) {
+    if (phraseEnded) {
       void rotateSegment();
     }
     // rotateSegment reads the live refs, so the effect deliberately depends on
@@ -531,22 +558,35 @@ export function Tasmi3Panel({
     if (!TASMI3_ENABLED || !expectedWords || expectedWords.length === 0) {
       return;
     }
+    // Windows arrive every couple of seconds and an answer takes about as long,
+    // so a window that arrives while another is in flight waits its turn. It is
+    // never dropped: dropping it loses words he actually recited, and the order
+    // is what keeps the reader moving forward.
+    pendingChecks.current.push(fileUri);
     if (checkingRef.current) {
       return;
     }
     checkingRef.current = true;
-    setCheckState('running');
     try {
-      const transcript = await transcribeRecording(fileUri);
-      judgeHeard(transcript, true);
-      setCheckState('done');
-    } catch (checkError) {
-      setCheckState('idle');
-      setError(
-        checkError instanceof Tasmi3Error
-          ? checkError.message
-          : friendlyError(checkError, 'تعذر تصحيح المقطع.'),
-      );
+      while (pendingChecks.current.length > 0) {
+        const next = pendingChecks.current.shift();
+        if (!next) {
+          continue;
+        }
+        setCheckState('running');
+        try {
+          const transcript = await transcribeRecording(next);
+          judgeHeard(transcript, true);
+          setCheckState('done');
+        } catch (checkError) {
+          setCheckState('idle');
+          setError(
+            checkError instanceof Tasmi3Error
+              ? checkError.message
+              : friendlyError(checkError, 'تعذر تصحيح المقطع.'),
+          );
+        }
+      }
     } finally {
       checkingRef.current = false;
     }

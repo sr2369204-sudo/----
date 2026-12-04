@@ -234,3 +234,24 @@ test('a short phrase cannot swallow the words far past the cursor', () => {
   assert.equal(chunk.nextCursor, 2);
   assert.ok(chunk.marks.every((word) => word.position <= 2));
 });
+
+test('a window that re-hears the seam settles the word instead of repeating it', () => {
+  const expected = words(['بسم', 'الله', 'الرحمن', 'الرحيم']);
+  // The first window ended after "الله"; the next one starts by hearing it again.
+  const chunk = alignChunk(expected, 2, ['الله', 'الرحمن', 'الرحيم'], 8, 2);
+  assert.deepEqual(
+    chunk.marks.map((word) => [word.text, word.status]),
+    [
+      ['الله', 'ok'],
+      ['الرحمن', 'ok'],
+      ['الرحيم', 'ok'],
+    ],
+  );
+  assert.equal(chunk.nextCursor, 4);
+});
+
+test('re-reading the seam never moves the reader backwards', () => {
+  const expected = words(['بسم', 'الله', 'الرحمن', 'الرحيم']);
+  const chunk = alignChunk(expected, 3, ['الله', 'الرحمن'], 8, 2);
+  assert.ok(chunk.nextCursor >= 3);
+});
