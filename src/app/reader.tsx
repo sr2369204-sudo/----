@@ -2054,7 +2054,12 @@ export default function ReaderScreen() {
           left: 0,
           right: 0,
           height: insets.top,
-          zIndex: 100,
+          // Above the bar (and its shadow) so no shadow/border line shows at the
+          // seam; transparent shadow colour keeps Android's elevation from
+          // casting one back.
+          zIndex: 101,
+          elevation: 9,
+          shadowColor: 'transparent',
           backgroundColor: colors.surface,
           opacity: navGrow.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0, 1, 1] }),
         }}
