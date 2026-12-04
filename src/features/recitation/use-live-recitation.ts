@@ -27,13 +27,21 @@ export type StreamDiagnostics = {
   samples: number;
   sampleRate: number;
   channels: number;
-  /** Level of the last buffer, 0-1 of full scale. */
-  level: number;
+  /** RMS of the last buffer, 0-1 of full scale. */
+  lastRms: number;
+  /** Loudest buffer seen since the start. */
+  maxRms: number;
+  /** Loudest single sample since the start. */
+  peak: number;
+  /** The first samples of the first buffer, so a scaling bug is visible. */
+  firstSamples: number[];
   /** Longest buffer seen, in seconds. */
   longestBuffer: number;
   phraseState: 'quiet' | 'speech';
   bufferedSeconds: number;
   roomLevel: number;
+  /** Phrases thrown away for being silence. */
+  droppedPhrases: number;
 };
 
 const EMPTY_DIAGNOSTICS: StreamDiagnostics = {
@@ -41,11 +49,15 @@ const EMPTY_DIAGNOSTICS: StreamDiagnostics = {
   samples: 0,
   sampleRate: 0,
   channels: 0,
-  level: 0,
+  lastRms: 0,
+  maxRms: 0,
+  peak: 0,
+  firstSamples: [],
   longestBuffer: 0,
   phraseState: 'quiet',
   bufferedSeconds: 0,
   roomLevel: 0,
+  droppedPhrases: 0,
 };
 
 const EMPTY_SNAPSHOT: RecitationSnapshot = {
@@ -106,7 +118,14 @@ export function useLiveRecitation(): LiveRecitation {
   const corpusRef = useRef<RecitationCorpus | null>(null);
   /** Diagnostics are for the eye, not for every buffer: five a second is plenty. */
   const lastDiagnosticsAt = useRef(0);
-  const counters = useRef({ buffers: 0, samples: 0, longestBuffer: 0 });
+  const counters = useRef({
+    buffers: 0,
+    samples: 0,
+    longestBuffer: 0,
+    maxRms: 0,
+    peak: 0,
+    first: [] as number[],
+  });
   const recogniser = useMemo(() => new RecitationRecogniser(), []);
 
   const onBuffer = useCallback((buffer: { data: ArrayBuffer; sampleRate: number; channels: number }) => {
@@ -119,13 +138,21 @@ export function useLiveRecitation(): LiveRecitation {
       const value = samples[i] / 32768;
       sum += value * value;
     }
-    const level = samples.length > 0 ? Math.sqrt(sum / samples.length) : 0;
+    const rms = samples.length > 0 ? Math.sqrt(sum / samples.length) : 0;
+    let peak = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      const value = Math.abs(samples[i]);
+      if (value > peak) peak = value;
+    }
     const seconds = buffer.sampleRate > 0 ? samples.length / buffer.sampleRate : 0;
     const now = Date.now();
     const counted = counters.current;
+    if (counted.buffers === 0) counted.first = Array.from(samples.subarray(0, 6));
     counted.buffers += 1;
     counted.samples += samples.length;
     counted.longestBuffer = Math.max(counted.longestBuffer, seconds);
+    counted.maxRms = Math.max(counted.maxRms, rms);
+    counted.peak = Math.max(counted.peak, peak / 32768);
     if (now - lastDiagnosticsAt.current >= 200) {
       lastDiagnosticsAt.current = now;
       const cutter = session.cutterState;
@@ -134,11 +161,15 @@ export function useLiveRecitation(): LiveRecitation {
         samples: counted.samples,
         sampleRate: buffer.sampleRate,
         channels: buffer.channels,
-        level,
+        lastRms: rms,
+        maxRms: counted.maxRms,
+        peak: counted.peak,
+        firstSamples: counted.first,
         longestBuffer: counted.longestBuffer,
         phraseState: cutter.state,
         bufferedSeconds: cutter.buffered / (buffer.sampleRate || 16000),
         roomLevel: cutter.roomLevel,
+        droppedPhrases: cutter.dropped,
       });
     }
     session.pushBuffer(buffer.data, 'int16');
@@ -198,7 +229,7 @@ export function useLiveRecitation(): LiveRecitation {
       sessionRef.current = session;
       session.start();
       setDiagnostics(EMPTY_DIAGNOSTICS);
-      counters.current = { buffers: 0, samples: 0, longestBuffer: 0 };
+      counters.current = { buffers: 0, samples: 0, longestBuffer: 0, maxRms: 0, peak: 0, first: [] };
       await stream.start();
     } finally {
       setPreparing(false);

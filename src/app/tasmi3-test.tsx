@@ -61,17 +61,36 @@ export default function RecitationTestScreen() {
         </Text>
 
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <Row label="إذن المايك" value={live.permission === 'granted' ? 'ممنوح' : live.permission === 'denied' ? 'مرفوض' : 'مش متأكد'} />
+          <Row
+            label="إذن المايك"
+            value={
+              diagnostics.buffers > 0 && diagnostics.peak > 0.008
+                ? 'بيوصل صوت'
+                : live.permission === 'granted'
+                  ? 'ممنوح'
+                  : live.permission === 'denied'
+                    ? 'مرفوض'
+                    : 'مش متأكد'
+            }
+          />
+          <Row
+            label="المايك بيوصل صوت"
+            value={diagnostics.buffers > 0 ? (diagnostics.peak > 0.008 ? 'أيوه' : 'بفرات بس من غير صوت') : 'لأ'}
+          />
           <Row label="حالة البث" value={live.isStreaming ? 'شغال' : 'واقف'} />
           <Row label="بجهّز فهرس المصحف" value={live.preparing ? 'أيوه' : 'لأ'} />
           <Row label="البفرات" value={String(diagnostics.buffers)} />
           <Row label="العينات" value={String(diagnostics.samples)} />
           <Row label="معدل العينات" value={diagnostics.sampleRate ? `${diagnostics.sampleRate} Hz` : '—'} />
           <Row label="القنوات" value={diagnostics.channels ? String(diagnostics.channels) : '—'} />
-          <Row label="أعلى مستوى" value={diagnostics.level.toFixed(4)} />
+          <Row label="أعلى قمة" value={diagnostics.peak.toFixed(4)} />
+          <Row label="أعلى بفر" value={diagnostics.maxRms.toFixed(4)} />
+          <Row label="آخر بفر" value={diagnostics.lastRms.toFixed(4)} />
+          <Row label="أول عينات" value={diagnostics.firstSamples.join(' ') || '—'} />
           <Row label="أطول بفر" value={`${diagnostics.longestBuffer.toFixed(2)} ث`} />
           <Row label="حالة الصوت" value={diagnostics.phraseState === 'speech' ? 'كلام' : 'سكوت'} />
           <Row label="مستوى الغرفة" value={diagnostics.roomLevel.toFixed(4)} />
+          <Row label="جمل مرفوضة" value={String(diagnostics.droppedPhrases)} />
           <Row label="محبوس في الذاكرة" value={`${diagnostics.bufferedSeconds.toFixed(1)} ث`} />
         </View>
 

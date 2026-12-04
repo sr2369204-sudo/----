@@ -107,11 +107,17 @@ export class RecitationSession {
     return this.snapshot;
   }
 
-  get cutterState(): { state: 'quiet' | 'speech'; buffered: number; roomLevel: number } {
+  get cutterState(): {
+    state: 'quiet' | 'speech';
+    buffered: number;
+    roomLevel: number;
+    dropped: number;
+  } {
     return {
       state: this.cutter.currentState,
       buffered: this.cutter.buffered,
       roomLevel: this.cutter.roomLevel,
+      dropped: this.cutter.droppedPhrases,
     };
   }
 

@@ -44,6 +44,12 @@ export type PhraseCutterOptions = {
   minPhraseLevel: number;
   /** And a phrase with no sample above this is silence too. */
   minPhrasePeak: number;
+  /**
+   * A phrase is silence unless its loudest sample is at least this many times
+   * the room. A quiet room can sit at 0.0036 and a phone held away at 0.0044,
+   * and the difference between those two numbers is not a recitation.
+   */
+  peakOverRoom: number;
 };
 
 export const DEFAULT_PHRASE_OPTIONS: PhraseCutterOptions = {
@@ -59,7 +65,8 @@ export const DEFAULT_PHRASE_OPTIONS: PhraseCutterOptions = {
   // floor of a phone recording.
   absoluteFloor: 0.002,
   minPhraseLevel: 0.006,
-  minPhrasePeak: 0.012,
+  minPhrasePeak: 0.008,
+  peakOverRoom: 2.5,
 };
 
 export type Phrase = {
@@ -93,6 +100,8 @@ export class PhraseCutter {
   private speechFrames = 0;
   private silentFrames = 0;
   private speechSamples = 0;
+  /** Phrases thrown away for being silence, for the self-test screen. */
+  private dropped = 0;
 
   constructor(options: Partial<PhraseCutterOptions> = {}) {
     this.options = { ...DEFAULT_PHRASE_OPTIONS, ...options };
@@ -117,6 +126,11 @@ export class PhraseCutter {
     return this.noiseFloor;
   }
 
+  /** How many phrases were thrown away before they could be sent. */
+  get droppedPhrases(): number {
+    return this.dropped;
+  }
+
   reset(): void {
     this.length = 0;
     this.cursor = 0;
@@ -125,6 +139,7 @@ export class PhraseCutter {
     this.speechFrames = 0;
     this.silentFrames = 0;
     this.speechSamples = 0;
+    this.dropped = 0;
   }
 
   /** Feeds one buffer from the microphone and returns any phrases it finished. */
@@ -212,14 +227,16 @@ export class PhraseCutter {
     // become a transcript. A refused microphone permission still delivers
     // buffers, and they are all zeros - sending them produced phrases, a round
     // trip and a verdict out of nothing at all.
-    const phraseLevel = level(samples, 0, samples.length);
-    if (phraseLevel < this.options.minPhraseLevel) return null;
     let peak = 0;
     for (let i = 0; i < samples.length; i += 1) {
       const value = Math.abs(samples[i]) / 32768;
       if (value > peak) peak = value;
     }
-    if (peak < this.options.minPhrasePeak) return null;
+    const floor = Math.max(this.options.minPhrasePeak, this.noiseFloor * this.options.peakOverRoom);
+    if (peak < floor) {
+      this.dropped += 1;
+      return null;
+    }
     return {
       samples,
       sampleRate: this.options.sampleRate,
