@@ -38,7 +38,7 @@ import {
   formatRecordingStamp,
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
-import type { ExpectedWord } from '@/features/tasmi3/align';
+import { alignChunk, alignPartial, splitTranscript, type ExpectedWord } from '@/features/tasmi3/align';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -110,6 +110,10 @@ export function Tasmi3Panel({
   const marksRef = useRef<Record<string, Tasmi3Mark>>({});
   const checkingRef = useRef(false);
   const busyRef = useRef(false);
+  // The on-device engine is loaded only when it exists in this binary: in Expo
+  // Go the native module is absent, and the panel falls back to the server.
+  const deviceEngine = useRef<typeof import('@/features/tasmi3/services/on-device') | null>(null);
+  const [onDevice, setOnDevice] = useState(false);
   // Segments of the take being played, and which one is sounding.
   const playbackParts = useRef<{ parts: string[]; index: number } | null>(null);
   const [expanded, setExpanded] = useState(true);
@@ -238,12 +242,27 @@ export function Tasmi3Panel({
       clockRef.current = setInterval(() => setElapsedMs((value) => value + 200), 200);
       onHide();
       setExpanded(true);
+      // Listen on the phone when the native engine is in this build; otherwise
+      // fall back to the short segments that go to the server.
+      try {
+        deviceEngine.current = await import('@/features/tasmi3/services/on-device');
+        await deviceEngine.current.startListening({
+          onText: handleHeardText,
+          onError: () => setError('السمع وقف. جرّب تبدأ تاني.'),
+        });
+        setOnDevice(true);
+      } catch {
+        deviceEngine.current = null;
+        setOnDevice(false);
+      }
       // A recorder only hands over a closed file, so the session is recorded in
       // short segments: each one is closed, sent for transcription, and at once
       // replaced by the next. The segments stay one take, played back in order.
-      live.current.timer = setInterval(() => {
-        void rotateSegment();
-      }, CHUNK_MS);
+      if (!deviceEngine.current) {
+        live.current.timer = setInterval(() => {
+          void rotateSegment();
+        }, CHUNK_MS);
+      }
     } catch (recordingError) {
       live.current.active = false;
       if (clockRef.current) {
@@ -254,6 +273,40 @@ export function Tasmi3Panel({
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
       setError(friendlyError(recordingError, 'تعذر بدء التسجيل.'));
     }
+  }
+
+  /**
+   * Judges what the phone heard and paints it on the page.
+   *
+   * A draft only marks words that were actually heard, because the recogniser
+   * rewrites its own text as it goes; a final moves the cursor forward.
+   */
+  function handleHeardText(text: string, final: boolean): void {
+    if (!expectedWords || expectedWords.length === 0) {
+      return;
+    }
+    const heard = splitTranscript(text);
+    if (heard.length === 0) {
+      return;
+    }
+    const marks = { ...marksRef.current };
+    if (final) {
+      const chunk = alignChunk(expectedWords, cursorRef.current, heard);
+      cursorRef.current = chunk.nextCursor;
+      for (const word of chunk.marks) {
+        if (!word.wordId || word.status === 'extra') continue;
+        marks[word.wordId] = { status: word.status, heard: word.heard };
+      }
+    } else {
+      for (const word of alignPartial(expectedWords, cursorRef.current, heard)) {
+        if (!word.wordId || word.status === 'extra') continue;
+        // A draft never overwrites a word already judged by a final.
+        if (marks[word.wordId]) continue;
+        marks[word.wordId] = { status: word.status, heard: word.heard };
+      }
+    }
+    marksRef.current = marks;
+    onMarks(marks);
   }
 
   /** Closes the segment being recorded and moves it somewhere durable. */
@@ -354,6 +407,9 @@ export function Tasmi3Panel({
     }
     // The clock stops the moment he presses, not when the recorder finishes.
     setPhase('stopping');
+    if (deviceEngine.current) {
+      await deviceEngine.current.stopListening().catch(() => undefined);
+    }
     if (clockRef.current) {
       clearInterval(clockRef.current);
       clockRef.current = null;
@@ -387,6 +443,7 @@ export function Tasmi3Panel({
       setBusy(false);
       setPhase('idle');
       setElapsedMs(0);
+      setOnDevice(false);
     }
   }
 
