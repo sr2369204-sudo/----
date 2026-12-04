@@ -278,8 +278,12 @@ function AppLayout() {
             // Screens open with a light fade and a small slide up.
             animation: 'fade_from_bottom',
             animationDuration: 240,
-          }}
-        />
+          }}>
+          {/* The reader mounts a WebView that is heavy to start. Animating its
+              entrance competes with that work and shows a blank page, so it
+              opens straight away with no transition. */}
+          <Stack.Screen name="reader" options={{ animation: 'none' }} />
+        </Stack>
         <AdhanBridge />
         <BrandIntro onReady={handleIntroReady} onFinished={handleIntroFinished} />
         <DownloadPromptModal
