@@ -218,6 +218,9 @@ export default function ReaderScreen() {
   // glance. Kept apart from the sheet, so the bands stay on after the list is
   // closed and the reader can study the page without any chrome.
   const [topicOverlayOn, setTopicOverlayOn] = useState(false);
+  // Once the colours have been turned on, the pill stays as a small button
+  // (the place they are shown and hidden from) even while they are hidden.
+  const [topicPillReady, setTopicPillReady] = useState(false);
   // The thematic section the reader chose: jumped to and highlighted once its
   // page is the one actually on screen. A ref, not state, so applying the jump
   // never adds a second render pass.
@@ -1519,6 +1522,7 @@ export default function ReaderScreen() {
   const openTopics = useCallback(() => {
     setTopicsOpen(true);
     setTopicOverlayOn(true);
+    setTopicPillReady(true);
   }, []);
 
   // Opens a documented thematic section: the reader is sent to the page that
@@ -2260,13 +2264,14 @@ export default function ReaderScreen() {
       {/* Turns the thematic-section colours back off. It floats over the page —
           it is not tied to the navbar, which hides on a tap — so the reader can
           always clear the bands and get back to a plain page. */}
-      {topicOverlayOn && !recitationQueue && !tasmi3Session && (
+      {topicPillReady && !recitationQueue && !tasmi3Session && (
         <PopPill
           visible={navVisible}
+          expanded={topicOverlayOn}
           bottom={insets.bottom + 24}
           label="إخفاء ألوان التفصيل"
           colors={colors}
-          onPress={() => setTopicOverlayOn(false)}
+          onPress={() => setTopicOverlayOn((on) => !on)}
         />
       )}
 
@@ -2576,26 +2581,46 @@ function StaggerIn({
 /** The "hide topic colours" pill: grows from a small circle to the full pill. */
 function PopPill({
   visible,
+  expanded,
   bottom,
   label,
   colors,
   onPress,
 }: {
   visible: boolean;
+  /** True while the colours are on: the button is the full pill. Otherwise a small circle. */
+  expanded: boolean;
   bottom: number;
   label: string;
   colors: ReturnType<typeof useTheme>;
   onPress: () => void;
 }) {
-  const anim = useRef(new Animated.Value(0)).current;
+  const vis = useRef(new Animated.Value(0)).current;
+  const grow = useRef(new Animated.Value(0)).current;
   const [fullWidth, setFullWidth] = useState(170);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  // The bar shows and hides with the rest of the reader chrome. On show, the
+  // circle appears first and then opens into the pill if the colours are on.
   useEffect(() => {
-    Animated.timing(anim, {
-      toValue: visible ? 1 : 0,
-      duration: visible ? 380 : 180,
+    if (visible) {
+      grow.setValue(0);
+      Animated.timing(vis, { toValue: 1, duration: 200, useNativeDriver: false }).start();
+      if (expandedRef.current) {
+        Animated.timing(grow, { toValue: 1, duration: 420, delay: 150, useNativeDriver: false }).start();
+      }
+    } else {
+      Animated.timing(vis, { toValue: 0, duration: 180, useNativeDriver: false }).start();
+    }
+  }, [vis, grow, visible]);
+  // Tapping the button grows the pill out of the circle, or folds it back in.
+  useEffect(() => {
+    Animated.timing(grow, {
+      toValue: expanded ? 1 : 0,
+      duration: expanded ? 420 : 320,
       useNativeDriver: false,
     }).start();
-  }, [anim, visible]);
+  }, [grow, expanded]);
   return (
     <Animated.View
       pointerEvents={visible ? 'auto' : 'none'}
@@ -2609,27 +2634,27 @@ function PopPill({
           overflow: 'hidden',
           backgroundColor: colors.surface,
           borderColor: colors.primary,
-          opacity: anim.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 1, 1] }),
-          width: anim.interpolate({ inputRange: [0, 0.15, 1], outputRange: [38, 38, fullWidth] }),
+          opacity: vis,
+          width: grow.interpolate({ inputRange: [0, 1], outputRange: [38, fullWidth] }),
         },
       ]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="إخفاء ألوان التفصيل الموضوعي"
+        accessibilityLabel={expanded ? 'إخفاء ألوان التفصيل الموضوعي' : 'إظهار ألوان التفصيل الموضوعي'}
         onPress={onPress}
         style={styles.topicDismissInner}
         onLayout={(event) => {
           const width = Math.ceil(event.nativeEvent.layout.width);
           if (width > 38 && width !== fullWidth) setFullWidth(width);
         }}>
-        <Ionicons name="close-circle" size={18} color={colors.primary} />
+        <Ionicons name={expanded ? 'close-circle' : 'eye'} size={18} color={colors.primary} />
         <Animated.Text
           numberOfLines={1}
           style={[
             styles.topicDismissText,
             {
               color: colors.primary,
-              opacity: anim.interpolate({ inputRange: [0, 0.55, 1], outputRange: [0, 0, 1] }),
+              opacity: grow.interpolate({ inputRange: [0, 0.55, 1], outputRange: [0, 0, 1] }),
             },
           ]}>
           {label}
