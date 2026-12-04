@@ -12,7 +12,7 @@
  * The phone holds no key and sends nothing anywhere.
  */
 import { createAsrSession, type AsrAssets, type AsrSession } from '@tilawi/quran-asr';
-import { createOnnxRunner, ENGINE_UNAVAILABLE, engineAvailable } from './onnx-runner';
+import { createOnnxRunner, ENGINE_UNAVAILABLE, engineAvailable } from './onnx-runner.ts';
 
 export type EngineAssets = AsrAssets & {
   /** Local file path of the ONNX model. */
