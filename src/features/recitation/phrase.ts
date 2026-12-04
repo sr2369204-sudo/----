@@ -127,6 +127,15 @@ export class PhraseCutter {
   }
 
   /** How many phrases were thrown away before they could be sent. */
+  /**
+   * The pause that ended the last phrase, in milliseconds.
+   *
+   * It is the wait he feels between his last word and anything happening, so it
+   * is reported rather than hidden. Zero when a phrase was cut for length
+   * instead of on a pause, or flushed by hand.
+   */
+  lastClosePauseMs = 0;
+
   get droppedPhrases(): number {
     return this.dropped;
   }
@@ -183,6 +192,7 @@ export class PhraseCutter {
         const paused = this.silentFrames * this.options.frameMs >= this.options.silenceMs;
         const tooLong = this.buffered >= (this.options.maxPhraseMs / 1000) * this.options.sampleRate;
         if (paused || tooLong) {
+          this.lastClosePauseMs = paused ? this.silentFrames * this.options.frameMs : 0;
           const phrase = this.cut(to);
           if (phrase) phrases.push(phrase);
           if (tooLong && !paused) {
@@ -208,6 +218,7 @@ export class PhraseCutter {
       this.reset();
       return null;
     }
+    this.lastClosePauseMs = 0;
     const phrase = this.cut(this.length);
     this.reset();
     return phrase;
@@ -237,10 +248,12 @@ export class PhraseCutter {
       this.dropped += 1;
       return null;
     }
+    // What is uploaded is the speech, not the pause around it.
+    const trimmed = trimSilence(samples, this.options.sampleRate, floor);
     return {
-      samples,
+      samples: trimmed,
       sampleRate: this.options.sampleRate,
-      duration: samples.length / this.options.sampleRate,
+      duration: trimmed.length / this.options.sampleRate,
     };
   }
 
@@ -272,6 +285,39 @@ export class PhraseCutter {
     this.cursor -= keepFrom;
     this.phraseStart = Math.max(0, this.phraseStart - keepFrom);
   }
+}
+
+/**
+ * Cuts the silence off both ends of a phrase.
+ *
+ * Every byte of it is uploaded, and the pause that ended the phrase is the
+ * largest part of a short one. A little padding is kept so the first and last
+ * word are never clipped.
+ */
+export function trimSilence(
+  samples: Int16Array,
+  sampleRate: number,
+  threshold: number,
+  paddingMs = 150,
+): Int16Array {
+  const frame = Math.max(1, Math.round((sampleRate * 20) / 1000));
+  const loud = (from: number): number => {
+    let sum = 0;
+    const to = Math.min(samples.length, from + frame);
+    for (let i = from; i < to; i += 1) {
+      const value = samples[i] / 32768;
+      sum += value * value;
+    }
+    return Math.sqrt(sum / Math.max(1, to - from));
+  };
+  let first = 0;
+  while (first + frame <= samples.length && loud(first) < threshold) first += frame;
+  let last = samples.length;
+  while (last - frame >= first && loud(last - frame) < threshold) last -= frame;
+  const padding = Math.round((paddingMs / 1000) * sampleRate);
+  const from = Math.max(0, first - padding);
+  const to = Math.min(samples.length, last + padding);
+  return to > from ? samples.slice(from, to) : samples;
 }
 
 /** Turns the little-endian bytes the microphone delivers into samples. */

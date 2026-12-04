@@ -75,6 +75,7 @@ const EMPTY_SNAPSHOT: RecitationSnapshot = {
   heard: 0,
   differences: 0,
   error: null,
+  timing: { closeMs: 0, encodeMs: 0, waitMs: 0, readMs: 0, matchMs: 0, totalMs: 0 },
 };
 
 export type PermissionState = 'unknown' | 'granted' | 'denied';
@@ -228,6 +229,9 @@ export function useLiveRecitation(): LiveRecitation {
       });
       sessionRef.current = session;
       session.start();
+      // Wakes the Worker while he is still getting ready, so the first phrase
+      // does not pay for a cold start.
+      void recogniser.warm?.();
       setDiagnostics(EMPTY_DIAGNOSTICS);
       counters.current = { buffers: 0, samples: 0, longestBuffer: 0, maxRms: 0, peak: 0, first: [] };
       await stream.start();

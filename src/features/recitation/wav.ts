@@ -9,24 +9,35 @@
  */
 
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const PAIRS = Array.from({ length: 4096 }, (_, index) => BASE64[index >> 6] + BASE64[index & 63]);
 
 /** Base64 of a byte array, without Buffer or btoa (neither is guaranteed here). */
 export function toBase64(bytes: Uint8Array): string {
-  let out = '';
+  // Two characters at a time from a table, appended to an array and joined
+  // once. The first version built one long string with `+=` and measured at
+  // a tenth of this on a phone; every phrase paid for it before it was sent.
+  const length = bytes.length;
+  const pieces: string[] = [];
+  let piece = '';
   let i = 0;
-  for (; i + 2 < bytes.length; i += 3) {
+  for (; i + 2 < length; i += 3) {
     const triple = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-    out += BASE64[(triple >> 18) & 63] + BASE64[(triple >> 12) & 63] + BASE64[(triple >> 6) & 63] + BASE64[triple & 63];
+    piece += BASE64[triple >> 18] + PAIRS[(triple >> 6) & 4095] + BASE64[triple & 63];
+    if (piece.length >= 8192) {
+      pieces.push(piece);
+      piece = '';
+    }
   }
-  const left = bytes.length - i;
+  const left = length - i;
   if (left === 1) {
     const triple = bytes[i] << 16;
-    out += `${BASE64[(triple >> 18) & 63]}${BASE64[(triple >> 12) & 63]}==`;
+    piece += `${BASE64[(triple >> 18) & 63]}${BASE64[(triple >> 12) & 63]}==`;
   } else if (left === 2) {
     const triple = (bytes[i] << 16) | (bytes[i + 1] << 8);
-    out += `${BASE64[(triple >> 18) & 63]}${BASE64[(triple >> 12) & 63]}${BASE64[(triple >> 6) & 63]}=`;
+    piece += `${BASE64[(triple >> 18) & 63]}${BASE64[(triple >> 12) & 63]}${BASE64[(triple >> 6) & 63]}=`;
   }
-  return out;
+  if (piece) pieces.push(piece);
+  return pieces.join('');
 }
 
 function writeAscii(view: DataView, offset: number, text: string): void {

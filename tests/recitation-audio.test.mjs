@@ -91,8 +91,9 @@ test('the cutter turns speech and pauses into phrases, and nothing else', () => 
   assert.equal(phrases.length, 2);
   for (const phrase of phrases) {
     assert.equal(phrase.sampleRate, RATE);
-    // Speech plus the pause that ended it, and never the silence before it.
-    assert.ok(phrase.duration > 1.2 && phrase.duration < 2.1, `${phrase.duration}`);
+    // The speech itself, plus a little padding: the pause before it and the
+    // pause that ended it are cut off, because both would be uploaded.
+    assert.ok(phrase.duration > 1.0 && phrase.duration < 1.45, `${phrase.duration}`);
   }
 });
 

@@ -13,7 +13,19 @@ import { wavBase64 } from './wav.ts';
 export const TRANSCRIPTION_ENDPOINT = 'https://tasmi3-worker.mohamed-saeed.workers.dev';
 
 export type TranscriptionResult =
-  | { ok: true; text: string; words: string[]; ms: number }
+  | {
+      ok: true;
+      text: string;
+      words: string[];
+      /** Everything from the phrase closing to the answer, in milliseconds. */
+      ms: number;
+      /** Turning the samples into a base64 WAV on the JS thread. */
+      encodeMs?: number;
+      /** Sending the request and waiting for the headers. */
+      waitMs?: number;
+      /** Reading the answer's body. */
+      readMs?: number;
+    }
   | { ok: false; reason: 'busy' | 'network' | 'rejected' | 'empty'; detail: string };
 
 export type RecogniserOptions = {
@@ -39,7 +51,11 @@ export class RecitationRecogniser {
     if (phrase.samples.length === 0) {
       return { ok: false, reason: 'empty', detail: 'no samples' };
     }
+    // Each step is timed, because the only way to make this fast is to know
+    // which one is slow: the phone is not the machine this was measured on.
+    const encodeBegan = Date.now();
     const body = JSON.stringify({ audio: wavBase64(phrase.samples, phrase.sampleRate) });
+    const encodeMs = Date.now() - encodeBegan;
     const began = Date.now();
     const controller = typeof AbortController === 'undefined' ? null : new AbortController();
     const timer = controller
@@ -52,7 +68,7 @@ export class RecitationRecogniser {
         body,
         signal: controller ? controller.signal : undefined,
       });
-      const ms = Date.now() - began;
+      const waitMs = Date.now() - began;
       if (response.status === 429) {
         return { ok: false, reason: 'busy', detail: 'daily allowance reached' };
       }
@@ -60,15 +76,40 @@ export class RecitationRecogniser {
         const detail = await response.text().catch(() => '');
         return { ok: false, reason: 'rejected', detail: `HTTP ${response.status} ${detail.slice(0, 120)}` };
       }
+      const readBegan = Date.now();
       const payload = (await response.json()) as { text?: string };
+      const readMs = Date.now() - readBegan;
       const text = typeof payload.text === 'string' ? payload.text : '';
-      return { ok: true, text, words: splitTranscript(text), ms };
+      return {
+        ok: true,
+        text,
+        words: splitTranscript(text),
+        ms: Date.now() - began,
+        encodeMs,
+        waitMs,
+        readMs,
+      };
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       const aborted = controller !== null && controller.signal.aborted;
       return { ok: false, reason: aborted ? 'network' : 'network', detail };
     } finally {
       if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Wakes the Worker before the first phrase is ready.
+   *
+   * Measured from here: the first request to a quiet Worker takes about half a
+   * second longer than the ones after it. That half second lands on his first
+   * ayah, so it is spent while he is still finding his place instead.
+   */
+  async warm(): Promise<void> {
+    try {
+      await fetch(this.options.endpoint.replace(/\/$/, '') + '/health', { method: 'GET' });
+    } catch {
+      // A cold Worker is not an error; the phrase will wake it instead.
     }
   }
 

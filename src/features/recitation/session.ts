@@ -30,6 +30,36 @@ import {
 } from './position.ts';
 import type { RecitationRecogniser, TranscriptionResult } from './recogniser.ts';
 
+/**
+ * Where the wait between him stopping and the words turning colour goes.
+ *
+ * The target is under a second and a half. Nothing here is guessed: every
+ * number is measured on the phone that ran it.
+ */
+export type RecitationTiming = {
+  /** The pause that ends a phrase, before anything is sent. */
+  closeMs: number;
+  /** WAV and base64 on the JS thread. */
+  encodeMs: number;
+  /** The request out and the Worker's headers back. */
+  waitMs: number;
+  /** Reading the answer. */
+  readMs: number;
+  /** Matching the words to the page. */
+  matchMs: number;
+  /** From the last spoken sample to the words being ready to paint. */
+  totalMs: number;
+};
+
+const EMPTY_TIMING: RecitationTiming = {
+  closeMs: 0,
+  encodeMs: 0,
+  waitMs: 0,
+  readMs: 0,
+  matchMs: 0,
+  totalMs: 0,
+};
+
 export type RecitationSnapshot = {
   listening: boolean;
   /** A phrase is being transcribed right now. */
@@ -52,6 +82,8 @@ export type RecitationSnapshot = {
   differences: number;
   /** A plain reason the last phrase could not be transcribed, or null. */
   error: 'busy' | 'network' | 'rejected' | 'empty' | null;
+  /** The breakdown of the last wait. */
+  timing: RecitationTiming;
 };
 
 const EMPTY: RecitationSnapshot = {
@@ -69,6 +101,7 @@ const EMPTY: RecitationSnapshot = {
   heard: 0,
   differences: 0,
   error: null,
+  timing: EMPTY_TIMING,
 };
 
 export type RecitationSessionOptions = {
@@ -90,6 +123,8 @@ export class RecitationSession {
   private readonly onUpdate?: (snapshot: RecitationSnapshot) => void;
   private readonly onJudged?: (update: PositionUpdate) => void;
   private queue: Phrase[] = [];
+  /** When each queued phrase closed, so its wait can be measured. */
+  private closedAt: number[] = [];
   private running = false;
   private snapshot: RecitationSnapshot = { ...EMPTY };
 
@@ -184,6 +219,7 @@ export class RecitationSession {
 
   private enqueue(phrase: Phrase): void {
     this.queue.push(phrase);
+    this.closedAt.push(Date.now());
     this.snapshot = {
       ...this.snapshot,
       phrases: this.snapshot.phrases + 1,
@@ -198,10 +234,11 @@ export class RecitationSession {
     try {
       while (this.queue.length > 0) {
         const phrase = this.queue.shift() as Phrase;
+        const closedAt = this.closedAt.shift() ?? Date.now();
         this.snapshot = { ...this.snapshot, working: true };
         this.publish();
         const result = await this.recogniser.transcribe(phrase);
-        this.apply(result);
+        this.apply(result, closedAt);
       }
     } finally {
       this.running = false;
@@ -210,7 +247,7 @@ export class RecitationSession {
     }
   }
 
-  private apply(result: TranscriptionResult): void {
+  private apply(result: TranscriptionResult, closedAt: number): void {
     if (!result.ok) {
       this.snapshot = {
         ...this.snapshot,
@@ -221,7 +258,11 @@ export class RecitationSession {
       };
       return;
     }
+    const matchBegan = Date.now();
     const update = this.tracker.feed(result.words);
+    const matchMs = Date.now() - matchBegan;
+    // The pause that ended the phrase is already spent by the time it closes.
+    const closeMs = this.cutter.lastClosePauseMs;
     this.snapshot = {
       ...this.snapshot,
       transcriptions: this.snapshot.transcriptions + 1,
@@ -233,6 +274,14 @@ export class RecitationSession {
       heard: update.heard,
       differences: Math.max(0, update.heard - update.matched),
       error: null,
+      timing: {
+        closeMs,
+        encodeMs: result.encodeMs ?? 0,
+        waitMs: result.waitMs ?? 0,
+        readMs: result.readMs ?? 0,
+        matchMs,
+        totalMs: Date.now() - closedAt,
+      },
     };
     this.onJudged?.(update);
   }

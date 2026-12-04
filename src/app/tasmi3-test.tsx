@@ -99,6 +99,12 @@ export default function RecitationTestScreen() {
           <Row label="آخر جملة" value={`${snapshot.lastPhraseSeconds.toFixed(1)} ث`} />
           <Row label="النقلات" value={String(snapshot.transcriptions)} />
           <Row label="آخر رد" value={snapshot.lastRoundTripMs ? `${snapshot.lastRoundTripMs} مللي` : '—'} />
+          <Row label="وقفة الإغلاق" value={`${snapshot.timing.closeMs} مللي`} />
+          <Row label="تجهيز الصوت" value={`${snapshot.timing.encodeMs} مللي`} />
+          <Row label="رفع وانتظار" value={`${snapshot.timing.waitMs} مللي`} />
+          <Row label="قراءة الرد" value={`${snapshot.timing.readMs} مللي`} />
+          <Row label="مطابقة الصفحة" value={`${snapshot.timing.matchMs} مللي`} />
+          <Row label="من آخر كلمة" value={`${snapshot.timing.totalMs} مللي`} />
           <Row label="الموضع" value={position} />
           <Row label="الحالة" value={status} />
           <Row label="مطابق" value={`${snapshot.matched} / ${snapshot.heard}`} />
