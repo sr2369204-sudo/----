@@ -307,9 +307,16 @@ export function alignChunk(
   expected: ExpectedWord[],
   cursor: number,
   heardWords: string[],
+  /** How many words past the cursor a phrase may reach; Infinity reads all. */
+  lookahead: number = Number.POSITIVE_INFINITY,
 ): ChunkCheck {
   const from = Math.max(0, Math.min(cursor, expected.length));
-  const alignment = alignRecitation(expected.slice(from), heardWords);
+  // A phrase is compared with the place the reader is at, not with the whole
+  // page: on a long scope the same words recur, and a wide search locks onto a
+  // later repetition of what was just recited.
+  const reach = Number.isFinite(lookahead) ? Math.max(1, Math.floor(lookahead)) : expected.length;
+  const to = Math.min(expected.length, from + reach);
+  const alignment = alignRecitation(expected.slice(from, to), heardWords);
   let lastReached = -1;
   alignment.words.forEach((word, index) => {
     if (word.status !== 'missing') {

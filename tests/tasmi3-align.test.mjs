@@ -215,3 +215,22 @@ test('alignPartial still reports a word that was recited wrongly', () => {
   assert.equal(marks.length, 2);
   assert.equal(marks[1].status, 'wrong');
 });
+
+test('a phrase is judged at the place he is at, not against the whole page', () => {
+  // The same words occur again further down the page; a phrase recited now must
+  // land on the words in front of him and not on the later copy.
+  const expected = words([
+    'قل', 'هو', 'الله', 'احد', 'الله', 'الصمد', 'لم', 'يلد', 'قل', 'هو', 'الله', 'احد',
+  ]);
+  const chunk = alignChunk(expected, 0, ['قل', 'هو', 'الله', 'احد'], 6);
+  assert.equal(chunk.marks[0].status, 'ok');
+  assert.equal(chunk.marks[0].position, 1);
+  assert.equal(chunk.nextCursor, 4);
+});
+
+test('a short phrase cannot swallow the words far past the cursor', () => {
+  const expected = words(['بسم', 'الله', 'الرحمن', 'الرحيم', 'مالك', 'يوم', 'الدين']);
+  const chunk = alignChunk(expected, 0, ['بسم', 'الله'], 4);
+  assert.equal(chunk.nextCursor, 2);
+  assert.ok(chunk.marks.every((word) => word.position <= 2));
+});
