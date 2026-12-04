@@ -172,7 +172,7 @@ export function useLiveRecitation(): LiveRecitation {
     // The model is the one thing that can make a session pointless. Say so and
     // offer the download; never start and wait in silence.
     if (!(await modelIsReady())) {
-      setNotice('محرك التسميع مش موجود، نزّله الأول (حوالي ١١٠ ميجا)');
+      setNotice('محرك التسميع مش موجود، نزّله الأول (حوالي ١٠٤ ميجا)');
       return;
     }
 

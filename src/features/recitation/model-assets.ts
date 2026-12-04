@@ -1,7 +1,7 @@
 /**
  * The model and its data, fetched once and kept on the phone.
  *
- * They are 110 MB together, which is too much to ship inside an APK: the
+ * They are 104 MB together, which is too much to ship inside an APK: the
  * download would carry it on every update, on his connection. So the first
  * recitation fetches them once into the app's own files, and every session
  * after that opens them from disk.
@@ -18,10 +18,10 @@ import type { EngineAssets } from './engine';
 const BASE_URL = 'https://huggingface.co/muhdur/tilawi-fastconformer-quran/resolve/main';
 
 export const MODEL_FILES = [
-  { name: 'fastconformer_full_mixed.onnx', bytes: 92_000_000 },
-  { name: 'vocab.json', bytes: 40_000 },
-  { name: 'quran_ctc_tokens.json', bytes: 4_000_000 },
-  { name: 'quran.json', bytes: 14_000_000 },
+  { name: 'fastconformer_full_mixed.onnx', bytes: 88_307_366 },
+  { name: 'vocab.json', bytes: 21_062 },
+  { name: 'quran_ctc_tokens.json', bytes: 12_211_783 },
+  { name: 'quran.json', bytes: 3_186_385 },
 ] as const;
 
 export type ModelProgress = {
