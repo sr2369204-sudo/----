@@ -15,7 +15,7 @@ const {
   isCloseWord,
   normalizeWord,
   splitTranscript,
-} = await import('./align.ts');
+} = await import('../../src/features/recitation/align.ts');
 const { buildExpectedWords } = await import('./expected-words.ts');
 const { verseKeysForScope } = await import('./scope.ts');
 const { getBundledAyahText, getSurahAyahCount } = await import('../../src/features/offline-data/index.ts');

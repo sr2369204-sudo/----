@@ -9,7 +9,7 @@
  */
 import type { MushafPage } from '@/features/quran/types';
 
-import type { ExpectedWord } from './align';
+import type { ExpectedWord } from '@/features/recitation/align';
 
 export function parseVerseKey(key: string): { surahNumber: number; ayahNumber: number } | null {
   const [surahPart, ayahPart] = key.split(':');
