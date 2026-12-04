@@ -2053,13 +2053,12 @@ export default function ReaderScreen() {
           top: 0,
           left: 0,
           right: 0,
-          height: insets.top,
-          // Above the bar (and its shadow) so no shadow/border line shows at the
-          // seam; transparent shadow colour keeps Android's elevation from
-          // casting one back.
+          // Overlaps the bar by 2px and sits above it, so a fractional status
+          // bar height can never leave a gap showing the page behind. No
+          // elevation or shadow on either piece: a shadow was the other source
+          // of a line at the join.
+          height: Math.ceil(insets.top) + 2,
           zIndex: 101,
-          elevation: 9,
-          shadowColor: 'transparent',
           backgroundColor: colors.surface,
           opacity: navGrow.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0, 1, 1] }),
         }}
@@ -2068,18 +2067,13 @@ export default function ReaderScreen() {
         pointerEvents={navVisible ? 'auto' : 'none'}
         style={{
           position: 'absolute',
-          top: insets.top,
+          top: Math.ceil(insets.top) - NAV_EXT,
           zIndex: 100,
           overflow: 'hidden',
           backgroundColor: colors.surface,
           borderColor: colors.border,
           borderBottomWidth: 1,
-          shadowColor: '#000',
-          shadowOpacity: 0.18,
-          shadowRadius: 12,
-          shadowOffset: { width: 0, height: 4 },
-          elevation: 8,
-          ...navShapeStyle(navGrow, windowWidth, navFullHeight),
+          ...navShapeStyle(navGrow, windowWidth, navFullHeight + NAV_EXT),
         }}
       >
       <Animated.View
@@ -2094,7 +2088,7 @@ export default function ReaderScreen() {
             // The bar pads past the safe area, so it paints the status bar
             // region too: the system status bar then reads as the same colour
             // and shade as the navbar.
-            top: 0,
+            top: NAV_EXT,
             left: navInnerLeft(navGrow, windowWidth) as unknown as number,
             right: undefined,
             width: windowWidth,
@@ -2150,20 +2144,6 @@ export default function ReaderScreen() {
 
         <StaggerIn anim={navAnimation} from={0.78} to={1}>
         <View style={styles.navLeftActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="التفصيل الموضوعي للسورة"
-            onPress={openTopics}
-            style={({ pressed }) => [
-              styles.navIconBtn,
-              styles.navTopicsBtn,
-              { backgroundColor: colors.primary, borderColor: colors.primaryDark },
-              pressed && { opacity: 0.8 },
-            ]}
-          >
-            <Ionicons name="layers-outline" size={18} color={colors.onPrimary} />
-          </Pressable>
-
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="دليل أحكام التجويد"
@@ -2539,9 +2519,12 @@ const NAV_OPEN_MS = 900;
 // Navbar entrance options (the animation sits on the bar below the status band):
 // 1 = drops from the top and bounces once, 2 = fades and scales out of the top
 // edge, 3 = wipes in from the right (the RTL start side).
+// The bar carries NAV_EXT extra px above its content, hidden under the status
+// band, so the drop's overshoot never opens a gap that shows the page.
+const NAV_EXT = 40;
 const NAV_VARIANT: 1 | 2 | 3 = 1;
 const NAV_EASING = {
-  1: Easing.out(Easing.bounce),
+  1: Easing.out(Easing.back(1.8)),
   2: Easing.out(Easing.cubic),
   3: Easing.inOut(Easing.cubic),
 } as const;
