@@ -70,7 +70,9 @@ export async function transcribeRecording(fileUri: string): Promise<string> {
     if (error instanceof Error && error.name === 'AbortError') {
       throw new Tasmi3Error('التصحيح خد وقت طويل. جرّب تاني.', 'server');
     }
-    throw new Tasmi3Error('مفيش اتصال. التصحيح محتاج نت.', 'offline');
+    // The upload can fail for reasons that have nothing to do with the
+    // connection, so the line says what it knows instead of blaming the net.
+    throw new Tasmi3Error('مش قادر أوصل بسيرفر التصحيح. جرّب تاني بعد شوية.', 'offline');
   } finally {
     clearTimeout(timer);
   }

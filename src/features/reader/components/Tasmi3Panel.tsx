@@ -92,6 +92,11 @@ export function Tasmi3Panel({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checkState, setCheckState] = useState<CheckState>('idle');
+  // The panel owns the clock. The recorder's own duration keeps its last value
+  // after a stop, and a stop that throws used to leave it counting.
+  const [phase, setPhase] = useState<'idle' | 'starting' | 'recording' | 'stopping'>('idle');
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const clockRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // The live session: the word the check has reached, and the marks so far.
   const live = useRef({
     active: false,
@@ -204,6 +209,10 @@ export function Tasmi3Panel({
   async function startRecording(): Promise<void> {
     setError(null);
     setCheckState('idle');
+    // Show something the instant he taps: the permission, the audio mode and
+    // the encoder together take a second or two on a phone.
+    setPhase('starting');
+    setElapsedMs(0);
     onMarks({});
     cursorRef.current = 0;
     marksRef.current = {};
@@ -225,6 +234,8 @@ export function Tasmi3Panel({
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       recorder.record();
+      setPhase('recording');
+      clockRef.current = setInterval(() => setElapsedMs((value) => value + 200), 200);
       onHide();
       setExpanded(true);
       // A recorder only hands over a closed file, so the session is recorded in
@@ -235,6 +246,11 @@ export function Tasmi3Panel({
       }, CHUNK_MS);
     } catch (recordingError) {
       live.current.active = false;
+      if (clockRef.current) {
+        clearInterval(clockRef.current);
+        clockRef.current = null;
+      }
+      setPhase('idle');
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
       setError(friendlyError(recordingError, 'تعذر بدء التسجيل.'));
     }
@@ -245,7 +261,10 @@ export function Tasmi3Panel({
     const durationMs = recorderState.durationMillis;
     try {
       await recorder.stop();
-    } catch {
+    } catch (stopError) {
+      // A stop that throws leaves the recorder running. The caller has to know
+      // instead of carrying on as if the segment were closed.
+      console.warn('tasmi3: could not close the segment', stopError);
       return null;
     }
     const uri = recorder.uri;
@@ -333,6 +352,12 @@ export function Tasmi3Panel({
       clearInterval(live.current.timer);
       live.current.timer = null;
     }
+    // The clock stops the moment he presses, not when the recorder finishes.
+    setPhase('stopping');
+    if (clockRef.current) {
+      clearInterval(clockRef.current);
+      clockRef.current = null;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -360,6 +385,8 @@ export function Tasmi3Panel({
       setError(friendlyError(recordingError, 'تعذر حفظ التسجيل.'));
     } finally {
       setBusy(false);
+      setPhase('idle');
+      setElapsedMs(0);
     }
   }
 
@@ -456,6 +483,12 @@ export function Tasmi3Panel({
       live.current.timer = null;
     }
     live.current.active = false;
+    if (clockRef.current) {
+      clearInterval(clockRef.current);
+      clockRef.current = null;
+    }
+    setPhase('idle');
+    setElapsedMs(0);
     if (recorderState.isRecording) {
       await recorder.stop().catch(() => undefined);
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
@@ -464,6 +497,10 @@ export function Tasmi3Panel({
     setPlayingId(null);
     onExit();
   }
+
+  // The button and the clock follow the panel's own phase, so a recorder that
+  // is slow to stop can never leave the screen saying it is still recording.
+  const recordingActive = phase !== 'idle';
 
   if (!visible) {
     return null;
@@ -508,37 +545,33 @@ export function Tasmi3Panel({
             style={[
               styles.recordRing,
               {
-                borderColor: recorderState.isRecording
-                  ? 'rgba(198,40,40,0.32)'
-                  : 'rgba(201,151,60,0.38)',
+                borderColor: recordingActive ? 'rgba(198,40,40,0.32)' : 'rgba(201,151,60,0.38)',
               },
             ]}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={recorderState.isRecording ? 'إيقاف التسميع' : 'بدء التسميع'}
-              disabled={busy}
-              onPress={() => void (recorderState.isRecording ? stopRecording() : startRecording())}
+              accessibilityLabel={recordingActive ? 'إيقاف التسميع' : 'بدء التسميع'}
+              disabled={busy || phase === 'starting'}
+              onPress={() => void (recordingActive ? stopRecording() : startRecording())}
               style={({ pressed }) => [
                 styles.recordButton,
-                { backgroundColor: recorderState.isRecording ? '#C62828' : colors.primary },
+                { backgroundColor: recordingActive ? '#C62828' : colors.primary },
                 pressed && styles.pressed,
                 busy && styles.disabled,
               ]}>
-              {busy ? (
+              {busy || phase === 'starting' ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
-                <Ionicons
-                  name={recorderState.isRecording ? 'stop' : 'mic'}
-                  size={30}
-                  color="#FFFFFF"
-                />
+                <Ionicons name={recordingActive ? 'stop' : 'mic'} size={30} color="#FFFFFF" />
               )}
             </Pressable>
           </View>
-          <Text style={[styles.timer, { color: recorderState.isRecording ? '#C62828' : colors.textSecondary }]}>
-            {recorderState.isRecording
-              ? formatRecordingDuration(recorderState.durationMillis)
-              : 'اضغط لبدء التسميع'}
+          <Text style={[styles.timer, { color: recordingActive ? '#C62828' : colors.textSecondary }]}>
+            {phase === 'starting'
+              ? 'بيجهز…'
+              : phase === 'idle'
+                ? 'اضغط لبدء التسميع'
+                : formatRecordingDuration(elapsedMs)}
           </Text>
 
           {checkState !== 'idle' && (
@@ -691,14 +724,14 @@ export function Tasmi3Panel({
             pressed && styles.pressed,
           ]}>
           <Ionicons
-            name={recorderState.isRecording ? 'stop' : expanded ? 'chevron-down' : 'mic'}
+            name={recordingActive ? 'stop' : expanded ? 'chevron-down' : 'mic'}
             size={22}
             color={colors.onPrimary}
           />
-          {!expanded && !recorderState.isRecording && (
+          {!expanded && !recordingActive && (
             <Text style={[styles.floatingLabel, { color: colors.onPrimary }]}>تسميع</Text>
           )}
-          {recorderState.isRecording && <View style={styles.recordingDot} />}
+          {recordingActive && <View style={styles.recordingDot} />}
         </Pressable>
       )}
     </Animated.View>
