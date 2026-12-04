@@ -584,6 +584,7 @@ const PageSlot = memo(function PageSlot({
         topicBands={topicBands}
         hiddenAyahIds={hiddenAyahIds}
         tasmi3Marks={tasmi3Marks}
+        tasmi3WordStates={tasmi3WordStates}
         activeAyahId={activeAyahId}
         activeWordId={activeWordId}
         recitationFocus={recitationFocus}
