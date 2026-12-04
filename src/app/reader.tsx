@@ -2099,9 +2099,10 @@ export default function ReaderScreen() {
             <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
           </View>
           <Text style={[styles.navPageSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
-            {live.snapshot.listening
-              ? recitationStatusLine(live.snapshot)
-              : `صفحة ${toArabicDigits(activePageNumber ?? 1)} · الجزء ${toArabicDigits(page?.juzNumber ?? 1)}`}
+            {live.notice ??
+              (live.snapshot.listening
+                ? recitationStatusLine(live.snapshot)
+                : `صفحة ${toArabicDigits(activePageNumber ?? 1)} · الجزء ${toArabicDigits(page?.juzNumber ?? 1)}`)}
           </Text>
         </Pressable>
         </StaggerIn>
@@ -2299,6 +2300,9 @@ export default function ReaderScreen() {
         <Text accessibilityRole="alert" style={styles.error}>{displayPreferencesError}</Text>
       )}
       {highlightError && <Text accessibilityRole="alert" style={styles.error}>{highlightError}</Text>}
+      {live.notice && (
+        <Text accessibilityRole="alert" style={styles.error}>{live.notice}</Text>
+      )}
       {visibleAudioError && (
         <Text accessibilityRole="alert" style={styles.error}>{visibleAudioError}</Text>
       )}

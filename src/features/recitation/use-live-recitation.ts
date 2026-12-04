@@ -69,6 +69,11 @@ export type PermissionState = 'unknown' | 'granted' | 'denied';
 
 export type LiveRecitation = {
   snapshot: RecitationSnapshot;
+  /**
+   * A line the screen must show: why the session did not start, or why nothing
+   * is being heard. Null when there is nothing to say.
+   */
+  notice: string | null;
   /** Word states for the page: `[surah, ayah, position, wrong]`. */
   states: Array<[number, number, number, number]>;
   diagnostics: StreamDiagnostics;
@@ -93,6 +98,7 @@ export function useLiveRecitation(): LiveRecitation {
   const [diagnostics, setDiagnostics] = useState<StreamDiagnostics>(EMPTY_DIAGNOSTICS);
   const [permission, setPermission] = useState<PermissionState>('unknown');
   const [preparing, setPreparing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [states, setStates] = useState<Array<[number, number, number, number]>>([]);
   const marksRef = useRef<WordMark[]>([]);
 
@@ -161,9 +167,17 @@ export function useLiveRecitation(): LiveRecitation {
   }, [stream]);
 
   const start = useCallback(async () => {
-    const asked = await requestRecordingPermissionsAsync();
-    setPermission(asked.granted ? 'granted' : 'denied');
-    if (!asked.granted) return;
+    setNotice(null);
+    // Asked only when it is not already granted: a permission that was refused
+    // for good is not offered again, and the screen has to say so instead of
+    // starting a session that can only ever hear silence.
+    const current = await getRecordingPermissionsAsync();
+    const granted = current.granted ? current : await requestRecordingPermissionsAsync();
+    setPermission(granted.granted ? 'granted' : 'denied');
+    if (!granted.granted) {
+      setNotice('إذن المايك ممنوع، افتح إعدادات الموبايل واسمح للمايك');
+      return;
+    }
 
     setPreparing(true);
     try {
@@ -205,6 +219,7 @@ export function useLiveRecitation(): LiveRecitation {
 
   return {
     snapshot,
+    notice,
     states,
     diagnostics,
     isStreaming,

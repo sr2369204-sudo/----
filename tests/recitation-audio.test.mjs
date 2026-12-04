@@ -125,6 +125,22 @@ test('a noisy room does not become speech', () => {
   assert.equal(phrases.length, 0);
 });
 
+test('a refused microphone is silence, and silence is never sent', () => {
+  // What Android actually delivers with the permission denied: buffers, all
+  // zeros, arriving at the normal rate.
+  const cutter = new PhraseCutter({ sampleRate: RATE });
+  const silent = new Int16Array(RATE * 12);
+  const phrases = feed(cutter, silent);
+  assert.deepEqual(phrases, []);
+  // The same for a stream that is only the room, at the level measured on a
+  // real phone recording (0.002 of full scale).
+  const room = new Int16Array(RATE * 12);
+  for (let i = 0; i < room.length; i += 1) {
+    room[i] = Math.round((Math.random() - 0.5) * 130);
+  }
+  assert.deepEqual(feed(new PhraseCutter({ sampleRate: RATE }), room), []);
+});
+
 test('float samples are converted without clipping over', () => {
   const floats = new Float32Array([0, 1, -1, 0.5, 2, -2]);
   const samples = fromFloat32(floats.buffer);

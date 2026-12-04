@@ -50,6 +50,12 @@ export default function RecitationTestScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={[styles.title, { color: colors.text }]}>اختبار التسميع المباشر</Text>
+        {live.notice ? (
+          <View style={[styles.notice, { borderColor: colors.accent, backgroundColor: colors.backgroundSelected }]}>
+            <Ionicons name="alert-circle" size={18} color={colors.accent} />
+            <Text style={[styles.noticeText, { color: colors.text }]}>{live.notice}</Text>
+          </View>
+        ) : null}
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           الشاشة دي بتوريك اللي المايك بيوصله فعلاً. صوّرها وابعت الصورة لو حصل خطأ.
         </Text>
@@ -130,6 +136,15 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row-reverse', justifyContent: 'space-between', gap: Spacing.three },
   label: { fontSize: TypeScale.label, writingDirection: 'rtl' },
   value: { fontSize: TypeScale.label, fontWeight: '600', writingDirection: 'ltr', flexShrink: 1 },
+  notice: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    padding: Spacing.three,
+  },
+  noticeText: { flex: 1, fontSize: TypeScale.body, textAlign: 'right', lineHeight: 22 },
   transcript: { fontSize: TypeScale.body, textAlign: 'right', writingDirection: 'rtl', lineHeight: 26 },
   buttons: { flexDirection: 'row-reverse', gap: Spacing.two, marginTop: Spacing.two },
   button: {

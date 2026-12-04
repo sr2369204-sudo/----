@@ -32,6 +32,18 @@ export type PhraseCutterOptions = {
   speechRatio: number;
   /** Level below which nothing is speech, however quiet the room. */
   absoluteFloor: number;
+  /**
+   * A phrase whose average level is below this is silence, and silence is never
+   * sent anywhere.
+   *
+   * Measured on real recordings: a phone held at arm's length reads about 0.013
+   * of full scale while he recites, and 0.002 in the room. This sits between
+   * them, high enough that a silent stream can never reach the recogniser and
+   * low enough that a quiet reciter still does.
+   */
+  minPhraseLevel: number;
+  /** And a phrase with no sample above this is silence too. */
+  minPhrasePeak: number;
 };
 
 export const DEFAULT_PHRASE_OPTIONS: PhraseCutterOptions = {
@@ -46,6 +58,8 @@ export const DEFAULT_PHRASE_OPTIONS: PhraseCutterOptions = {
   // 0.002 of full scale, about -54 dBFS: below a quiet room and above the noise
   // floor of a phone recording.
   absoluteFloor: 0.002,
+  minPhraseLevel: 0.006,
+  minPhrasePeak: 0.012,
 };
 
 export type Phrase = {
@@ -194,6 +208,18 @@ export class PhraseCutter {
     this.speechSamples = 0;
     this.phraseStart = end;
     if (speechMs < this.options.minSpeechMs || samples.length === 0) return null;
+    // The last gate before the recogniser: a stream of silence must never
+    // become a transcript. A refused microphone permission still delivers
+    // buffers, and they are all zeros - sending them produced phrases, a round
+    // trip and a verdict out of nothing at all.
+    const phraseLevel = level(samples, 0, samples.length);
+    if (phraseLevel < this.options.minPhraseLevel) return null;
+    let peak = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      const value = Math.abs(samples[i]) / 32768;
+      if (value > peak) peak = value;
+    }
+    if (peak < this.options.minPhrasePeak) return null;
     return {
       samples,
       sampleRate: this.options.sampleRate,
