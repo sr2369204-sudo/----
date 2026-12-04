@@ -76,6 +76,13 @@ export type Phrase = {
   sampleRate: number;
   /** Length in seconds. */
   duration: number;
+  /**
+   * How many samples the phrase was before the silence around it was cut.
+   *
+   * The live socket sends the microphone as it arrives, untrimmed, so this is
+   * how far back from the end of the stream the phrase reaches.
+   */
+  rawSamples?: number;
 };
 
 function level(samples: Int16Array, from: number, to: number): number {
@@ -254,6 +261,7 @@ export class PhraseCutter {
       samples: trimmed,
       sampleRate: this.options.sampleRate,
       duration: trimmed.length / this.options.sampleRate,
+      rawSamples: samples.length,
     };
   }
 

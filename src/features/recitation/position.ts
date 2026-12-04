@@ -24,13 +24,7 @@
  *    jump, or the lock was wrong - so the search starts again from the words
  *    heard since.
  */
-import {
-  alignChunk,
-  alignRecitation,
-  normalizeWord,
-  type AlignedWord,
-  type ExpectedWord,
-} from './align.ts';
+import { alignChunk, alignRecitation, normalizeWord, skeletonWord, type AlignedWord, type ExpectedWord } from './align.ts';
 import { type RecitationCorpus } from './corpus.ts';
 
 export type RecitationPosition = {
@@ -133,7 +127,7 @@ export function buildTrigramIndex(
   const { words } = corpus;
   const index: TrigramIndex = new Map();
   for (let i = 0; i + 2 < words.length; i += 1) {
-    const key = `${words[i]} ${words[i + 1]} ${words[i + 2]}`;
+    const key = `${skeletonWord(words[i])} ${skeletonWord(words[i + 1])} ${skeletonWord(words[i + 2])}`;
     const list = index.get(key);
     if (list) list.push(i);
     else index.set(key, [i]);
@@ -200,16 +194,32 @@ function scoreAt(
   const expected = expectedSlice(corpus, from, to);
   const alignment = alignRecitation(expected, heard);
   let matched = 0;
+  let first = -1;
   let last = -1;
   alignment.words.forEach((word, index) => {
-    if (word.status === 'ok' || word.status === 'close') matched += 1;
-    if (word.status !== 'missing') last = index;
+    if (word.status === 'ok' || word.status === 'close') {
+      matched += 1;
+      if (first < 0) first = index;
+      last = index;
+    } else if (word.status !== 'missing' && last >= 0) {
+      last = index;
+    }
   });
+  // Words of the page that fall between his first and last word and were never
+  // heard count against the score: a tight window otherwise lets a phrase skip
+  // them for free and score a perfect one where it does not belong.
+  let insideGaps = 0;
+  if (first >= 0) {
+    for (let index = first; index <= last; index += 1) {
+      if (alignment.words[index].status === 'missing') insideGaps += 1;
+    }
+  }
+  const span = matched + insideGaps;
   return {
     start,
     cursor: last < 0 ? from : from + last + 1,
     matched,
-    score: heard.length === 0 ? 0 : matched / heard.length,
+    score: span === 0 || heard.length === 0 ? 0 : matched / Math.max(heard.length, span),
     marks: alignment.words,
   };
 }
@@ -222,7 +232,9 @@ function candidateStarts(
 ): number[] {
   const hits = new Map<number, number>();
   for (let i = 0; i + 2 < heard.length; i += 1) {
-    const list = index.get(`${heard[i]} ${heard[i + 1]} ${heard[i + 2]}`);
+    const list = index.get(
+      `${skeletonWord(heard[i])} ${skeletonWord(heard[i + 1])} ${skeletonWord(heard[i + 2])}`,
+    );
     if (!list) continue;
     for (const at of list) {
       const start = at - i;

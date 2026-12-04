@@ -19,6 +19,7 @@ import { getBundledAyahText, getSurahAyahCount } from '@/features/offline-data';
 
 import { buildCorpus, type RecitationCorpus } from './corpus';
 import { marksFromUpdate, mergeMarks, statesFrom, type WordMark } from './paint';
+import { LiveTranscriber } from './live';
 import { RecitationRecogniser } from './recogniser';
 import { RecitationSession, type RecitationSnapshot } from './session';
 
@@ -128,6 +129,10 @@ export function useLiveRecitation(): LiveRecitation {
     first: [] as number[],
   });
   const recogniser = useMemo(() => new RecitationRecogniser(), []);
+  // The live socket: the microphone goes to the Worker while he recites, so the
+  // wait after he pauses is only the model. If it cannot be opened the session
+  // falls back to one request per phrase.
+  const live = useRef<LiveTranscriber | null>(null);
 
   const onBuffer = useCallback((buffer: { data: ArrayBuffer; sampleRate: number; channels: number }) => {
     const session = sessionRef.current;
@@ -218,9 +223,13 @@ export function useLiveRecitation(): LiveRecitation {
       }
       marksRef.current = [];
       setStates([]);
+      if (!live.current) live.current = new LiveTranscriber();
+      const streamed = live.current;
+      streamed.connect();
       const session = new RecitationSession({
         corpus: corpusRef.current,
         recogniser,
+        stream: streamed,
         onUpdate: setSnapshot,
         onJudged: (update) => {
           marksRef.current = mergeMarks(marksRef.current, marksFromUpdate(update));
@@ -244,6 +253,8 @@ export function useLiveRecitation(): LiveRecitation {
     stream.stop();
     sessionRef.current?.stop();
     sessionRef.current = null;
+    live.current?.close();
+    live.current = null;
     // The page goes back to how it draws itself: no colour is left behind.
     marksRef.current = [];
     setStates([]);

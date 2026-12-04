@@ -79,6 +79,23 @@ export function normalizeWord(value: string): string {
     .replace(NON_LETTERS, '');
 }
 
+/**
+ * A word with every alef taken out, for looking words up rather than judging
+ * them.
+ *
+ * The Uthmani text writes the alef of العالمين as a small high mark, which
+ * normalization drops, while the recogniser writes it as a full alef. The two
+ * therefore differ by one letter for every word like it - العالمين against
+ * العلمين - and a phrase containing one could never be found in the index at
+ * all. Measured on his phone: "الحمد لله رب العالمين", recited correctly, was
+ * placed nowhere. Dropping the alef from both sides makes the lookup agree;
+ * judging a word still uses the full comparison, where that difference is
+ * already a "close" word and never a mistake.
+ */
+export function skeletonWord(value: string): string {
+  return normalizeWord(value).replace(/[\u0627\u0671]/g, '');
+}
+
 /** Splits a recogniser transcript into bare words, dropping empty fragments. */
 export function splitTranscript(text: string): string[] {
   return text

@@ -28,6 +28,7 @@ import {
   type PositionUpdate,
   type RecitationPosition,
 } from './position.ts';
+import type { LiveTranscriber } from './live.ts';
 import type { RecitationRecogniser, TranscriptionResult } from './recogniser.ts';
 
 /**
@@ -104,9 +105,36 @@ const EMPTY: RecitationSnapshot = {
   timing: EMPTY_TIMING,
 };
 
+/**
+ * What may be shown as a verdict, from what the tracker knows.
+ *
+ * A verdict is only shown when the position is known. While it is still being
+ * found there is nothing to compare him against, and a correct ayah came back
+ * as four differences - the one thing he asked never to see. When the position
+ * is doubtful only the words that did match are painted: green on a word he
+ * really said is not a claim about anything else.
+ */
+export function gateVerdicts(update: PositionUpdate): PositionUpdate {
+  if (update.status === 'following') return update;
+  return {
+    ...update,
+    matched: 0,
+    heard: 0,
+    marks:
+      update.status === 'uncertain'
+        ? update.marks.filter((word) => word.status === 'ok' || word.status === 'close')
+        : [],
+  };
+}
+
 export type RecitationSessionOptions = {
   corpus: RecitationCorpus;
   recogniser: Pick<RecitationRecogniser, 'transcribe'>;
+  /**
+   * The live socket, when there is one. The microphone goes out while he
+   * recites, so the wait after he pauses is only the model.
+   */
+  stream?: LiveTranscriber;
   onUpdate?: (snapshot: RecitationSnapshot) => void;
   /** Called with each judged phrase, for painting the page. */
   onJudged?: (update: PositionUpdate) => void;
@@ -120,6 +148,7 @@ export class RecitationSession {
   private sampleRate: number;
   private readonly tracker: PositionTracker;
   private readonly recogniser: Pick<RecitationRecogniser, 'transcribe'>;
+  private readonly stream?: LiveTranscriber;
   private readonly onUpdate?: (snapshot: RecitationSnapshot) => void;
   private readonly onJudged?: (update: PositionUpdate) => void;
   private queue: Phrase[] = [];
@@ -134,6 +163,7 @@ export class RecitationSession {
     this.cutter = new PhraseCutter(this.cutterOptions);
     this.tracker = createPositionTracker(options.corpus, options.position);
     this.recogniser = options.recogniser;
+    this.stream = options.stream;
     this.onUpdate = options.onUpdate;
     this.onJudged = options.onJudged;
   }
@@ -167,6 +197,7 @@ export class RecitationSession {
     if (!rate || rate === this.sampleRate) return;
     this.sampleRate = rate;
     this.cutter = new PhraseCutter({ ...this.cutterOptions, sampleRate: rate });
+    this.stream?.setSampleRate(rate);
   }
 
   start(): void {
@@ -200,6 +231,9 @@ export class RecitationSession {
 
   pushSamples(samples: Int16Array): void {
     if (!this.snapshot.listening) return;
+    // Sent before the cut, so the phrase's last sample is already on its way
+    // to the Worker when the phrase closes.
+    this.stream?.send(samples);
     const phrases = this.cutter.push(samples);
     this.snapshot = {
       ...this.snapshot,
@@ -237,7 +271,7 @@ export class RecitationSession {
         const closedAt = this.closedAt.shift() ?? Date.now();
         this.snapshot = { ...this.snapshot, working: true };
         this.publish();
-        const result = await this.recogniser.transcribe(phrase);
+        const result = await this.transcribe(phrase);
         this.apply(result, closedAt);
       }
     } finally {
@@ -245,6 +279,22 @@ export class RecitationSession {
       this.snapshot = { ...this.snapshot, working: false };
       this.publish();
     }
+  }
+
+  /**
+   * The phrase's words: from the live socket when it is up, otherwise the one
+   * request per phrase that always works.
+   */
+  private async transcribe(phrase: Phrase): Promise<TranscriptionResult> {
+    const stream = this.stream;
+    if (stream?.ready) {
+      const live = await stream.transcribeLast(phrase.rawSamples ?? phrase.samples.length);
+      if (live.ok) return live;
+      // A socket that went away mid-session is not a reason to lose the phrase.
+      if (live.reason !== 'busy') return this.recogniser.transcribe(phrase);
+      return live;
+    }
+    return this.recogniser.transcribe(phrase);
   }
 
   private apply(result: TranscriptionResult, closedAt: number): void {
@@ -259,8 +309,14 @@ export class RecitationSession {
       return;
     }
     const matchBegan = Date.now();
-    const update = this.tracker.feed(result.words);
+    const raw = this.tracker.feed(result.words);
     const matchMs = Date.now() - matchBegan;
+    // A verdict is only shown when the position is known. While it is still
+    // being found there is nothing to compare him against, and a correct ayah
+    // came back as four differences - the one thing he asked never to see.
+    // When the position is doubtful only the words that did match are painted:
+    // green on a word he really said is not a claim about anything else.
+    const update = gateVerdicts(raw);
     // The pause that ended the phrase is already spent by the time it closes.
     const closeMs = this.cutter.lastClosePauseMs;
     this.snapshot = {
