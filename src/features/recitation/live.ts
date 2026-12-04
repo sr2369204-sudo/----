@@ -30,6 +30,8 @@ type Waiter = {
   resolve: (result: TranscriptionResult) => void;
   timer: ReturnType<typeof setTimeout>;
   began: number;
+  /** How many samples the phrase was, so a short answer can be refused. */
+  requested: number;
 };
 
 export class LiveTranscriber {
@@ -113,7 +115,7 @@ export class LiveTranscriber {
         this.waiters.delete(id);
         resolve({ ok: false, reason: 'network', detail: 'timed out' });
       }, this.options.timeoutMs);
-      this.waiters.set(id, { resolve, timer, began });
+      this.waiters.set(id, { resolve, timer, began, requested: Math.max(0, Math.round(samples)) });
       this.post({ type: 'end', id, samples: Math.max(0, Math.round(samples)) });
     });
   }
@@ -140,7 +142,7 @@ export class LiveTranscriber {
 
   private receive(data: unknown): void {
     if (typeof data !== 'string') return;
-    let message: { type?: string; id?: number; text?: string; error?: string | null };
+    let message: { type?: string; id?: number; text?: string; error?: string | null; samples?: number };
     try {
       message = JSON.parse(data);
     } catch {
@@ -154,6 +156,15 @@ export class LiveTranscriber {
     this.waiters.delete(id);
     clearTimeout(waiter.timer);
     const ms = Date.now() - waiter.began;
+    // A phrase longer than the audio that reached the Worker is a phrase it
+    // only heard part of. Its transcript would be missing the end, and a
+    // missing end reads as a mistake on the page; the caller falls back to
+    // sending the whole phrase instead.
+    const got = typeof message.samples === 'number' ? message.samples : waiter.requested;
+    if (got < waiter.requested * 0.9) {
+      waiter.resolve({ ok: false, reason: 'network', detail: 'stream was behind' });
+      return;
+    }
     if (message.error) {
       const reason = message.error === 'daily allowance reached' ? 'busy' : 'rejected';
       waiter.resolve({ ok: false, reason, detail: message.error });
