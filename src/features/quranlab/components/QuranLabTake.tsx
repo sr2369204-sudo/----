@@ -7,6 +7,7 @@ import { toArabicNumberString } from '@/features/reader/services/mushaf-page-mar
 import { useTheme } from '@/hooks/use-theme';
 
 import { analyzeTake, type EngineInput } from '../feedback/engine';
+import { joinAyahUnits, joinedWordIndices, referenceWordCount } from '../feedback/multi-ayah';
 import { estimateWordProgress, estimateWordProgressFromCount } from '../feedback/progress';
 import {
   cancelQuranLabTake,
@@ -23,7 +24,10 @@ import {
 
 type Props = {
   scope: RecitationScope;
+  /** The words of every ayah in the scope, in order, joined into one list. */
   ayahWords: string[] | null;
+  /** How many words each ayah of the scope has, in order, for the join rule. */
+  ayahWordCounts: number[] | null;
   onHide: () => void;
   onReveal: () => void;
   /**
@@ -87,12 +91,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /**
- * The model listens to one ayah; after the take, the calibrated engine reads
- * the whole-take heads and marks the corresponding Quran words.
+ * The model listens to one ayah, or to a run of ayat read in turn; after the
+ * take, the calibrated engine reads the whole-take heads and marks the
+ * corresponding Quran words across the whole scope.
  */
 export function QuranLabTake({
   scope,
   ayahWords,
+  ayahWordCounts,
   onHide,
   onReveal,
   onProgress,
@@ -115,8 +121,11 @@ export function QuranLabTake({
   });
   const wordCount = ayahWords?.length ?? 0;
   const range = scopeRange(scope);
-  const singleAyah = !!range && range.from === range.to;
-  const canAnalyze = singleAyah && wordCount > 0;
+  const multiple = !!range && range.from !== range.to;
+  const canAnalyze = !!range && wordCount > 0;
+  // The words at the join of two ayat: no flag shows inside the last word of any
+  // ayah but the last, since a joined reading changes it (the engine docs).
+  const joinedWords = new Set(joinedWordIndices(ayahWordCounts ?? []));
 
   useEffect(() => {
     const offChunks = observeQuranLabChunks((chunk) => {
@@ -152,7 +161,8 @@ export function QuranLabTake({
   async function buildInput(
     result: QuranLabTakeResult,
     surah: number,
-    ayah: number,
+    fromAyah: number,
+    toAyah: number,
   ): Promise<{ input: EngineInput | null; error: string | null }> {
     const requiredHeads = ['log_probs', 'inter1_log_probs', 'timing_log_probs'];
     if (requiredHeads.some((name) => !result.heads[name])) {
@@ -162,13 +172,19 @@ export function QuranLabTake({
     if (!calibration) {
       return { input: null, error: 'معايرة النموذج غير متاحة؛ لم نعرض حكمًا على التلاوة.' };
     }
-    const units = await quranLabReferenceUnits(surah, ayah);
-    if (!units?.length) {
-      return { input: null, error: 'مرجع الآية غير متاح؛ لم نعرض حكمًا على التلاوة.' };
+    // The reference of each ayah of the scope, in turn, joined into the one
+    // sequence the engine reads (the engine docs' "Limits").
+    const unitsByAyah: number[][] = [];
+    for (let ayah = fromAyah; ayah <= toAyah; ayah += 1) {
+      const units = await quranLabReferenceUnits(surah, ayah);
+      if (!units?.length) {
+        return { input: null, error: 'مرجع الآيات غير متاح؛ لم نعرض حكمًا على التلاوة.' };
+      }
+      unitsByAyah.push(units);
     }
-    const referenceWordCount = units.filter((unit) => unit === 1).length + 1;
-    if (!ayahWords || ayahWords.length !== referenceWordCount) {
-      return { input: null, error: 'تعذّر مطابقة كلمات الآية بمرجع النموذج؛ لم نعرض حكمًا.' };
+    const units = joinAyahUnits(unitsByAyah);
+    if (!ayahWords || ayahWords.length !== referenceWordCount(units)) {
+      return { input: null, error: 'تعذّر مطابقة كلمات المقطع بمرجع النموذج؛ لم نعرض حكمًا.' };
     }
     return {
       input: {
@@ -188,9 +204,9 @@ export function QuranLabTake({
   async function start(): Promise<void> {
     if (!canAnalyze) {
       setNote(
-        singleAyah
-          ? 'نص الآية غير متاح للمقارنة الآن.'
-          : 'اختر آية واحدة لبدء الاستماع والتحليل.',
+        range
+          ? 'نص المقطع غير متاح للمقارنة الآن.'
+          : 'اختر آية أو مقطعًا من الآيات لبدء الاستماع والتحليل.',
       );
       return;
     }
@@ -238,18 +254,18 @@ export function QuranLabTake({
     // What was heard is shown whether or not the engine can run.
     setHeard(result.text.trim() ? result.text.trim() : null);
 
-    if (!range || range.from !== range.to || !ayahWords) {
+    if (!range || !ayahWords) {
       setBusy(false);
-      setNote('لم تتوفر آية واحدة ونصّها للمقارنة؛ لم نعرض حكمًا على التلاوة.');
+      setNote('لم يتوفر نص المقطع للمقارنة؛ لم نعرض حكمًا على التلاوة.');
       return;
     }
     const built = await withTimeout(
-      buildInput(result, range.surah, range.from),
+      buildInput(result, range.surah, range.from, range.to),
       ANALYSIS_TIMEOUT_MS,
     );
     if (!built) {
       setBusy(false);
-      setNote('تأخّر تجهيز مرجع الآية؛ لم نعرض حكمًا على التلاوة.');
+      setNote('تأخّر تجهيز مرجع المقطع؛ لم نعرض حكمًا على التلاوة.');
       return;
     }
     const { input, error } = built;
@@ -265,7 +281,7 @@ export function QuranLabTake({
         feedback.words.length !== ayahWords.length ||
         ayahWords.some((_, index) => !byIndex.has(index))
       ) {
-        setNote('تعذّر مطابقة نتيجة التحليل بكلمات الآية؛ لم نعرض حكمًا.');
+        setNote('تعذّر مطابقة نتيجة التحليل بكلمات المقطع؛ لم نعرض حكمًا.');
         return;
       }
 
@@ -276,13 +292,15 @@ export function QuranLabTake({
         reasonsByWord.set(index, reasons);
       };
       for (const word of feedback.words) {
-        if (word.flagged.strict) {
+        // The last word of a joined ayah changes there (a correct reading): no
+        // flag shows inside it (the engine docs' "Limits").
+        if (word.flagged.strict && !joinedWords.has(word.index)) {
           addReason(word.index, 'احتمال اختلاف في الكلمة');
         }
       }
       for (const site of feedback.sites) {
         const siteClass = site.flaggedSiteClass.strict;
-        if (siteClass) {
+        if (siteClass && !joinedWords.has(site.word)) {
           addReason(site.word, classLabel(siteClass));
         }
       }
@@ -296,7 +314,7 @@ export function QuranLabTake({
       setNote(
         flaggedCount > 0
           ? `اكتمل التحليل؛ رُصدت مواضع محتملة للاختلاف في ${flaggedCount} كلمة.`
-          : 'اكتمل التحليل؛ لم يرصد المحرك اختلافًا في كلمات الآية.',
+          : `اكتمل التحليل؛ لم يرصد المحرك اختلافًا في كلمات ${multiple ? 'المقطع' : 'الآية'}.`,
       );
     } catch {
       setNote('تعذّر تشغيل التحليل؛ لم نعرض حكمًا على التلاوة.');
@@ -353,14 +371,14 @@ export function QuranLabTake({
         {running ? 'جارٍ الاستماع…' : 'اضغط لبدء التسميع'}
       </Text>
 
-      {!singleAyah && (
+      {multiple && (
         <Text style={[styles.note, { color: colors.textSecondary }]}>
-          للمقارنة، اختر آية واحدة واقرأها من بدايتها إلى نهايتها.
+          اقرأ المقطع كاملًا واقف عند نهاية كل آية؛ لا تُرصد مواضع داخل آخر كلمة من آية موصولة بما بعدها.
         </Text>
       )}
-      {singleAyah && !ayahWords?.length && (
+      {!ayahWords?.length && (
         <Text style={[styles.note, { color: colors.textSecondary }]}>
-          نص الآية غير متاح حاليًا، لذلك لن يبدأ التحليل.
+          نص المقطع غير متاح حاليًا، لذلك لن يبدأ التحليل.
         </Text>
       )}
       {running && (
@@ -379,7 +397,7 @@ export function QuranLabTake({
       {wordResults && (
         <View style={[styles.results, { backgroundColor: colors.backgroundSelected }]}>
           <Text style={[styles.heardLabel, { color: colors.textSecondary }]}>
-            كلمات الآية حسب نتيجة التحليل
+            {multiple ? 'كلمات المقطع حسب نتيجة التحليل' : 'كلمات الآية حسب نتيجة التحليل'}
           </Text>
           <View style={styles.wordList}>
             {wordResults.map((word, index) => (

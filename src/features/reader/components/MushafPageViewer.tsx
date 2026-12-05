@@ -87,12 +87,12 @@ type Props = {
    */
   recitationFocus?: boolean;
   /**
-   * While memorisation listening runs, the words of one ayah are uncovered up to
-   * the place the reader has reached in the text. The count follows the sound
+   * While memorisation listening runs, the words of the scope are uncovered up
+   * to the place the reader has reached in the text. The count follows the sound
    * only — never right or wrong — and the rest of the page stays hidden around
    * it, so the words appear one by one as they are read.
    */
-  tasmi3Reveal?: { ayahId: string; upTo: number } | null;
+  tasmi3Reveal?: { ayahId: string; upTo: number }[] | null;
   onWordPress: (
     surahNumber: number,
     ayahNumber: number,
@@ -1253,28 +1253,31 @@ function setTasmi3Hidden(ids) {
 window.setTasmi3Hidden = setTasmi3Hidden;
 
 /**
- * Uncovers the words of one ayah up to the place the reader has reached, while
+ * Uncovers the words of the scope up to the place the reader has reached, while
  * the memorisation page hides everything else. The count is the reader's place
  * in the text as the model heard it — it says nothing about right or wrong, so
  * no judgement is shown here.
  */
 let tasmi3Reveal = null;
 
-function setTasmi3Reveal(reveal) {
-  tasmi3Reveal = reveal && typeof reveal.ayahId === "string" ? reveal : null;
+function setTasmi3Reveal(reveals) {
+  tasmi3Reveal = Array.isArray(reveals) ? reveals : null;
   document.querySelectorAll(".word.tasmi3-revealed").forEach((element) => {
     element.classList.remove("tasmi3-revealed");
   });
   if (!tasmi3Reveal) return;
-  const upTo = Number.isFinite(tasmi3Reveal.upTo) ? Math.max(0, Math.floor(tasmi3Reveal.upTo)) : 0;
-  if (upTo < 1) return;
-  const parts = String(tasmi3Reveal.ayahId).split("-");
-  if (parts.length < 3) return;
-  const words = document.querySelectorAll(
-    '.word[data-surah="' + parts[1] + '"][data-ayah="' + parts[2] + '"]',
-  );
-  for (let index = 0; index < words.length && index < upTo; index++) {
-    words[index].classList.add("tasmi3-revealed");
+  for (const reveal of tasmi3Reveal) {
+    if (!reveal || typeof reveal.ayahId !== "string") continue;
+    const upTo = Number.isFinite(reveal.upTo) ? Math.max(0, Math.floor(reveal.upTo)) : 0;
+    if (upTo < 1) continue;
+    const parts = String(reveal.ayahId).split("-");
+    if (parts.length < 3) continue;
+    const words = document.querySelectorAll(
+      '.word[data-surah="' + parts[1] + '"][data-ayah="' + parts[2] + '"]',
+    );
+    for (let index = 0; index < words.length && index < upTo; index++) {
+      words[index].classList.add("tasmi3-revealed");
+    }
   }
 }
 window.setTasmi3Reveal = setTasmi3Reveal;

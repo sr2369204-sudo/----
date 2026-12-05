@@ -52,8 +52,8 @@ export type SwipePageViewerProps = {
   activeWordId: string | null;
   /** True while a recitation is running: only its frame is drawn. */
   recitationFocus: boolean;
-  /** Words of one ayah uncovered up to the reader's place during memorisation. */
-  tasmi3Reveal?: { ayahId: string; upTo: number } | null;
+  /** Words of the ayat uncovered up to the reader's place during memorisation. */
+  tasmi3Reveal?: { ayahId: string; upTo: number }[] | null;
   onWordPress: (
     surahNumber: number,
     ayahNumber: number,
@@ -469,8 +469,8 @@ type PageSlotProps = {
   activeWordId: string | null;
   /** True while a recitation is running: only its frame is drawn. */
   recitationFocus: boolean;
-  /** Words of one ayah uncovered up to the reader's place during memorisation. */
-  tasmi3Reveal: { ayahId: string; upTo: number } | null;
+  /** Words of the ayat uncovered up to the reader's place during memorisation. */
+  tasmi3Reveal: { ayahId: string; upTo: number }[] | null;
   isInteractive: boolean;
   onWordPress: (
     surahNumber: number,

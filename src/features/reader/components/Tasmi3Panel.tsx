@@ -48,6 +48,7 @@ type Props = {
   visible: boolean;
   scope: RecitationScope;
   ayahWords: string[] | null;
+  ayahWordCounts: number[] | null;
   /** Reports the word the reader has reached, so the page uncovers it live. */
   onProgress?: (word: number | null) => void;
   onHide: () => void;
@@ -55,7 +56,7 @@ type Props = {
   onExit: () => void;
 };
 
-export function Tasmi3Panel({ visible, scope, ayahWords, onProgress, onHide, onReveal, onExit }: Props) {
+export function Tasmi3Panel({ visible, scope, ayahWords, ayahWordCounts, onProgress, onHide, onReveal, onExit }: Props) {
   const colors = useTheme();
   const insets = useSafeAreaInsets();
   const database = useSQLiteContext();
@@ -439,6 +440,7 @@ export function Tasmi3Panel({ visible, scope, ayahWords, onProgress, onHide, onR
             <QuranLabTake
               scope={scope}
               ayahWords={ayahWords}
+              ayahWordCounts={ayahWordCounts}
               onHide={onHide}
               onReveal={onReveal}
               onProgress={onProgress}

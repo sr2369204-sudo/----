@@ -614,41 +614,74 @@ export default function ReaderScreen() {
   );
 
   const page = pageQuery.data?.page;
-  const quranLabSingleAyah = useMemo(() => {
-    if (tasmi3Session?.type === 'ayah') {
-      return { surahNumber: tasmi3Session.surahNumber, ayahNumber: tasmi3Session.ayahNumber };
-    }
-    if (
-      tasmi3Session?.type === 'ayahRange' &&
-      tasmi3Session.fromAyah === tasmi3Session.toAyah
-    ) {
-      return { surahNumber: tasmi3Session.surahNumber, ayahNumber: tasmi3Session.fromAyah };
-    }
-    return null;
-  }, [tasmi3Session]);
-  const quranLabAyahWords = quranLabSingleAyah
-    ? page?.ayahs
-        .find(
-          (ayah) =>
-            ayah.surahNumber === quranLabSingleAyah.surahNumber &&
-            ayah.ayahNumber === quranLabSingleAyah.ayahNumber,
-        )
-        ?.words.map((word) => word.textUthmani) ?? null
-    : null;
-
-  // While memorisation listening runs, the words of the single ayah appear one
-  // by one up to the place the reader has reached. The page itself stays hidden
-  // around them, and the whole ayah is uncovered for the review once listening
-  // stops, so nothing is shown here that is not a place in the text.
-  const tasmi3Reveal = useMemo(() => {
-    if (!quranLabSingleAyah || tasmi3Revealed || tasmi3Word === null) {
+  // The ayah range a memorisation take covers, resolved to the words of each
+  // ayah in order. A take may cover one ayah or a run of them read in turn; the
+  // words come from the page on screen, so when any ayah of the range is not on
+  // it the whole list is null and the comparison never starts.
+  const quranLabAyahs = useMemo(() => {
+    const range =
+      tasmi3Session?.type === 'ayah'
+        ? {
+            surahNumber: tasmi3Session.surahNumber,
+            fromAyah: tasmi3Session.ayahNumber,
+            toAyah: tasmi3Session.ayahNumber,
+          }
+        : tasmi3Session?.type === 'ayahRange'
+          ? {
+              surahNumber: tasmi3Session.surahNumber,
+              fromAyah: tasmi3Session.fromAyah,
+              toAyah: tasmi3Session.toAyah,
+            }
+          : null;
+    if (!range || !page) {
       return null;
     }
-    return {
-      ayahId: `ayah-${quranLabSingleAyah.surahNumber}-${quranLabSingleAyah.ayahNumber}`,
-      upTo: tasmi3Word,
-    };
-  }, [quranLabSingleAyah, tasmi3Revealed, tasmi3Word]);
+    const ayahs: { ayahNumber: number; words: string[] }[] = [];
+    for (let ayahNumber = range.fromAyah; ayahNumber <= range.toAyah; ayahNumber += 1) {
+      const ayah = page.ayahs.find(
+        (candidate) =>
+          candidate.surahNumber === range.surahNumber && candidate.ayahNumber === ayahNumber,
+      );
+      if (!ayah) {
+        return null;
+      }
+      ayahs.push({ ayahNumber, words: ayah.words.map((word) => word.textUthmani) });
+    }
+    return { surahNumber: range.surahNumber, ayahs };
+  }, [page, tasmi3Session]);
+  const quranLabAyahWords = quranLabAyahs
+    ? quranLabAyahs.ayahs.flatMap((ayah) => ayah.words)
+    : null;
+  const quranLabAyahWordCounts = quranLabAyahs
+    ? quranLabAyahs.ayahs.map((ayah) => ayah.words.length)
+    : null;
+
+  // While memorisation listening runs, the words of the scope appear one by one
+  // up to the place the reader has reached: every ayah passed so far is shown
+  // whole, and the current one up to the word reached. The page stays hidden
+  // around them, and the whole scope is uncovered for the review once listening
+  // stops, so nothing is shown here that is not a place in the text.
+  const tasmi3Reveal = useMemo(() => {
+    if (!quranLabAyahs || tasmi3Revealed || tasmi3Word === null) {
+      return null;
+    }
+    const reveals: { ayahId: string; upTo: number }[] = [];
+    let remaining = tasmi3Word;
+    for (const ayah of quranLabAyahs.ayahs) {
+      const upTo = Math.max(0, Math.min(ayah.words.length, remaining));
+      if (upTo > 0) {
+        reveals.push({
+          ayahId: `ayah-${quranLabAyahs.surahNumber}-${ayah.ayahNumber}`,
+          upTo,
+        });
+      }
+      remaining -= ayah.words.length;
+      if (remaining <= 0) {
+        break;
+      }
+    }
+    return reveals.length > 0 ? reveals : null;
+  }, [quranLabAyahs, tasmi3Revealed, tasmi3Word]);
 
   // The ayah the reciter is on right now. It drives the frame drawn around the
   // ayah on the page as well as the automatic page turn that keeps the reader
@@ -2542,6 +2575,7 @@ export default function ReaderScreen() {
           visible
           scope={tasmi3Session}
           ayahWords={quranLabAyahWords}
+          ayahWordCounts={quranLabAyahWordCounts}
           onProgress={setTasmi3Word}
           onHide={() => setTasmi3Revealed(false)}
           onReveal={() => setTasmi3Revealed(true)}
