@@ -179,6 +179,9 @@ export function useLiveRecitation(): LiveRecitation {
     // In the spike the audio goes to the engine in the WebView instead, and the
     // words come back from the phone.
     tilawaRef.current?.push(new Int16Array(buffer.data), rate);
+    // The spike's line is the engine page's own: its download progress, then the
+    // measured latency. The server readout must not overwrite it.
+    if (TILAWA_SPIKE) return;
     const now = Date.now();
     if (now - diagAtRef.current > 400) {
       diagAtRef.current = now;
