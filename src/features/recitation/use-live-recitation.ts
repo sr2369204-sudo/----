@@ -30,6 +30,7 @@ import {
 } from './model-assets';
 import { marksFromUpdate, mergeMarks, statesFrom, type WordMark } from './paint';
 import { RecitationSession, type RecitationSnapshot } from './session';
+import { toArabicDigits } from './status-line';
 import type { RecitationAnchor } from './position';
 
 export type PermissionState = 'unknown' | 'granted' | 'denied';
@@ -53,6 +54,8 @@ export type LiveRecitation = {
   /** The tap landed and the session is being set up: the button spins and
    * cannot be tapped again, and the line says what is happening. */
   starting: boolean;
+  /** What the engine is running on, for the readout at the start of a session. */
+  readout: string | null;
   /** Where the model files are: ready, missing, downloading or failed. */
   model: ModelProgress | null;
   start: () => Promise<void>;
@@ -87,6 +90,7 @@ export function useLiveRecitation(): LiveRecitation {
   const [permission, setPermission] = useState<PermissionState>('unknown');
   const [preparing, setPreparing] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [readout, setReadout] = useState<string | null>(null);
   /** Set before the first await, so a second tap in the same instant does nothing. */
   const startingRef = useRef(false);
   const [model, setModel] = useState<ModelProgress | null>(null);
@@ -213,6 +217,14 @@ export function useLiveRecitation(): LiveRecitation {
     try {
       if (!corpusRef.current) corpusRef.current = createCorpus();
       await engine.prepare();
+      // The one-time check the readout shows at the start of a session: what the
+      // session was actually created with, not what was asked for.
+      const runtime = engine.runtime;
+      setReadout(
+        runtime
+          ? `${toArabicDigits(runtime.threads)} خيوط · ${runtime.provider === 'nnapi' ? 'NNAPI' : 'CPU'}`
+          : null,
+      );
       // The model load can take a moment; a stop or a second start meanwhile
       // makes this session pointless, so it never begins.
       if (generationRef.current !== generation) return;
@@ -277,6 +289,7 @@ export function useLiveRecitation(): LiveRecitation {
     setStates([]);
     setSnapshot(EMPTY_SNAPSHOT);
     setRunning(false);
+    setReadout(null);
   }, [stream]);
 
   // A session nobody is reciting into ends itself: leaving the microphone open
@@ -305,6 +318,7 @@ export function useLiveRecitation(): LiveRecitation {
     permission,
     preparing,
     starting,
+    readout,
     model,
     start,
     stop,

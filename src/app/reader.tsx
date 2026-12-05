@@ -2124,7 +2124,7 @@ export default function ReaderScreen() {
             {live.starting
               ? 'بجهز المحرك…'
               : live.running
-                ? recitationStatusLine(live.snapshot, live.preparing)
+                ? recitationStatusLine(live.snapshot, live.preparing, live.readout)
                 : live.model?.phase === 'downloading'
                   ? live.model.line
                   : `صفحة ${toArabicDigits(activePageNumber ?? 1)} · الجزء ${toArabicDigits(page?.juzNumber ?? 1)}`}

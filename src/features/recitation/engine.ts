@@ -12,7 +12,12 @@
  * The phone holds no key and sends nothing anywhere.
  */
 import { createAsrSession, type AsrAssets, type AsrSession } from '@tilawi/quran-asr';
-import { createOnnxRunner, ENGINE_UNAVAILABLE, engineAvailable } from './onnx-runner.ts';
+import {
+  createOnnxRunner,
+  ENGINE_UNAVAILABLE,
+  engineAvailable,
+  type EngineRuntime,
+} from './onnx-runner.ts';
 
 export type EngineAssets = AsrAssets & {
   /** Local file path of the ONNX model. */
@@ -31,6 +36,8 @@ export type EngineResult =
 export type RecitationEngine = {
   /** True once the model is loaded and ready. */
   readonly ready: boolean;
+  /** Threads and provider the session was actually created with, once loaded. */
+  readonly runtime: EngineRuntime | null;
   /** Loads the model and its data. Safe to call more than once. */
   prepare(): Promise<boolean>;
   transcribe(phrase: PhraseAudio): Promise<EngineResult>;
@@ -65,6 +72,7 @@ function toModelRate(samples: Int16Array, sampleRate: number): Float32Array {
 export function createRecitationEngine(loadAssets: () => Promise<EngineAssets>): RecitationEngine {
   let session: AsrSession | null = null;
   let loading: Promise<boolean> | null = null;
+  let runtime: EngineRuntime | null = null;
 
   const prepare = (): Promise<boolean> => {
     if (session) return Promise.resolve(true);
@@ -74,6 +82,7 @@ export function createRecitationEngine(loadAssets: () => Promise<EngineAssets>):
       try {
         const assets = await loadAssets();
         const runner = await createOnnxRunner(assets.modelPath);
+        runtime = runner.runtime;
         session = createAsrSession(runner, {
           vocab: assets.vocab,
           quranCtcTokens: assets.quranCtcTokens,
@@ -93,6 +102,9 @@ export function createRecitationEngine(loadAssets: () => Promise<EngineAssets>):
   return {
     get ready() {
       return session !== null;
+    },
+    get runtime() {
+      return runtime;
     },
     prepare,
     async transcribe(phrase: PhraseAudio): Promise<EngineResult> {

@@ -51,3 +51,20 @@ test('a kept place shows the counts, never a warning', () => {
     assert.equal(line, 'مطابق ٧ · فروق ١', status);
   }
 });
+
+test('the decode time of the last phrase is in the line, in seconds', () => {
+  const line = recitationStatusLine({ ...base, working: true, lastRoundTripMs: 1420 }, false);
+  assert.equal(line, 'جارٍ التصحيح… · ١٫٤ ث');
+});
+
+test('the start of a session shows what the engine is running on, once', () => {
+  const line = recitationStatusLine({ ...base, secondsHeard: 0.5 }, false, '٤ خيوط · CPU');
+  assert.equal(line, 'بسمعك… · ٤ خيوط · CPU');
+  // Once something has been judged, the readout is the decode time, not the setup.
+  const later = recitationStatusLine(
+    { ...base, status: 'following', position: { surahNumber: 2, ayahNumber: 2, position: 1, cursor: 9 }, matched: 5, heard: 5, transcriptions: 1, lastRoundTripMs: 900 },
+    false,
+    '٤ خيوط · CPU',
+  );
+  assert.equal(later, 'مطابق ٥ · فروق ٠ · ٠٫٩ ث');
+});

@@ -12,6 +12,14 @@
  */
 import { NativeModules } from 'react-native';
 import type { SessionOutput, SessionRunner } from '@tilawi/quran-asr';
+import {
+  createSession,
+  deviceCores,
+  type EngineRuntime,
+  type SessionFactory,
+} from './session-options.ts';
+
+export type { EngineRuntime } from './session-options.ts';
 
 export const ENGINE_UNAVAILABLE = 'asr_engine_unavailable';
 
@@ -20,21 +28,29 @@ export function engineAvailable(): boolean {
   return NativeModules.Onnxruntime != null;
 }
 
-export async function createOnnxRunner(modelPath: string): Promise<SessionRunner> {
+export async function createOnnxRunner(
+  modelPath: string,
+): Promise<SessionRunner & { runtime: EngineRuntime }> {
   if (!engineAvailable()) throw new Error(ENGINE_UNAVAILABLE);
   const { InferenceSession, Tensor } = await import('onnxruntime-react-native');
-  const session = await InferenceSession.create(modelPath, { graphOptimizationLevel: 'all' });
+  const { session, runtime } = await createSession(
+    InferenceSession as unknown as SessionFactory,
+    modelPath,
+    deviceCores(),
+  );
 
   // Tensor names by role, with an index fallback, so an export that renames
   // them does not need a code change.
+  const handle = session as { inputNames: string[]; outputNames: string[]; run: (feeds: Record<string, unknown>) => Promise<Record<string, { data: Float32Array; dims: number[] }>> };
   const audioName =
-    session.inputNames.find((name) => /audio|signal|input/i.test(name)) ?? session.inputNames[0];
-  const lengthName = session.inputNames.find((name) => /len/i.test(name)) ?? session.inputNames[1];
-  const outputName = session.outputNames[0];
+    handle.inputNames.find((name) => /audio|signal|input/i.test(name)) ?? handle.inputNames[0];
+  const lengthName = handle.inputNames.find((name) => /len/i.test(name)) ?? handle.inputNames[1];
+  const outputName = handle.outputNames[0];
 
-  return {
+  const runner: SessionRunner & { runtime: EngineRuntime } = {
+    runtime,
     async run(audio: Float32Array): Promise<SessionOutput> {
-      const results = await session.run({
+      const results = await handle.run({
         [audioName]: new Tensor('float32', audio, [1, audio.length]),
         [lengthName]: new Tensor('int64', BigInt64Array.from([BigInt(audio.length)]), [1]),
       });
@@ -47,4 +63,5 @@ export async function createOnnxRunner(modelPath: string): Promise<SessionRunner
       };
     },
   };
+  return runner;
 }

@@ -12,7 +12,25 @@ import type { RecitationSnapshot } from './session';
 export function recitationStatusLine(
   snapshot: RecitationSnapshot,
   preparing: boolean,
+  /** What the engine is running on at the start of a session, e.g. «٤ خيوط · CPU». */
+  engineInfo: string | null = null,
 ): string {
+  const line = stateLine(snapshot, preparing);
+  // One readout, always in the same place: the engine at the start of a
+  // session, then what the last phrase actually cost on this phone. That is how
+  // a change is judged on the device, without device logs.
+  if (snapshot.transcriptions === 0 && engineInfo) return `${line} · ${engineInfo}`;
+  if (snapshot.lastRoundTripMs > 0) return `${line} · ${seconds(snapshot.lastRoundTripMs)}`;
+  return line;
+}
+
+/** The last phrase's decode time, in seconds, as he reads numbers. */
+function seconds(ms: number): string {
+  const value = (ms / 1000).toFixed(1);
+  return `${toArabicDigits(value).replace('.', '٫')} ث`;
+}
+
+function stateLine(snapshot: RecitationSnapshot, preparing: boolean): string {
   // The engine is loading, the index is building, or the microphone is opening:
   // the tap has landed and this is what it is waiting for.
   if (preparing) return 'بجهز المحرك…';
@@ -37,6 +55,6 @@ export function recitationStatusLine(
 
 const ARABIC_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
 
-function toArabicDigits(value: number): string {
+export function toArabicDigits(value: number | string): string {
   return String(value).replace(/[0-9]/g, (digit) => ARABIC_DIGITS[Number(digit)]);
 }
