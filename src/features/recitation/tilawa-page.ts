@@ -57,8 +57,13 @@ function wallForAudio(timeMs) {
 // Two ways to the same module: a CDN that is down or blocked must not be the
 // end of a session, so the second one is tried before the page gives up.
 async function importEngine() {
+  // The runtime version is pinned on purpose: the engine builds the address of
+  // its WebAssembly files from the version of onnxruntime it was given, and
+  // Tilawa only publishes them for 1.30.0. Left alone, the CDN hands over the
+  // newest one, the engine asks for wasm that is not there, and it dies right
+  // after the model has finished downloading.
   var urls = [
-    'https://esm.sh/@tilawa/core@2.1.0/web',
+    'https://esm.sh/@tilawa/core@2.1.0/web?deps=onnxruntime-web@1.30.0',
     'https://cdn.jsdelivr.net/npm/@tilawa/core@2.1.0/web/+esm',
   ];
   var lastError = null;
@@ -89,6 +94,9 @@ async function boot(opts) {
     var mod = await importEngine();
     var sawCache = false;
     tilawa = await mod.createTilawa({
+      // Said out loud as well, so the files come from where they exist even if
+      // the pinned import is ever ignored.
+      wasmPaths: 'https://tilawa.dev/v2/runtime/ort/1.30.0/',
       onProgress: function (p) {
         if (p.fromCache) sawCache = true;
         lastSign = Date.now();
