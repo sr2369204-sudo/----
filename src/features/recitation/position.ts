@@ -470,10 +470,14 @@ function track(
     ? matched >= Math.min(2, Math.max(1, heard.length - 2)) && span > 0 && span <= heard.length + 4 && nearCursor
     : matched >= matchedRequired(heard.length) && span > 0 && span <= heard.length + 2 && nearCursor;
 
+  // The place he has reached is the last word of the phrase that actually
+  // matched, not the end of the window: the written words after it are words he
+  // has not said yet, and moving onto them paints the page ahead of his voice.
+  const reached = last < 0 ? cursor : Math.min(corpus.words.length, last + 1);
   return {
     // The page only ever moves forward: a phrase that re-reads words already
     // passed leaves the position where it was rather than flipping back.
-    cursor: Math.max(cursor, Math.min(corpus.words.length, from + check.nextCursor)),
+    cursor: Math.max(cursor, reached),
     matched,
     score: heard.length === 0 ? 0 : matched / heard.length,
     fits,
