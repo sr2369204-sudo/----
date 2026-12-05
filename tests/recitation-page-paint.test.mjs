@@ -94,12 +94,12 @@ test('words outside the update are left exactly as they are', () => {
   assert.equal(elements[1].classes.size, 0, 'a later ayah must not be touched by an earlier ayah update');
 });
 
-test('a verdict that turns from right to wrong swaps the colour', () => {
+test('a painted word keeps its colour when a later verdict disagrees', () => {
   const { context, elements } = makePage([[1, 1, 1]]);
   vm.runInContext(`setRecitationStates(${JSON.stringify([[1, 1, 1, 0]])})`, context);
   vm.runInContext(`setRecitationStates(${JSON.stringify([[1, 1, 1, 1]])})`, context);
-  assert.equal(elements[0].classes.has('recitation-wrong'), true);
-  assert.equal(elements[0].classes.has('recitation-ok'), false);
+  assert.equal(elements[0].classes.has('recitation-ok'), true, 'green must not be taken back');
+  assert.equal(elements[0].classes.has('recitation-wrong'), false);
 });
 
 test('stopping puts every word back', () => {
