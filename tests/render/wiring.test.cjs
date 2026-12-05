@@ -36,3 +36,24 @@ test('the page slot forwards the session flag down to the page itself', () => {
   assert.match(body, /recitationListening=\{recitationListening\}/,
     'PageSlot must pass recitationListening to MushafPageViewer, otherwise the page always believes no session is running');
 });
+
+// The tap has to be answered by the button itself. A frozen mic for the second
+// between the tap and the first phrase is what made the session look dead.
+test('the mic button spins and cannot be tapped again while the tap is being served', () => {
+  const source = read(READER);
+  assert.match(source, /busy=\{live\.starting\}/, 'the recitation button must be told the tap is in progress');
+  assert.match(source, /disabled=\{busy\}/, 'a second tap must do nothing');
+  assert.match(source, /\{busy \? \(/, 'the busy button shows a spinner instead of its icon');
+});
+
+test('the navbar answers the tap instead of showing the page number', () => {
+  const source = read(READER);
+  assert.match(source, /\{live\.starting\s*\n?\s*\?\s*'بجهز المحرك…'/,
+    'the line must say what the tap is waiting for');
+});
+
+test('the status line is a tested module, not a private function in the screen', () => {
+  const source = read(READER);
+  assert.match(source, /import \{ recitationStatusLine \} from '@\/features\/recitation\/status-line'/);
+  assert.doesNotMatch(source, /function recitationStatusLine\(/, 'one definition, in the module that is tested');
+});

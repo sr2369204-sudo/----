@@ -352,6 +352,14 @@ type TrackResult = {
  * the feature. Short phrases get no slack, because two matching words can be
  * found almost anywhere.
  */
+/**
+ * How much of a phrase must still sit at the cursor for a phrase that does not
+ * fit to count as a slip rather than as a move to another place. One matching
+ * word is a coincidence that happens all over the Quran; two is a phrase he is
+ * still reciting where he was.
+ */
+const MIN_WORDS_AT_PLACE = 2;
+
 function matchedRequired(heardLength: number): number {
   return Math.max(1, heardLength - Math.floor(heardLength / 3));
 }
@@ -531,36 +539,61 @@ export function createPositionTracker(
       }
 
       misses += 1;
-      if (misses < settings.missesBeforeRelock) {
-        return update({
-          status: 'uncertain',
-          position: positionOf(corpus, cursor),
-          matched: result.matched,
-          heard: heard.length,
-          confidence: result.score,
-          marks: result.marks,
-        });
+      const stillHere = result.matched >= MIN_WORDS_AT_PLACE;
+
+      // Almost none of the phrase is at this place: he really did move. Try to
+      // place him again from the words of this phrase, and if that is not
+      // enough yet, say honestly that we do not know where he is. The cursor is
+      // kept, so the next phrase that fits here picks him straight back up.
+      if (!stillHere) {
+        const retry = heard.slice(-settings.pendingLimit);
+        const lock = tryLock(corpus, trigrams, retry, settings, anchorRange);
+        if (lock) {
+          cursor = lock.cursor;
+          misses = 0;
+          pending = [];
+          return update({
+            status: 'following',
+            position: positionOf(corpus, cursor),
+            matched: lock.matched,
+            heard: heard.length,
+            confidence: lock.score,
+            marks: [],
+          });
+        }
+        return update({ ...empty, status: 'searching', heard: heard.length });
       }
 
-      // Two phrases in a row did not fit here: he moved. Search again, starting
-      // from the words of this phrase.
-      misses = 0;
-      pending = heard.slice(-settings.pendingLimit);
-      const lock = tryLock(corpus, trigrams, pending, settings, anchorRange);
-      if (lock) {
-        cursor = lock.cursor;
-        pending = [];
-        return update({
-          status: 'following',
-          position: positionOf(corpus, cursor),
-          matched: lock.matched,
-          heard: heard.length,
-          confidence: lock.score,
-          marks: [],
-        });
+      // Part of the phrase is still here, so he is still here: this is a slip,
+      // not a move. After a couple of them in a row he may also have moved, so
+      // try to place him again - but if that fails, stay where he is. A wrong
+      // word is never a reason to forget the place he is reading: that is what
+      // made the page go blank exactly when he needed the correction.
+      if (misses >= settings.missesBeforeRelock) {
+        misses = 0;
+        const retry = heard.slice(-settings.pendingLimit);
+        const lock = tryLock(corpus, trigrams, retry, settings, anchorRange);
+        if (lock) {
+          cursor = lock.cursor;
+          pending = [];
+          return update({
+            status: 'following',
+            position: positionOf(corpus, cursor),
+            matched: lock.matched,
+            heard: heard.length,
+            confidence: lock.score,
+            marks: [],
+          });
+        }
       }
-      cursor = null;
-      return update({ ...empty, status: 'searching', heard: heard.length });
+      return update({
+        status: 'uncertain',
+        position: positionOf(corpus, cursor),
+        matched: result.matched,
+        heard: heard.length,
+        confidence: result.score,
+        marks: result.marks,
+      });
     },
   };
 }

@@ -50,6 +50,9 @@ export type LiveRecitation = {
   permission: PermissionState;
   /** The mushaf index is being built before the first phrase can be placed. */
   preparing: boolean;
+  /** The tap landed and the session is being set up: the button spins and
+   * cannot be tapped again, and the line says what is happening. */
+  starting: boolean;
   /** Where the model files are: ready, missing, downloading or failed. */
   model: ModelProgress | null;
   start: () => Promise<void>;
@@ -83,6 +86,9 @@ export function useLiveRecitation(): LiveRecitation {
   const [states, setStates] = useState<Array<[number, number, number, number]>>([]);
   const [permission, setPermission] = useState<PermissionState>('unknown');
   const [preparing, setPreparing] = useState(false);
+  const [starting, setStarting] = useState(false);
+  /** Set before the first await, so a second tap in the same instant does nothing. */
+  const startingRef = useRef(false);
   const [model, setModel] = useState<ModelProgress | null>(null);
   // The one truth about whether a session is running. It is owned here, not by
   // the session object, so a late answer from a stopped session cannot turn the
@@ -170,6 +176,12 @@ export function useLiveRecitation(): LiveRecitation {
   }, [engine, model?.phase]);
 
   const start = useCallback(async () => {
+    // The button is asked to do something the moment it is tapped: it spins from
+    // here on, before the permission check, the model check or the engine load,
+    // so there is never a gap where it looks like the tap did nothing.
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
     setNotice(null);
     // A permission that was refused for good is not offered again, and the
     // screen has to say so instead of starting a session that can only ever
@@ -243,6 +255,8 @@ export function useLiveRecitation(): LiveRecitation {
       }
     } finally {
       setPreparing(false);
+      startingRef.current = false;
+      setStarting(false);
     }
   }, [engine, stream]);
 
@@ -290,6 +304,7 @@ export function useLiveRecitation(): LiveRecitation {
     listening: running,
     permission,
     preparing,
+    starting,
     model,
     start,
     stop,

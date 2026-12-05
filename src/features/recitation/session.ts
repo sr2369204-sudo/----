@@ -82,16 +82,12 @@ const EMPTY: RecitationSnapshot = {
  * word he really said is not a claim about anything else.
  */
 export function gateVerdicts(update: PositionUpdate): PositionUpdate {
-  if (update.status === 'following') return update;
-  return {
-    ...update,
-    matched: 0,
-    heard: 0,
-    marks:
-      update.status === 'uncertain'
-        ? update.marks.filter((word) => word.status === 'ok' || word.status === 'close')
-        : [],
-  };
+  // While the position is known, everything the tracker says is about the place
+  // he is actually in: a word that did not match is a difference to show, not a
+  // reason to hide the page. Only when there is no position at all is there
+  // nothing to compare him against.
+  if (update.status === 'following' || update.status === 'uncertain') return update;
+  return { ...update, matched: 0, heard: 0, marks: [] };
 }
 
 export type RecitationSessionOptions = {

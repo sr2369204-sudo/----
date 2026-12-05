@@ -81,7 +81,7 @@ import {
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
 import { useLiveRecitation } from '@/features/recitation/use-live-recitation';
 import type { RecitationAnchor } from '@/features/recitation/position';
-import type { RecitationSnapshot } from '@/features/recitation/session';
+import { recitationStatusLine } from '@/features/recitation/status-line';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
 import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
 import { perfStart } from '@/features/reader/services/reader-perf';
@@ -2121,11 +2121,13 @@ export default function ReaderScreen() {
             <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
           </View>
           <Text style={[styles.navPageSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
-            {live.running
-              ? recitationStatusLine(live.snapshot, live.preparing)
-              : live.model?.phase === 'downloading'
-                ? live.model.line
-                : `صفحة ${toArabicDigits(activePageNumber ?? 1)} · الجزء ${toArabicDigits(page?.juzNumber ?? 1)}`}
+            {live.starting
+              ? 'بجهز المحرك…'
+              : live.running
+                ? recitationStatusLine(live.snapshot, live.preparing)
+                : live.model?.phase === 'downloading'
+                  ? live.model.line
+                  : `صفحة ${toArabicDigits(activePageNumber ?? 1)} · الجزء ${toArabicDigits(page?.juzNumber ?? 1)}`}
           </Text>
         </Pressable>
         </StaggerIn>
@@ -2266,14 +2268,17 @@ export default function ReaderScreen() {
           <PopFab
             visible={navVisible}
             delay={90}
+            busy={live.starting}
             label={
-              live.running
-                ? 'إيقاف التسميع'
-                : live.model?.phase === 'ready'
-                  ? 'بدء التسميع'
-                  : live.model?.phase === 'downloading'
-                    ? live.model.line
-                    : 'نزّل محرك التسميع'
+              live.starting
+                ? 'بجهز المحرك…'
+                : live.running
+                  ? 'إيقاف التسميع'
+                  : live.model?.phase === 'ready'
+                    ? 'بدء التسميع'
+                    : live.model?.phase === 'downloading'
+                      ? live.model.line
+                      : 'نزّل محرك التسميع'
             }
             icon={
               live.running
@@ -2696,25 +2701,13 @@ function PopPill({
  * element and the same style, so nothing on the screen moves and nothing new
  * appears over the page.
  */
-function recitationStatusLine(snapshot: RecitationSnapshot, preparing: boolean): string {
-  if (preparing) return 'بجهز المحرك…';
-  if (snapshot.error === 'busy') return 'المحرك مشغول… استنى لحظة';
-  if (snapshot.error === 'engine') return 'تعذر تشغيل المحرك';
-  if (snapshot.error === 'empty' || snapshot.error === 'no-speech') return 'مسمعتش صوت… اقرب من المايك';
-  if (snapshot.working) return 'جارٍ التصحيح…';
-  if (snapshot.status === 'following') {
-    return `مطابق ${toArabicDigits(snapshot.matched)} · فروق ${toArabicDigits(snapshot.differences)}`;
-  }
-  if (snapshot.status === 'uncertain') return 'لم أتأكد… أكمل التلاوة';
-  return snapshot.transcriptions === 0 ? 'أسمع…' : 'أبحث عن الموضع…';
-}
-
 function PopFab({
   icon,
   label,
   delay,
   visible,
   colors,
+  busy = false,
   onPress,
 }: {
   icon: 'mic' | 'play' | 'stop' | 'cloud-download';
@@ -2722,6 +2715,9 @@ function PopFab({
   delay: number;
   visible: boolean;
   colors: ReturnType<typeof useTheme>;
+  /** The tap landed and the button is doing what it was asked: it spins and it
+   * cannot be tapped again, so it never looks frozen and never starts twice. */
+  busy?: boolean;
   onPress: () => void;
 }) {
   const anim = useRef(new Animated.Value(0)).current;
@@ -2786,9 +2782,15 @@ function PopFab({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
+        accessibilityState={{ busy, disabled: busy }}
+        disabled={busy}
         onPress={onPress}
         style={({ pressed }) => [styles.recitationFabButton, pressed && styles.recitationFabPressed]}>
-        <Ionicons name={icon} size={22} color={colors.background} />
+        {busy ? (
+          <ActivityIndicator size="small" color={colors.background} />
+        ) : (
+          <Ionicons name={icon} size={22} color={colors.background} />
+        )}
       </Pressable>
     </Animated.View>
   );
