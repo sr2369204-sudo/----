@@ -63,6 +63,7 @@ export function createQuranLabStream(options: {
   let error: string | null = null;
   let needsKey = false;
   let closed = false;
+  let painted = 0;
   let startedAt = 0;
   const history: string[] = [];
 
@@ -153,7 +154,10 @@ export function createQuranLabStream(options: {
             ok: item.ok === true,
           }))
           .filter((mark) => mark.surahNumber > 0 && mark.ayahNumber > 0 && mark.position > 0);
-        if (marks.length > 0) options.onMarks?.(marks);
+        if (marks.length > 0) {
+          painted += marks.length;
+          options.onMarks?.(marks);
+        }
         return;
       }
       if (type === 'stats') {
@@ -172,24 +176,21 @@ export function createQuranLabStream(options: {
         const events = typeof message.chunks === 'number' ? message.chunks : 0;
         const texts = typeof message.texts === 'number' ? message.texts : 0;
         const last = typeof message.last === 'string' ? message.last : '';
+        void last;
         const note = typeof message.note === 'string' ? message.note : '';
         const total = typeof message.total === 'number' ? message.total : 0;
         const at = typeof message.at === 'number' ? message.at : 0;
-        const spoken = typeof message.spoken === 'number' ? message.spoken : 0;
-        const shape = typeof message.shape === 'string' ? message.shape : '';
         const parts = [`الموديل: ${model}`];
         if (total > 0) {
-          // The number he needs: how far along the ayah the comparison has got,
-          // out of how many sounds the ayah expects.
+          // Short, for him: how far along the ayah the comparison has got, and
+          // whether anything has been painted. The shapes go to the Worker.
           parts.push(`الموضع: ${toArabicDigits(at)}/${toArabicDigits(total)}`);
-          parts.push(`صوت: ${toArabicDigits(spoken)}`);
+          parts.push(`كلمات: ${toArabicDigits(painted)}`);
         } else {
           parts.push(`أحداث: ${toArabicDigits(events)}`);
           parts.push(`نص: ${toArabicDigits(texts)}`);
         }
         if (note) parts.push(note);
-        if (shape) parts.push(shape);
-        else if (last) parts.push(`«${last}»`);
         setStatus(parts.join(' · '));
         return;
       }
