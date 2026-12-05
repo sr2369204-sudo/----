@@ -321,7 +321,7 @@ export function Tasmi3Panel({ visible, scope, ayahWords, ayahWordCounts, onProgr
             <Ionicons name="eye-off-outline" size={20} color={colors.primary} />
             <Text style={[styles.noticeText, { color: colors.text }]}>
               {quranLabAvailable()
-                ? 'الآيات مخفية. اقرأ من حفظك؛ ستظهر كلمات المصحف تدريجيًا، وتبدأ المراجعة تلقائيًا عند نهاية المقطع. استخدم الإيقاف اليدوي إذا لم يكتمل العدّ.'
+                ? 'الآيات مخفية. اقرأ كل آية ثم توقّف عند نهايتها؛ يستمع التطبيق آية آية، ويعرض الكلمات ومواضع المراجعة، ثم ينتقل إلى الآية التالية تلقائيًا.'
                 : 'الآيات مخفية. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.'}
             </Text>
           </View>

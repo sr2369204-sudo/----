@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -8,13 +8,8 @@ import type { RecitationScope } from '@/features/reader/services/recitation-queu
 import { toArabicNumberString } from '@/features/reader/services/mushaf-page-markup';
 import { useTheme } from '@/hooks/use-theme';
 
-import { analyzeTake, type EngineInput } from '../feedback/engine';
-import { joinAyahUnits, joinedWordIndices, referenceWordCount } from '../feedback/multi-ayah';
-import {
-  estimateWordProgress,
-  estimateWordProgressFromCount,
-  shouldFinishTakeAfterSpeech,
-} from '../feedback/progress';
+import { analyzeTake, type EngineInput, type FeedbackResult } from '../feedback/engine';
+import { referenceWordCount } from '../feedback/multi-ayah';
 import {
   cancelQuranLabTake,
   finishQuranLabTake,
@@ -32,13 +27,14 @@ type Props = {
   scope: RecitationScope;
   /** The words of every ayah in the scope, in order, joined into one list. */
   ayahWords: string[] | null;
-  /** How many words each ayah of the scope has, in order, for the join rule. */
+  /** How many words each ayah of the scope has, in order. */
   ayahWordCounts: number[] | null;
   onHide: () => void;
   onReveal: () => void;
   /**
-   * Reports the word the reader has reached, so the page can uncover the text
-   * word by word as it is read. It is a place in the text, never a judgement.
+   * Reports how much of the scope is ready to be uncovered: the number of words
+   * from the start of the scope up to the end of the ayah just finished. It is a
+   * place in the text, never a judgement.
    */
   onProgress?: (word: number | null) => void;
   /** Reports whether listening is running, so the floating control can follow. */
@@ -49,6 +45,16 @@ type WordResult = {
   text: string;
   flagged: boolean;
   reasons: string[];
+};
+
+type Phase = 'idle' | 'listening' | 'analyzing';
+
+/** One ayah of the scope, with its place among the scope's words. */
+type AyahSlice = {
+  number: number;
+  words: string[];
+  start: number;
+  end: number;
 };
 
 /** The known ayah range of a scope, when the reader picked one. */
@@ -80,6 +86,14 @@ function classLabel(siteClass: string): string {
 /** An analysis step that never settles must not leave the screen loading forever. */
 const ANALYSIS_TIMEOUT_MS = 20000;
 
+/**
+ * The silence that has to hold after the SDK reports the reader stopped before
+ * the ayah is taken as finished. It is counted on top of the SDK's own silence
+ * window, so a pause to think inside an ayah is cancelled by the recitation that
+ * follows and never ends the ayah.
+ */
+const AYAH_END_GRACE_MS = 1500;
+
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise<T | null>((resolve) => {
     const timer = setTimeout(() => resolve(null), ms);
@@ -97,9 +111,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /**
- * The model listens to one ayah, or to a run of ayat read in turn; after the
- * take, the calibrated engine reads the whole-take heads and marks the
- * corresponding Quran words across the whole scope.
+ * The model listens to one ayah at a time: each ayah is opened, recited, and
+ * ended on its own, then the calibrated engine reads that take's heads and marks
+ * the ayah's words before the next ayah is opened — no manual stop, and one
+ * small analysis per ayah. The engine reads a take as one ayah from its start to
+ * its stop (its docs' "Limits"), which is exactly one take here.
  */
 export function QuranLabTake({
   scope,
@@ -113,59 +129,86 @@ export function QuranLabTake({
   const colors = useTheme();
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [currentAyah, setCurrentAyah] = useState(0);
+  const [completedAyat, setCompletedAyat] = useState(0);
+  const [heardWords, setHeardWords] = useState(0);
   const [note, setNote] = useState<string | null>(null);
   const [wordResults, setWordResults] = useState<WordResult[] | null>(null);
-  const [readWord, setReadWord] = useState<number | null>(null);
+
   const runningRef = useRef(false);
-  const finishingRef = useRef(false);
-  const speechEndedRef = useRef(false);
-  const startErrorRef = useRef<string | null>(null);
-  const readWordRef = useRef(0);
-  const settledWordRef = useRef(0);
-  const finishTakeRef = useRef<() => void>(() => undefined);
+  const phaseRef = useRef<Phase>('idle');
+  const indexRef = useRef(0);
+  const busyRef = useRef(false);
+  const heardWordsRef = useRef(0);
+  const graceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reasonsRef = useRef<Map<number, Set<string>>>(new Map());
+  const completeAyahRef = useRef<() => void>(() => undefined);
   const onProgressRef = useRef(onProgress);
   const onRunningChangeRef = useRef(onRunningChange);
   useEffect(() => {
     onProgressRef.current = onProgress;
     onRunningChangeRef.current = onRunningChange;
   });
-  const wordCount = ayahWords?.length ?? 0;
+
   const range = scopeRange(scope);
+  const wordCount = ayahWords?.length ?? 0;
   const multiple = !!range && range.from !== range.to;
-  const canAnalyze = !!range && wordCount > 0;
-  // The words at the join of two ayat: no flag shows inside the last word of any
-  // ayah but the last, since a joined reading changes it (the engine docs).
-  const joinedWords = new Set(joinedWordIndices(ayahWordCounts ?? []));
+
+  // The scope's words, split into the words of each ayah in turn.
+  const ayahs = useMemo<AyahSlice[] | null>(() => {
+    if (!range || !ayahWords || !ayahWordCounts) {
+      return null;
+    }
+    if (ayahWordCounts.length !== range.to - range.from + 1) {
+      return null;
+    }
+    const slices: AyahSlice[] = [];
+    let cursor = 0;
+    for (let i = 0; i < ayahWordCounts.length; i += 1) {
+      const count = ayahWordCounts[i];
+      slices.push({
+        number: range.from + i,
+        words: ayahWords.slice(cursor, cursor + count),
+        start: cursor,
+        end: cursor + count,
+      });
+      cursor += count;
+    }
+    return slices;
+  }, [range, ayahWords, ayahWordCounts]);
+
+  const canAnalyze = !!range && !!ayahs && ayahs.length > 0 && wordCount > 0;
+  const current = ayahs && ayahs[currentAyah] ? ayahs[currentAyah] : null;
+
+  const clearGrace = useCallback(() => {
+    if (graceRef.current !== null) {
+      clearTimeout(graceRef.current);
+      graceRef.current = null;
+    }
+  }, []);
+
+  // The reader stopped: finish the ayah only if the silence holds. A pause to
+  // think ends here and the recitation that follows cancels it.
+  const scheduleAyahEnd = useCallback(() => {
+    clearGrace();
+    graceRef.current = setTimeout(() => {
+      graceRef.current = null;
+      completeAyahRef.current();
+    }, AYAH_END_GRACE_MS);
+  }, [clearGrace]);
 
   useEffect(() => {
     const offChunks = observeQuranLabChunks((chunk) => {
-      if (!runningRef.current) {
+      if (phaseRef.current !== 'listening') {
         return;
       }
-      const settledProgress = estimateWordProgress(chunk.tokens, chunk.settled, wordCount);
-      if (settledProgress !== null) {
-        settledWordRef.current = Math.max(settledWordRef.current, settledProgress);
-      }
-      // The SDK's own word split of the whole take is the reader's place in the
-      // text; the token boundaries stay a fallback for a bridge without it.
-      const progress =
-        estimateWordProgressFromCount(chunk.wordCount, wordCount) ??
-        estimateWordProgress(chunk.tokens, chunk.settled, wordCount);
-      if (progress !== null && progress > readWordRef.current) {
-        readWordRef.current = progress;
-        setReadWord(progress);
-        onProgressRef.current?.(progress);
-      }
-      // Speech-end only completes the take after the expected word count. This
-      // lets the learner pause between ayat without ending a multi-ayah take.
-      if (
-        shouldFinishTakeAfterSpeech(
-          chunk.isFinal || speechEndedRef.current,
-          settledWordRef.current,
-          wordCount,
-        )
-      ) {
-        finishTakeRef.current();
+      // The SDK's own word split of the take so far is how much of the ayah was
+      // heard; it only decides that something was recited, never a judgement.
+      const heard = Number.isInteger(chunk.wordCount) ? chunk.wordCount : 0;
+      if (heard > heardWordsRef.current) {
+        heardWordsRef.current = heard;
+        setHeardWords(heard);
       }
     });
     const offEvents = observeQuranLabEvents((event) => {
@@ -174,34 +217,34 @@ export function QuranLabTake({
           event.message || event.error || event.fix,
           'تعذّر الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت ثم أعد المحاولة.',
         );
-        startErrorRef.current = message;
         setNote(message);
-      } else if (event.type === 'speech_started') {
-        speechEndedRef.current = false;
+        return;
+      }
+      if (phaseRef.current !== 'listening') {
+        return;
+      }
+      if (event.type === 'speech_started') {
+        // The reader resumed: any pending end of the ayah is cancelled.
+        clearGrace();
       } else if (event.type === 'speech_ended') {
-        speechEndedRef.current = true;
-        if (shouldFinishTakeAfterSpeech(true, settledWordRef.current, wordCount)) {
-          finishTakeRef.current();
+        if (heardWordsRef.current >= 1) {
+          scheduleAyahEnd();
         }
-      } else if (
-        event.type === 'ended' &&
-        runningRef.current &&
-        shouldFinishTakeAfterSpeech(speechEndedRef.current, settledWordRef.current, wordCount)
-      ) {
-        finishTakeRef.current();
+      } else if (event.type === 'ended') {
+        completeAyahRef.current();
       }
     });
     return () => {
       offChunks();
       offEvents();
+      clearGrace();
     };
-  }, [wordCount]);
+  }, [clearGrace, scheduleAyahEnd]);
 
   async function buildInput(
     result: QuranLabTakeResult,
     surah: number,
-    fromAyah: number,
-    toAyah: number,
+    ayah: AyahSlice,
   ): Promise<{ input: EngineInput | null; error: string | null }> {
     const requiredHeads = ['log_probs', 'inter1_log_probs', 'timing_log_probs'];
     if (requiredHeads.some((name) => !result.heads[name])) {
@@ -211,19 +254,15 @@ export function QuranLabTake({
     if (!calibration) {
       return { input: null, error: 'معايرة النموذج غير متاحة؛ لم نعرض حكمًا على التلاوة.' };
     }
-    // The reference of each ayah of the scope, in turn, joined into the one
-    // sequence the engine reads (the engine docs' "Limits").
-    const unitsByAyah: number[][] = [];
-    for (let ayah = fromAyah; ayah <= toAyah; ayah += 1) {
-      const units = await quranLabReferenceUnits(surah, ayah);
-      if (!units?.length) {
-        return { input: null, error: 'مرجع الآيات غير متاح؛ لم نعرض حكمًا على التلاوة.' };
-      }
-      unitsByAyah.push(units);
+    const units = await quranLabReferenceUnits(surah, ayah.number);
+    if (!units?.length) {
+      return { input: null, error: 'مرجع الآية غير متاح؛ لم نعرض حكمًا على التلاوة.' };
     }
-    const units = joinAyahUnits(unitsByAyah);
-    if (!ayahWords || ayahWords.length !== referenceWordCount(units)) {
+    if (ayahWords && ayahWords.length !== wordCount) {
       return { input: null, error: 'تعذّر مطابقة كلمات المقطع بمرجع النموذج؛ لم نعرض حكمًا.' };
+    }
+    if (referenceWordCount(units) !== ayah.words.length) {
+      return { input: null, error: 'تعذّر مطابقة كلمات الآية بمرجع النموذج؛ لم نعرض حكمًا.' };
     }
     return {
       input: {
@@ -240,8 +279,147 @@ export function QuranLabTake({
     };
   }
 
+  function publishResults(): void {
+    if (!ayahWords) {
+      return;
+    }
+    const results = ayahWords.map((text, index) => {
+      const reasons = [...(reasonsRef.current.get(index) ?? [])];
+      return { text, flagged: reasons.length > 0, reasons };
+    });
+    setWordResults(results);
+  }
+
+  function applyFeedback(feedback: FeedbackResult, ayah: AyahSlice): void {
+    const addReason = (localIndex: number, reason: string) => {
+      const globalIndex = ayah.start + localIndex;
+      const reasons = reasonsRef.current.get(globalIndex) ?? new Set<string>();
+      reasons.add(reason);
+      reasonsRef.current.set(globalIndex, reasons);
+    };
+    for (const word of feedback.words) {
+      if (word.flagged.strict) {
+        addReason(word.index, 'احتمال اختلاف في الكلمة');
+      }
+    }
+    for (const site of feedback.sites) {
+      const siteClass = site.flaggedSiteClass.strict;
+      if (siteClass) {
+        addReason(site.word, classLabel(siteClass));
+      }
+    }
+    publishResults();
+  }
+
+  function setRunningState(value: boolean): void {
+    runningRef.current = value;
+    setRunning(value);
+    onRunningChangeRef.current?.(value);
+  }
+
+  function finishLoop(message?: string): void {
+    clearGrace();
+    busyRef.current = false;
+    phaseRef.current = 'idle';
+    setPhase('idle');
+    setRunningState(false);
+    onReveal();
+    if (message) {
+      setNote(message);
+    }
+  }
+
+  function summary(): string {
+    const flagged = [...reasonsRef.current.values()].filter((reasons) => reasons.size > 0).length;
+    return flagged > 0
+      ? `اكتمل التسميع؛ رُصدت مواضع محتملة للاختلاف في ${toArabicNumberString(flagged)} كلمة.`
+      : `اكتمل التسميع؛ لم يرصد المحرك اختلافًا في ${multiple ? 'كلمات المقطع' : 'كلمات الآية'}.`;
+  }
+
+  async function beginTake(): Promise<void> {
+    if (!runningRef.current) {
+      return;
+    }
+    phaseRef.current = 'listening';
+    setPhase('listening');
+    heardWordsRef.current = 0;
+    setHeardWords(0);
+    const started = await startQuranLabTake();
+    if (!started) {
+      finishLoop(
+        'تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.',
+      );
+    }
+  }
+
+  async function completeAyah(): Promise<void> {
+    if (phaseRef.current !== 'listening' || busyRef.current) {
+      return;
+    }
+    if (!ayahs || !range) {
+      finishLoop();
+      return;
+    }
+    const ayah = ayahs[indexRef.current];
+    if (!ayah) {
+      finishLoop();
+      return;
+    }
+    busyRef.current = true;
+    clearGrace();
+    phaseRef.current = 'analyzing';
+    setPhase('analyzing');
+
+    // The take knows the ayah it recited, so the one search reports it.
+    reportQuranLabRecited(range.surah, ayah.number, ayah.number);
+
+    const result = await withTimeout(finishQuranLabTake(), ANALYSIS_TIMEOUT_MS);
+    if (!result) {
+      finishLoop('تعذّر إنهاء الاستماع؛ أُوقف الأخذ. أعد المحاولة.');
+      return;
+    }
+    const built = await withTimeout(buildInput(result, range.surah, ayah), ANALYSIS_TIMEOUT_MS);
+    busyRef.current = false;
+    if (!runningRef.current) {
+      return;
+    }
+    if (!built || !built.input) {
+      finishLoop(built?.error ?? 'تعذّر تجهيز مرجع الآية؛ لم نعرض حكمًا على التلاوة.');
+      return;
+    }
+    let feedback: FeedbackResult;
+    try {
+      feedback = analyzeTake(built.input);
+    } catch {
+      finishLoop('تعذّر تشغيل التحليل؛ لم نعرض حكمًا على التلاوة.');
+      return;
+    }
+    if (feedback.words.length !== ayah.words.length) {
+      finishLoop('تعذّر مطابقة نتيجة التحليل بكلمات الآية؛ لم نعرض حكمًا.');
+      return;
+    }
+    applyFeedback(feedback, ayah);
+    setCompletedAyat(indexRef.current + 1);
+    // Uncover the scope up to the end of the ayah just read.
+    onProgressRef.current?.(ayah.end);
+
+    indexRef.current += 1;
+    if (indexRef.current >= ayahs.length) {
+      finishLoop(summary());
+      return;
+    }
+    setCurrentAyah(indexRef.current);
+    await beginTake();
+  }
+
+  useEffect(() => {
+    completeAyahRef.current = () => {
+      void completeAyah();
+    };
+  });
+
   async function start(): Promise<void> {
-    if (!canAnalyze) {
+    if (!canAnalyze || !ayahs || !range) {
       setNote(
         range
           ? 'نص المقطع غير متاح للمقارنة الآن.'
@@ -252,162 +430,37 @@ export function QuranLabTake({
     setBusy(true);
     setNote(null);
     setWordResults(null);
-    startErrorRef.current = null;
-    finishingRef.current = false;
-    speechEndedRef.current = false;
-    setReadWord(null);
-    readWordRef.current = 0;
-    settledWordRef.current = 0;
-    onProgressRef.current?.(null);
+    setHeardWords(0);
+    setCompletedAyat(0);
+    reasonsRef.current = new Map();
+    indexRef.current = 0;
+    setCurrentAyah(0);
     onHide();
+    let granted = false;
     try {
       const permission = await requestRecordingPermissionsAsync();
-      if (!permission.granted) {
-        setBusy(false);
-        setNote('لم يتم منح إذن الميكروفون. اسمح به من إعدادات التطبيق ثم أعد المحاولة.');
-        return;
-      }
-      const started = await startQuranLabTake();
-      setBusy(false);
-      if (!started) {
-        runningRef.current = false;
-        setRunning(false);
-        onRunningChangeRef.current?.(false);
-        setNote(
-          startErrorRef.current ??
-            'تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.',
-        );
-        return;
-      }
-    } catch (error) {
-      const message = friendlyError(
-        error,
-        'تعذّر بدء الاستماع. تحقق من إذن الميكروفون ثم أعد المحاولة.',
-      );
-      startErrorRef.current = message;
-      setBusy(false);
-      setRunning(false);
-      runningRef.current = false;
-      onRunningChangeRef.current?.(false);
-      setNote(message);
-      return;
-    }
-    runningRef.current = true;
-    setRunning(true);
-    onRunningChangeRef.current?.(true);
-  }
-
-  function revealForReview(): void {
-    setReadWord(null);
-    readWordRef.current = 0;
-    settledWordRef.current = 0;
-    onProgressRef.current?.(null);
-    onReveal();
-  }
-
-  async function stop(): Promise<void> {
-    if (finishingRef.current) {
-      return;
-    }
-    finishingRef.current = true;
-    speechEndedRef.current = false;
-    setBusy(true);
-    setNote(null);
-    if (range) {
-      reportQuranLabRecited(range.surah, range.from, range.to);
-    }
-    const result = await withTimeout(finishQuranLabTake(), ANALYSIS_TIMEOUT_MS);
-    runningRef.current = false;
-    setRunning(false);
-    onRunningChangeRef.current?.(false);
-    if (!result) {
-      // A finish that never settles leaves the take open on the native side.
-      cancelQuranLabTake();
-      revealForReview();
-      setBusy(false);
-      setNote('تعذّر إنهاء الاستماع؛ أُوقف الأخذ. أعد المحاولة.');
-      return;
-    }
-    if (!range || !ayahWords) {
-      revealForReview();
-      setBusy(false);
-      setNote('لم يتوفر نص المقطع للمقارنة؛ لم نعرض حكمًا على التلاوة.');
-      return;
-    }
-    const built = await withTimeout(
-      buildInput(result, range.surah, range.from, range.to),
-      ANALYSIS_TIMEOUT_MS,
-    );
-    if (!built) {
-      revealForReview();
-      setBusy(false);
-      setNote('تأخّر تجهيز مرجع المقطع؛ لم نعرض حكمًا على التلاوة.');
-      return;
-    }
-    const { input, error } = built;
-    if (!input) {
-      revealForReview();
-      setBusy(false);
-      setNote(error);
-      return;
-    }
-    try {
-      const feedback = analyzeTake(input);
-      const byIndex = new Map(feedback.words.map((word) => [word.index, word]));
-      if (
-        feedback.words.length !== ayahWords.length ||
-        ayahWords.some((_, index) => !byIndex.has(index))
-      ) {
-        revealForReview();
-        setNote('تعذّر مطابقة نتيجة التحليل بكلمات المقطع؛ لم نعرض حكمًا.');
-        return;
-      }
-
-      const reasonsByWord = new Map<number, Set<string>>();
-      const addReason = (index: number, reason: string) => {
-        const reasons = reasonsByWord.get(index) ?? new Set<string>();
-        reasons.add(reason);
-        reasonsByWord.set(index, reasons);
-      };
-      for (const word of feedback.words) {
-        // The last word of a joined ayah changes there (a correct reading): no
-        // flag shows inside it (the engine docs' "Limits").
-        if (word.flagged.strict && !joinedWords.has(word.index)) {
-          addReason(word.index, 'احتمال اختلاف في الكلمة');
-        }
-      }
-      for (const site of feedback.sites) {
-        const siteClass = site.flaggedSiteClass.strict;
-        if (siteClass && !joinedWords.has(site.word)) {
-          addReason(site.word, classLabel(siteClass));
-        }
-      }
-
-      const results = ayahWords.map((text, index) => {
-        const reasons = [...(reasonsByWord.get(index) ?? [])];
-        return { text, flagged: reasons.length > 0, reasons };
-      });
-      setWordResults(results);
-      const flaggedCount = results.filter((word) => word.flagged).length;
-      setNote(
-        flaggedCount > 0
-          ? `اكتمل التحليل؛ رُصدت مواضع محتملة للاختلاف في ${flaggedCount} كلمة.`
-          : `اكتمل التحليل؛ لم يرصد المحرك اختلافًا في كلمات ${multiple ? 'المقطع' : 'الآية'}.`,
-      );
-      revealForReview();
+      granted = permission.granted;
     } catch {
-      revealForReview();
-      setNote('تعذّر تشغيل التحليل؛ لم نعرض حكمًا على التلاوة.');
-    } finally {
-      setBusy(false);
+      granted = false;
     }
+    if (!granted) {
+      setBusy(false);
+      setNote('لم يتم منح إذن الميكروفون. اسمح به من إعدادات التطبيق ثم أعد المحاولة.');
+      return;
+    }
+    busyRef.current = false;
+    setBusy(false);
+    setRunningState(true);
+    await beginTake();
   }
 
-  useEffect(() => {
-    finishTakeRef.current = () => {
-      void stop();
-    };
-  });
+  function stop(): void {
+    if (phaseRef.current === 'listening') {
+      // The open take is the SDK's to close; the loop stops after this ayah.
+      cancelQuranLabTake();
+    }
+    finishLoop('أُوقف التسميع. راجع الكلمات المعلّمة أدناه.');
+  }
 
   async function playSample(): Promise<void> {
     setBusy(true);
@@ -421,6 +474,16 @@ export function QuranLabTake({
     }
     setNote('انتهى المقطع التجريبي؛ لا يُستخدم لتقييم الآية التي تقرؤها.');
   }
+
+  const phaseLabel = busy
+    ? 'جارٍ تجهيز التسميع…'
+    : phase === 'listening'
+      ? current
+        ? `جارٍ الاستماع للآية ${toArabicNumberString(current.number)}…`
+        : 'جارٍ الاستماع…'
+      : phase === 'analyzing'
+        ? 'جارٍ تحليل الآية…'
+        : 'اضغط لبدء التسميع';
 
   return (
     <View style={[styles.section, { borderColor: colors.border }]}>
@@ -454,12 +517,13 @@ export function QuranLabTake({
         </Pressable>
       </View>
       <Text style={[styles.timer, { color: running ? '#C62828' : colors.textSecondary }]}>
-        {busy ? 'جارٍ تجهيز التسميع…' : running ? 'جارٍ الاستماع…' : 'اضغط لبدء التسميع'}
+        {phaseLabel}
       </Text>
 
       {multiple && (
         <Text style={[styles.note, { color: colors.textSecondary }]}>
-          اقرأ المقطع كاملًا واقف عند نهاية كل آية؛ لا تُرصد مواضع داخل آخر كلمة من آية موصولة بما بعدها.
+          اقرأ كل آية ثم توقّف عند نهايتها؛ يعرضها التطبيق ويعرض مواضع المراجعة قبل أن ينتقل إلى
+          الآية التالية تلقائيًا.
         </Text>
       )}
       {!ayahWords?.length && (
@@ -467,54 +531,79 @@ export function QuranLabTake({
           نص المقطع غير متاح حاليًا، لذلك لن يبدأ التحليل.
         </Text>
       )}
-      {running && (
+
+      {phase === 'listening' && (
         <View style={[styles.heard, { backgroundColor: colors.backgroundSelected }]}>
           <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
-            {readWord !== null && ayahWords
-              ? `متابعة تقريبية: الكلمة ${toArabicNumberString(readWord)} من ${toArabicNumberString(ayahWords.length)}`
+            {heardWords >= 1
+              ? `سمع النموذج ${toArabicNumberString(heardWords)} كلمة حتى الآن.`
               : 'جارٍ الاستماع...'}
           </Text>
           <Text style={[styles.progressDisclaimer, { color: colors.textSecondary }]}>
-            الكلمات تظهر مع موضع القراءة. تظهر المراجعة بعد انتهاء القراءة وسكون الصوت.
+            اقرأ الآية كاملة ثم توقّف؛ يظهر تصحيحها قبل الاستماع للآية التالية.
           </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="أنهيت هذه الآية"
+            onPress={() => completeAyahRef.current()}
+            style={({ pressed }) => [
+              styles.completeButton,
+              { borderColor: colors.border },
+              pressed && styles.pressed,
+            ]}>
+            <Ionicons name="checkmark-circle-outline" size={16} color={colors.textSecondary} />
+            <Text style={[styles.completeLabel, { color: colors.textSecondary }]}>
+              أنهيت هذه الآية
+            </Text>
+          </Pressable>
         </View>
       )}
 
-      {wordResults && (
+      {wordResults && ayahs && completedAyat > 0 && (
         <View style={[styles.results, { backgroundColor: colors.backgroundSelected }]}>
           <Text style={[styles.heardLabel, { color: colors.textSecondary }]}>
-            {multiple ? 'كلمات المقطع حسب نتيجة التحليل' : 'كلمات الآية حسب نتيجة التحليل'}
+            المراجعة آية بآية
           </Text>
-          <View style={styles.wordList}>
-            {wordResults.map((word, index) => (
-              <View
-                key={`${index}-${word.text}`}
-                style={[
-                  styles.wordChip,
-                  {
-                    backgroundColor: word.flagged ? '#6C3030' : '#145A43',
-                    borderColor: word.flagged ? '#D68787' : '#44B78A',
-                  },
-                ]}>
-                <Text style={[styles.wordText, { color: '#FFFFFF' }]}>{word.text}</Text>
+          {ayahs.slice(0, completedAyat).map((ayah) => (
+            <View key={ayah.number} style={styles.ayahBlock}>
+              <Text style={[styles.ayahHeading, { color: colors.textSecondary }]}>
+                {multiple ? `الآية ${toArabicNumberString(ayah.number)}` : 'نتيجة الآية'}
+              </Text>
+              <View style={styles.wordList}>
+                {ayah.words.map((text, localIndex) => {
+                  const result = wordResults[ayah.start + localIndex];
+                  const flagged = result?.flagged ?? false;
+                  return (
+                    <View
+                      key={`${ayah.number}-${localIndex}`}
+                      style={[
+                        styles.wordChip,
+                        {
+                          backgroundColor: flagged ? '#6C3030' : '#145A43',
+                          borderColor: flagged ? '#D68787' : '#44B78A',
+                        },
+                      ]}>
+                      <Text style={[styles.wordText, { color: '#FFFFFF' }]}>{text}</Text>
+                    </View>
+                  );
+                })}
               </View>
-            ))}
-          </View>
-          {wordResults.some((word) => word.flagged) && (
-            <View style={styles.flagList}>
-              {wordResults.flatMap((word, index) =>
-                word.flagged
-                  ? [
-                      <Text
-                        key={`${index}-reason`}
-                        style={[styles.flagText, { color: colors.text }]}>
-                        {word.text}: {word.reasons.join('، ')}
-                      </Text>,
-                    ]
-                  : [],
-              )}
+              <View style={styles.flagList}>
+                {ayah.words.flatMap((text, localIndex) => {
+                  const result = wordResults[ayah.start + localIndex];
+                  return result?.flagged
+                    ? [
+                        <Text
+                          key={`${ayah.number}-${localIndex}-reason`}
+                          style={[styles.flagText, { color: colors.text }]}>
+                          {text}: {result.reasons.join('، ')}
+                        </Text>,
+                      ]
+                    : [];
+                })}
+              </View>
             </View>
-          )}
+          ))}
           <Text style={[styles.legend, { color: colors.textSecondary }]}>
             الأخضر: لم يرصد المحرك اختلافًا. الأحمر: موضع محتمل يحتاج مراجعة.
           </Text>
@@ -563,7 +652,11 @@ const styles = StyleSheet.create({
   heardLabel: { fontSize: 11, fontWeight: '800', textAlign: 'right' },
   liveLabel: { fontSize: 12, fontWeight: '700', textAlign: 'right' },
   progressDisclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'right' },
-  results: { borderRadius: 12, padding: 12, gap: 8 },
+  completeButton: { minHeight: 34, marginTop: 4, borderRadius: 10, borderWidth: 1, flexDirection: 'row-reverse', gap: 6, alignItems: 'center', justifyContent: 'center' },
+  completeLabel: { fontSize: 11, fontWeight: '700' },
+  results: { borderRadius: 12, padding: 12, gap: 10 },
+  ayahBlock: { gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(128,128,128,0.28)', paddingTop: 8 },
+  ayahHeading: { fontSize: 11, fontWeight: '800', textAlign: 'right' },
   wordList: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 6 },
   wordChip: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 4 },
   wordText: { fontSize: 18, lineHeight: 30, textAlign: 'right' },

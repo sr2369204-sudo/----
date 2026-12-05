@@ -46,6 +46,7 @@ class QuranlabTajweedModule : Module() {
   private var client: TajweedClient? = null
   private var session: TajweedSession? = null
   private var chunksPump: Job? = null
+  private var eventsPump: Job? = null
 
   private fun clientOrNull(): TajweedClient? {
     client?.let { return it }
@@ -140,7 +141,7 @@ class QuranlabTajweedModule : Module() {
       }
       appContext.backgroundCoroutineScope.launch {
         started.events.collect { event -> sendEvent("onEvent", eventPayload(event)) }
-      }
+      }.also { eventsPump = it }
       true
     } catch (error: Throwable) {
       sendEvent("onEvent", mapOf("type" to "error", "message" to (error.message ?: "")))
@@ -175,12 +176,16 @@ class QuranlabTajweedModule : Module() {
       session = null
       chunksPump?.cancel()
       chunksPump = null
+      eventsPump?.cancel()
+      eventsPump = null
     }
   }
 
   private fun cancelTake(): Boolean {
     chunksPump?.cancel()
     chunksPump = null
+    eventsPump?.cancel()
+    eventsPump = null
     val current = session
     session = null
     return try {
