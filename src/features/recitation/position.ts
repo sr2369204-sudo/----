@@ -503,13 +503,16 @@ export function createPositionTracker(
         cursor = lock.cursor;
         misses = 0;
         pending = [];
+        // The words that placed him are words he really said, so the first
+        // phrase paints them instead of leaving the page silent until the next
+        // one arrives.
         return update({
           status: 'following',
           position: positionOf(corpus, cursor),
           matched: lock.matched,
           heard: wordsInHand,
           confidence: lock.score,
-          marks: [],
+          marks: lock.marks,
         });
       }
 

@@ -12,15 +12,15 @@
  * buffer), which keeps this class free of React and testable without a
  * microphone.
  */
-import { type RecitationCorpus } from './corpus';
-import type { EngineResult, RecitationEngine } from './engine';
+import { type RecitationCorpus } from './corpus.ts';
+import type { EngineResult, RecitationEngine } from './engine.ts';
 import {
   fromFloat32,
   PhraseCutter,
   toInt16,
   type Phrase,
   type PhraseCutterOptions,
-} from './phrase';
+} from './phrase.ts';
 import {
   createPositionTracker,
   type PositionOptions,
@@ -29,7 +29,7 @@ import {
   type PositionUpdate,
   type RecitationAnchor,
   type RecitationPosition,
-} from './position';
+} from './position.ts';
 
 export type RecitationSnapshot = {
   listening: boolean;
@@ -114,6 +114,7 @@ export class RecitationSession {
   private readonly onJudged?: (update: PositionUpdate) => void;
   private queue: Phrase[] = [];
   private running = false;
+  private dropped = 0;
   private snapshot: RecitationSnapshot = { ...EMPTY };
 
   constructor(options: RecitationSessionOptions) {
@@ -128,6 +129,11 @@ export class RecitationSession {
 
   get state(): RecitationSnapshot {
     return this.snapshot;
+  }
+
+  /** Phrases thrown away because newer audio had already arrived. */
+  get droppedPhrases(): number {
+    return this.dropped;
   }
 
   get cutterState(): {
@@ -223,6 +229,13 @@ export class RecitationSession {
     this.running = true;
     try {
       while (this.queue.length > 0) {
+        // Only the newest audio is worth judging. He is speaking now, and a
+        // phrase that waited behind a slow answer would put the page further
+        // behind with every phrase that follows it, without ever catching up.
+        if (this.queue.length > 1) {
+          this.dropped += this.queue.length - 1;
+          this.queue = [this.queue[this.queue.length - 1]];
+        }
         const phrase = this.queue.shift() as Phrase;
         this.snapshot = { ...this.snapshot, working: true };
         this.publish();

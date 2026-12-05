@@ -55,9 +55,9 @@ export type PhraseCutterOptions = {
 export const DEFAULT_PHRASE_OPTIONS: PhraseCutterOptions = {
   sampleRate: 16000,
   frameMs: 20,
-  silenceMs: 500,
+  silenceMs: 300,
   minSpeechMs: 700,
-  maxPhraseMs: 12000,
+  maxPhraseMs: 3500,
   // Twice the room. Higher than this and a phone held at arm's length, whose
   // recitation sits around 0.013 of full scale, never crosses it.
   speechRatio: 2,
