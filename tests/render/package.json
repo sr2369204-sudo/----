@@ -1,6 +1,0 @@
-{
-  "name": "mushaf-render-tests",
-  "private": true,
-  "scripts": { "test": "node --test page-render.test.cjs wiring.test.cjs" },
-  "devDependencies": { "jsdom": "^27.0.0", "react-test-renderer": "19.3.0" }
-}

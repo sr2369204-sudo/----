@@ -3,13 +3,6 @@
     "appVersionSource": "local"
   },
   "build": {
-    "spike": {
-      "channel": "spike",
-      "distribution": "internal",
-      "android": {
-        "buildType": "apk"
-      }
-    },
     "preview": {
       "channel": "preview",
       "distribution": "internal",
