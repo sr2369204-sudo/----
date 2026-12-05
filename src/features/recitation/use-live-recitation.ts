@@ -366,8 +366,9 @@ export function useLiveRecitation(): LiveRecitation {
             setSpikeLine(line);
           },
           onClose: () => {
+            // The page has already said why, in its own words; this only has to
+            // stop pretending the engine is still coming up.
             if (generationRef.current !== generation) return;
-            setSpikeLine('المحرك وقف');
           },
         });
         tilawaRef.current = tilawa;

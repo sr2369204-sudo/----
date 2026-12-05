@@ -88,10 +88,50 @@ setInterval(function () {
   }
 }, 5000);
 
+// The reference index is 8.5 MB fetched in one piece, and a connection that
+// drops at 46% costs the whole session. It is fetched here first, with three
+// tries, and left in the same cache the engine reads, so a failed attempt does
+// not throw the session away.
+var REFERENCE_KEY = 'reference/ref-v3.json';
+var REFERENCE_BYTES = 8517218;
+var REFERENCE_URL = 'https://tilawa.dev/v2/reference/ref-v3.json';
+
+async function warmReference() {
+  if (typeof caches === 'undefined') return;
+  try {
+    var cache = await caches.open('tilawa-models');
+    var key = 'https://tilawa.models/' + REFERENCE_KEY;
+    var hit = await cache.match(key);
+    if (hit) {
+      var have = await hit.arrayBuffer();
+      if (have.byteLength === REFERENCE_BYTES) return;
+      await cache.delete(key);
+    }
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      try {
+        post({ t: 'status', line: 'تنزيل الفهرس · محاولة ' + attempt });
+        lastSign = Date.now();
+        var res = await fetch(REFERENCE_URL);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        var buf = new Uint8Array(await res.arrayBuffer());
+        if (buf.length !== REFERENCE_BYTES) throw new Error('ناقص ' + buf.length);
+        await cache.put(key, new Response(buf, { headers: { 'content-length': String(buf.length) } }));
+        post({ t: 'status', line: 'الفهرس جاهز' });
+        return;
+      } catch (err) {
+        post({ t: 'status', line: 'الفهرس فشل: ' + String((err && err.message) || err).slice(0, 40) });
+      }
+    }
+  } catch (err) {
+    // No cache storage here: the engine fetches it itself, as before.
+  }
+}
+
 async function boot(opts) {
   try {
     post({ t: 'status', line: 'تحميل المحرك' });
     var mod = await importEngine();
+    await warmReference();
     var sawCache = false;
     tilawa = await mod.createTilawa({
       // Said out loud as well, so the files come from where they exist even if

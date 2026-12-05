@@ -155,7 +155,10 @@ export function createTilawaStream(options: {
       }
       if (type === 'progress') {
         const fraction = typeof message.fraction === 'number' ? message.fraction : 0;
-        setStatus(`تنزيل المحرك ${Math.round(fraction * 100)}%`);
+        // Which asset: the model is 24.7 MB and the reference index 8.5 MB, and
+        // they fail in different ways.
+        const which = message.stage === 'reference' ? 'الفهرس' : 'المحرك';
+        setStatus(`تنزيل ${which} ${Math.round(fraction * 100)}%`);
         return;
       }
       if (type === 'ready') {
