@@ -138,12 +138,19 @@ export function useLiveRecitation(): LiveRecitation {
 
   /** The live socket to the Worker, open only while a session runs. */
   const streamRef = useRef<WorkerStream | null>(null);
+  /** The native stream, so a buffer can be labelled with the rate it really has. */
+  const audioStreamRef = useRef<{ sampleRate?: number } | null>(null);
 
   const onBuffer = useCallback((buffer: { data: ArrayBuffer }) => {
+    // The microphone does not always deliver the rate that was asked for. The
+    // phrase cutter and the socket both have to be told the rate the samples
+    // really are, or the words arrive at the wrong speed and mean nothing.
+    const rate = audioStreamRef.current?.sampleRate || 16000;
+    sessionRef.current?.setSampleRate(rate);
     sessionRef.current?.pushBuffer(buffer.data, 'int16');
     // The same audio goes to the server as it is spoken, so words can be judged
     // while he is still reciting instead of after a phrase is cut.
-    streamRef.current?.push(new Int16Array(buffer.data), 16000);
+    streamRef.current?.push(new Int16Array(buffer.data), rate);
     bytesRef.current = streamRef.current?.sentBytes ?? 0;
     const now = Date.now();
     if (now - diagAtRef.current > 400) {
@@ -151,7 +158,7 @@ export function useLiveRecitation(): LiveRecitation {
       const stream = streamRef.current;
       const text = lastTextRef.current;
       setDiag(
-        `${stream?.live ? 'socket ✓' : 'socket ✗'} · ${Math.round((stream?.sentBytes ?? 0) / 1024)}KB${text ? ` · «${text.slice(0, 20)}»` : ''}`,
+        `${stream?.live ? 'socket ✓' : 'socket ✗'} · ${Math.round(rate / 1000)}k · ${Math.round((stream?.sentBytes ?? 0) / 1024)}KB${text ? ` · «${text.slice(0, 20)}»` : ''}`,
       );
     }
   }, []);
@@ -162,6 +169,10 @@ export function useLiveRecitation(): LiveRecitation {
     encoding: 'int16',
     onBuffer,
   });
+
+  useEffect(() => {
+    audioStreamRef.current = stream as unknown as { sampleRate?: number };
+  }, [stream]);
 
   // A model that is already on disk is prepared quietly in the background; a
   // missing one is a line on screen, not a hidden wait.

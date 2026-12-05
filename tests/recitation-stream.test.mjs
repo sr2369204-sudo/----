@@ -85,10 +85,13 @@ test('one chunk of a second goes up, and its words come back', async () => {
   const opened = stream.open();
   socket.open();
   assert.equal(await opened, true);
-  assert.equal(socket.sent[0], JSON.stringify({ type: 'start', sampleRate: 16000 }));
+  // Nothing is announced before audio arrives: the start message has to carry
+  // the rate the microphone really delivers, not the rate that was asked for.
+  assert.equal(socket.sent.length, 0);
 
   const samples = new Int16Array(16000);
   stream.push(samples, 16000);
+  assert.equal(socket.sent[0], JSON.stringify({ type: 'start', sampleRate: 16000 }));
   const audio = socket.sent.filter((item) => typeof item !== 'string');
   assert.equal(audio.length, 1, 'a second of audio is one chunk');
   assert.equal(audio[0].byteLength, 16000, 'one byte per sample');

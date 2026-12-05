@@ -173,6 +173,41 @@ export function trigramIndexOf(
 }
 
 /** The flat word range of a surah's ayahs, for the page on screen. */
+/**
+ * The page on screen, widened by the last ayah before it and the first after
+ * it.
+ *
+ * A lock is only ever looked for inside this window. The page he is looking at
+ * is the prior: a phrase that also exists somewhere else in the mushaf - and
+ * «بسم الله الرحمن الرحيم» exists at 27:30 too - must not carry him to another
+ * surah. The neighbouring ayat are allowed only because a page can open or
+ * close mid-ayah.
+ */
+function anchorWindow(
+  corpus: RecitationCorpus,
+  anchor: RecitationAnchor,
+): { from: number; to: number } | null {
+  const slice = anchorSlice(corpus, anchor);
+  if (!slice) return null;
+  let from = slice.from;
+  let to = slice.to;
+  let index = from - 1;
+  while (index >= 0) {
+    const ref = corpus.refs[index];
+    if (ref.surahNumber !== anchor.surahNumber || ref.ayahNumber !== anchor.fromAyah - 1) break;
+    from = index;
+    index -= 1;
+  }
+  index = to + 1;
+  while (index < corpus.refs.length) {
+    const ref = corpus.refs[index];
+    if (ref.surahNumber !== anchor.surahNumber || ref.ayahNumber !== anchor.toAyah + 1) break;
+    to = index;
+    index += 1;
+  }
+  return { from, to };
+}
+
 function anchorSlice(
   corpus: RecitationCorpus,
   anchor: RecitationAnchor,
@@ -293,7 +328,8 @@ function tryLock(
   anchor: { from: number; to: number } | null = null,
 ): Candidate | null {
   if (heard.length < options.minLockWords) return null;
-  const starts = candidateStarts(index, heard, options);
+  const all = candidateStarts(index, heard, options);
+  const starts = anchor ? all.filter((start) => start >= anchor.from && start <= anchor.to) : all;
   if (starts.length === 0) return null;
 
   const scored = new Map<number, Candidate>();
@@ -462,6 +498,8 @@ export function createPositionTracker(
   let cursor: number | null = null;
   let status: PositionStatus = 'searching';
   let anchorRange: { from: number; to: number } | null = null;
+  /** The page on screen plus one ayah each side: the only place a lock may land. */
+  let lockWindow: { from: number; to: number } | null = null;
   let anchorKey = '';
   let misses = 0;
   let pending: string[] = [];
@@ -505,6 +543,7 @@ export function createPositionTracker(
     if (key === anchorKey) return;
     anchorKey = key;
     anchorRange = anchor ? anchorSlice(corpus, anchor) : null;
+    lockWindow = anchor ? anchorWindow(corpus, anchor) : null;
   },
 
   feed(heardWords: string[], options: { partial?: boolean } = {}): PositionUpdate {
@@ -519,7 +558,7 @@ export function createPositionTracker(
         // phrase alone may be too little to place, two in a row usually are not.
         pending = pending.concat(heard).slice(-settings.pendingLimit);
         const wordsInHand = pending.length;
-        const lock = tryLock(corpus, trigrams, pending, settings, anchorRange);
+        const lock = tryLock(corpus, trigrams, pending, settings, lockWindow);
         if (!lock) {
           return update({ ...empty, status: 'searching', heard: heard.length });
         }
@@ -583,7 +622,7 @@ export function createPositionTracker(
       // back on the page - and only then decide.
       if (!stillHere) {
         const retry = heard.slice(-settings.pendingLimit);
-        const lock = tryLock(corpus, trigrams, retry, settings, anchorRange);
+        const lock = tryLock(corpus, trigrams, retry, settings, lockWindow);
         const onThisPage =
           lock !== null &&
           (!anchorRange || (lock.cursor >= anchorRange.from - 3 && lock.cursor <= anchorRange.to + 1));

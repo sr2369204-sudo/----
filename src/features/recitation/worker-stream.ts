@@ -87,6 +87,14 @@ export function createWorkerStream(options: {
   let pending: number[] = [];
   let sampleRate = 16000;
   let sentSamples = 0;
+  /**
+   * The hardware does not always deliver the rate that was asked for, and the
+   * server has to be told the rate the bytes really are. The start message is
+   * therefore sent with the first audio, when the real rate is known, instead of
+   * at open time with a guess: a stream labelled 16 kHz that is really 48 kHz
+   * plays back three times too slow and transcribes as nothing.
+   */
+  let started = false;
 
   const flush = () => {
     if (!socket || !live) return;
@@ -125,7 +133,6 @@ export function createWorkerStream(options: {
         };
         handle.onopen = () => {
           live = true;
-          handle.send(JSON.stringify({ type: 'start', sampleRate }));
           if (!settled) {
             settled = true;
             resolve(true);
@@ -157,7 +164,11 @@ export function createWorkerStream(options: {
     },
     push(samples: Int16Array, rate: number) {
       sampleRate = rate || sampleRate;
-      if (!live) return;
+      if (!live || !socket) return;
+      if (!started) {
+        started = true;
+        socket.send(JSON.stringify({ type: 'start', sampleRate }));
+      }
       for (let index = 0; index < samples.length; index += 1) pending.push(samples[index]);
       if (pending.length >= sampleRate * STREAM_CHUNK_SECONDS) flush();
     },

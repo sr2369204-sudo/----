@@ -284,6 +284,8 @@ function liveSession(env, request) {
   return new Response(null, { status: 101, webSocket: client });
 }
 
+export { mulawToPcm };
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
