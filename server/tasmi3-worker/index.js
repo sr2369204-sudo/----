@@ -107,9 +107,53 @@ function encodeWav(samples, sampleRate) {
   return bytes;
 }
 
+/**
+ * Groq's speech-to-text, when the account has a key.
+ *
+ * The same audio in, the same answer shape out, so the app never knows which
+ * model answered. A missing key, a refused request or a slow answer falls back
+ * to the Cloudflare model: the page must keep working whatever the network does.
+ * The key lives only as a Worker secret - never in the repo, the APK or a file.
+ */
+const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
+const GROQ_MODEL = 'whisper-large-v3-turbo';
+const GROQ_TIMEOUT_MS = 6000;
+
+async function transcribeWithGroq(env, bytes) {
+  const key = env.GROQ_API_KEY;
+  if (!key) return null;
+  const form = new FormData();
+  form.append('file', new File([bytes], 'recitation.wav', { type: 'audio/wav' }));
+  form.append('model', GROQ_MODEL);
+  form.append('language', 'ar');
+  form.append('response_format', 'json');
+  form.append('temperature', '0');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GROQ_TIMEOUT_MS);
+  try {
+    const response = await fetch(GROQ_URL, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}` },
+      body: form,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return { error: 'groq refused', detail: String(response.status), status: 502 };
+    }
+    const data = await response.json();
+    return { text: String(data?.text ?? '').trim(), model: `groq/${GROQ_MODEL}` };
+  } catch (error) {
+    return { error: 'groq failed', detail: String(error?.message ?? error).slice(0, 120), status: 502 };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function transcribe(env, bytes) {
   if (bytes.length === 0) return { error: 'empty recording', status: 400 };
   if (bytes.length > MAX_AUDIO_BYTES) return { error: 'recording too long', status: 413 };
+  const groq = await transcribeWithGroq(env, bytes);
+  if (groq && !groq.error) return groq;
   try {
     const result = await env.AI.run(MODEL, {
       audio: toBase64(bytes),
@@ -293,7 +337,7 @@ export default {
     }
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname.endsWith('/health')) {
-      return json({ ok: true, model: MODEL, live: true, streaming: true });
+      return json({ ok: true, model: MODEL, groq: Boolean(env.GROQ_API_KEY), live: true, streaming: true });
     }
     if (url.pathname.endsWith('/ws')) {
       const upgrade = request.headers.get('upgrade') || '';
