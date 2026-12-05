@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
@@ -77,4 +78,19 @@ test('a mark that arrives after the take ended is still applied', () => {
   const marks = mergeMarks([], asMarks([{ s: 1, a: 1, w: 1, ok: true }]));
   assert.equal(marks.length, 1);
   assert.equal(marks[0].state, 'ok');
+});
+
+test('the hook keeps a mark from a take that has just ended', () => {
+  // The take ends on silence while the recitation is still on. The marks of
+  // that take belong to the recitation, so the guard on them is "is he still
+  // reciting", not "is this the same take".
+  const src = fs.readFileSync(
+    new URL('../src/features/recitation/use-live-recitation.ts', import.meta.url),
+    'utf8',
+  );
+  const start = src.indexOf('onMarks: (marks) => {');
+  assert.notEqual(start, -1, 'the hook must still take marks from the page');
+  const body = src.slice(start, src.indexOf('onKeyNeeded:', start));
+  assert.match(body, /if \(!runningRef\.current\) return;/, 'the guard must be the recitation, not the take');
+  assert.doesNotMatch(body, /generationRef/, 'a take boundary must not drop marks');
 });

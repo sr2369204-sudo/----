@@ -439,7 +439,7 @@ export function useLiveRecitation(): LiveRecitation {
         setStates([]);
         setSnapshot(EMPTY_SNAPSHOT);
         setRunning(false);
-    runningRef.current = false;
+        runningRef.current = false;
         setNotice('تعذر تشغيل المحرك، جرب تاني');
       }
     } finally {
