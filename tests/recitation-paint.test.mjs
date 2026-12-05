@@ -193,15 +193,18 @@ function fakePage() {
         add: (name) => own.add(name),
         remove: (...names) => names.forEach((name) => own.delete(name)),
         has: (name) => own.has(name),
+        contains: (name) => own.has(name),
       },
       own,
     };
   });
   const document = {
-    querySelectorAll: (selector) =>
-      selector === '.recitation-ok, .recitation-wrong'
+    querySelectorAll: (selector) => {
+      if (selector === '[data-kind="word"]') return words;
+      return selector === '.recitation-ok, .recitation-wrong'
         ? words.filter((word) => word.own.has('recitation-ok') || word.own.has('recitation-wrong'))
-        : [],
+        : [];
+    },
     querySelector: (selector) => {
       const match = selector.match(
         /\[data-kind="word"\]\[data-surah="(\d+)"\]\[data-ayah="(\d+)"\]\[data-position="(\d+)"\]/,

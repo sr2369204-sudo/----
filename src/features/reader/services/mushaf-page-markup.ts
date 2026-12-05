@@ -66,26 +66,71 @@ body.tasmi3-listening .word.recitation-wrong {
  * empty list plus a false listening flag is how every word goes back to normal.
  */
 export function recitationStatesJs(): string {
-  return `function setRecitationListening(listening) {
+  return `var recitationWords = null;
+var recitationApplied = new Map();
+function recitationPart(element, name) {
+  if (element.getAttribute) return element.getAttribute("data-" + name);
+  return element.dataset ? element.dataset[name] : "";
+}
+function recitationWordMap() {
+  if (recitationWords && recitationWords.size > 0) return recitationWords;
+  var map = new Map();
+  var words = document.querySelectorAll('[data-kind="word"]');
+  for (var i = 0; i < words.length; i++) {
+    var element = words[i];
+    map.set(
+      recitationPart(element, "surah") + ":" + recitationPart(element, "ayah") + ":" + recitationPart(element, "position"),
+      element,
+    );
+  }
+  recitationWords = map;
+  return map;
+}
+function recitationPaint(key, state) {
+  var element = recitationWordMap().get(key);
+  if (!element) return;
+  var want = state === "wrong" ? "recitation-wrong" : "recitation-ok";
+  var unwanted = state === "wrong" ? "recitation-ok" : "recitation-wrong";
+  if (element.classList.contains(want) && !element.classList.contains(unwanted)) return;
+  if (element.classList.contains(unwanted)) element.classList.remove(unwanted);
+  element.classList.add(want);
+}
+function setRecitationListening(listening) {
   document.body.classList.toggle("tasmi3-listening", Boolean(listening));
   if (!listening) {
-    document.querySelectorAll(".recitation-ok, .recitation-wrong").forEach((element) => {
-      element.classList.remove("recitation-ok", "recitation-wrong");
+    recitationApplied.forEach(function (state, key) {
+      var element = recitationWordMap().get(key);
+      if (!element) return;
+      if (element.classList.contains("recitation-ok")) element.classList.remove("recitation-ok");
+      if (element.classList.contains("recitation-wrong")) element.classList.remove("recitation-wrong");
     });
+    recitationApplied = new Map();
+    recitationWords = null;
   }
 }
+// The app hands over the whole set on every update, several times a second.
+// Only the words whose mark differs are touched: a word that is already right
+// keeps its class, so its reveal does not play again, and the page does not
+// blink. A word that has left the set goes back to how the page draws it.
 function setRecitationStates(entries) {
-  document.querySelectorAll(".recitation-ok, .recitation-wrong").forEach((element) => {
-    element.classList.remove("recitation-ok", "recitation-wrong");
-  });
-  if (!Array.isArray(entries)) return;
-  for (const entry of entries) {
-    const element = document.querySelector(
-      '[data-kind="word"][data-surah="' + entry[0] + '"][data-ayah="' + entry[1] + '"][data-position="' + entry[2] + '"]',
-    );
-    if (!element) continue;
-    element.classList.add(entry[3] ? "recitation-wrong" : "recitation-ok");
+  if (!Array.isArray(entries)) entries = [];
+  var next = new Map();
+  for (var i = 0; i < entries.length; i++) {
+    var entry = entries[i];
+    var key = entry[0] + ":" + entry[1] + ":" + entry[2];
+    var state = entry[3] ? "wrong" : "ok";
+    next.set(key, state);
+    if (recitationApplied.get(key) === state) continue;
+    recitationPaint(key, state);
   }
+  recitationApplied.forEach(function (state, key) {
+    if (next.has(key)) return;
+    var element = recitationWordMap().get(key);
+    if (!element) return;
+    if (element.classList.contains("recitation-ok")) element.classList.remove("recitation-ok");
+    if (element.classList.contains("recitation-wrong")) element.classList.remove("recitation-wrong");
+  });
+  recitationApplied = next;
 }
 window.setRecitationListening = setRecitationListening;
 window.setRecitationStates = setRecitationStates;`;

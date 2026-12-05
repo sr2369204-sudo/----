@@ -262,6 +262,11 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     [fontsFromFile, html],
   );
 
+  // Handing the same list to the page twice costs a bridge call and a full
+  // pass over the words for nothing. A page that reloads gets it again: the
+  // stored string is cleared whenever a page finishes loading.
+  const lastStatesScriptRef = useRef<string | null>(null);
+
   // Everything the parent knows that the page itself does not: the recitation
   // state has to be handed over again whenever a page finishes loading, because
   // a page that is still loading drops the message. Turning a page in the middle
@@ -269,6 +274,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   // said it was listening.
   const syncPageStateRef = useRef<() => void>(() => {});
   const handleReady = useCallback((): void => {
+    lastStatesScriptRef.current = null;
     syncPageStateRef.current();
     if (readyRef.current) {
       return;
@@ -441,6 +447,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
 
   const syncRecitationStates = useCallback(() => {
     const script = `window.setRecitationStates?.(${JSON.stringify(recitationStates)}); true;`;
+    if (lastStatesScriptRef.current === script) {
+      return;
+    }
+    lastStatesScriptRef.current = script;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
         { source: 'mushaf-page-parent', recitationStates },
