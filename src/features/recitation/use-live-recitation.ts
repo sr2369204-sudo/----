@@ -132,6 +132,7 @@ export function useLiveRecitation(): LiveRecitation {
   const sessionRef = useRef<RecitationSession | null>(null);
   const corpusRef = useRef<RecitationCorpus | null>(null);
   const marksRef = useRef<WordMark[]>([]);
+  const runningRef = useRef(false);
   const anchorRef = useRef<RecitationAnchor | null>(null);
   /** Bumped on every start and every stop; anything from an older session is ignored. */
   const generationRef = useRef(0);
@@ -295,6 +296,7 @@ export function useLiveRecitation(): LiveRecitation {
     generationRef.current = generation;
     setPreparing(true);
     setRunning(true);
+    runningRef.current = true;
     setSnapshot({ ...EMPTY_SNAPSHOT, listening: true });
     try {
       if (!corpusRef.current) corpusRef.current = createCorpus();
@@ -358,7 +360,11 @@ export function useLiveRecitation(): LiveRecitation {
             setSpikeLine(line);
           },
           onMarks: (marks) => {
-            if (generationRef.current !== generation) return;
+            // A mark is kept for the whole recitation, not for one take. The
+            // model ends its own take on a breath, and dropping the words of a
+            // take that has just ended is what emptied the page mid-ayah. Only
+            // stopping the session clears the page.
+            if (!runningRef.current) return;
             // The comparison runs in the engine page; the page paints through
             // the same marks the phrase path uses, so nothing on the page moves.
             const next: WordMark[] = marks.map((mark) => ({
@@ -433,6 +439,7 @@ export function useLiveRecitation(): LiveRecitation {
         setStates([]);
         setSnapshot(EMPTY_SNAPSHOT);
         setRunning(false);
+    runningRef.current = false;
         setNotice('تعذر تشغيل المحرك، جرب تاني');
       }
     } finally {
@@ -472,6 +479,7 @@ export function useLiveRecitation(): LiveRecitation {
     setStates([]);
     setSnapshot(EMPTY_SNAPSHOT);
     setRunning(false);
+    runningRef.current = false;
     setReadout(null);
     setDiag(null);
     lastTextRef.current = '';
