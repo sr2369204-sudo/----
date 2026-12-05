@@ -41,7 +41,11 @@ export type LiveRecitation = {
   notice: string | null;
   /** Word states for the page: `[surah, ayah, position, wrong]`. */
   states: Array<[number, number, number, number]>;
-  /** True while a session is running: the page hides its words. */
+  /** True while a session is running: the page hides its words. Only the hook
+   * sets this, and only a session it started can set it, so the screen can
+   * never show a session state the reader did not start. */
+  running: boolean;
+  /** The snapshot's own listening flag, kept for the session's internal use. */
   listening: boolean;
   permission: PermissionState;
   /** The mushaf index is being built before the first phrase can be placed. */
@@ -80,11 +84,20 @@ export function useLiveRecitation(): LiveRecitation {
   const [permission, setPermission] = useState<PermissionState>('unknown');
   const [preparing, setPreparing] = useState(false);
   const [model, setModel] = useState<ModelProgress | null>(null);
+  // The one truth about whether a session is running. It is owned here, not by
+  // the session object, so a late answer from a stopped session cannot turn the
+  // button back into a stop button or keep the counts on screen.
+  const [running, setRunning] = useState(false);
 
   const sessionRef = useRef<RecitationSession | null>(null);
   const corpusRef = useRef<RecitationCorpus | null>(null);
   const marksRef = useRef<WordMark[]>([]);
   const anchorRef = useRef<RecitationAnchor | null>(null);
+  /** Bumped on every start and every stop; anything from an older session is ignored. */
+  const generationRef = useRef(0);
+  /** When the last phrase was cut, so a session nobody is reciting into ends itself. */
+  const lastPhraseAtRef = useRef(0);
+  const phrasesSeenRef = useRef(0);
 
   const engine: RecitationEngine = useMemo(
     () =>
@@ -176,17 +189,38 @@ export function useLiveRecitation(): LiveRecitation {
       return;
     }
 
+    // From here the session is committed, so the page hides its words now -
+    // before a single sound is heard. Loading the model into the engine takes a
+    // moment, and the learner must not be left looking at the page wondering
+    // whether the tap worked.
+    const generation = generationRef.current + 1;
+    generationRef.current = generation;
     setPreparing(true);
+    setRunning(true);
+    setSnapshot({ ...EMPTY_SNAPSHOT, listening: true });
     try {
       if (!corpusRef.current) corpusRef.current = createCorpus();
       await engine.prepare();
+      // The model load can take a moment; a stop or a second start meanwhile
+      // makes this session pointless, so it never begins.
+      if (generationRef.current !== generation) return;
       marksRef.current = [];
+      phrasesSeenRef.current = 0;
+      lastPhraseAtRef.current = Date.now();
       setStates([]);
       const session = new RecitationSession({
         corpus: corpusRef.current,
         engine,
-        onUpdate: setSnapshot,
+        onUpdate: (snapshot) => {
+          if (generationRef.current !== generation) return;
+          if (snapshot.phrases !== phrasesSeenRef.current) {
+            phrasesSeenRef.current = snapshot.phrases;
+            lastPhraseAtRef.current = Date.now();
+          }
+          setSnapshot(snapshot);
+        },
         onJudged: (update) => {
+          if (generationRef.current !== generation) return;
           marksRef.current = mergeMarks(marksRef.current, marksFromUpdate(update));
           setStates(statesFrom(marksRef.current));
         },
@@ -195,21 +229,53 @@ export function useLiveRecitation(): LiveRecitation {
       session.setAnchor(anchorRef.current);
       session.start();
       await stream.start();
+    } catch (error) {
+      // A session that could not start must leave nothing behind: no hidden
+      // words, no stop button, no counts.
+      if (generationRef.current === generation) {
+        generationRef.current += 1;
+        sessionRef.current = null;
+        marksRef.current = [];
+        setStates([]);
+        setSnapshot(EMPTY_SNAPSHOT);
+        setRunning(false);
+        setNotice('تعذر تشغيل المحرك، جرب تاني');
+      }
     } finally {
       setPreparing(false);
     }
   }, [engine, stream]);
 
   const stop = useCallback(() => {
-    stream.stop();
+    // Anything the session still publishes is from a session that is over.
+    generationRef.current += 1;
+    try {
+      stream.stop();
+    } catch {
+      // Nothing to release.
+    }
     sessionRef.current?.stop();
     sessionRef.current = null;
-    // The page goes back to how it draws itself: no word is left hidden or
-    // coloured.
+    // The page goes back to how it draws itself - no word left hidden or
+    // coloured - and the screen forgets the session entirely: the page number
+    // comes back and no count from it stays on screen.
     marksRef.current = [];
     setStates([]);
-    setSnapshot((previous) => ({ ...previous, listening: false }));
+    setSnapshot(EMPTY_SNAPSHOT);
+    setRunning(false);
   }, [stream]);
+
+  // A session nobody is reciting into ends itself: leaving the microphone open
+  // with a stop button and the last counts on screen is exactly the state that
+  // reads as broken. Two minutes without a single phrase is long enough that no
+  // one reciting slowly is cut off.
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => {
+      if (Date.now() - lastPhraseAtRef.current > 120_000) stop();
+    }, 5_000);
+    return () => clearInterval(timer);
+  }, [running, stop]);
 
   const setAnchor = useCallback((anchor: RecitationAnchor | null) => {
     anchorRef.current = anchor;
@@ -220,7 +286,8 @@ export function useLiveRecitation(): LiveRecitation {
     snapshot,
     notice,
     states,
-    listening: snapshot.listening,
+    running,
+    listening: running,
     permission,
     preparing,
     model,

@@ -262,7 +262,14 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     [fontsFromFile, html],
   );
 
+  // Everything the parent knows that the page itself does not: the recitation
+  // state has to be handed over again whenever a page finishes loading, because
+  // a page that is still loading drops the message. Turning a page in the middle
+  // of a session used to leave the new page showing every word while the screen
+  // said it was listening.
+  const syncPageStateRef = useRef<() => void>(() => {});
   const handleReady = useCallback((): void => {
+    syncPageStateRef.current();
     if (readyRef.current) {
       return;
     }
@@ -447,6 +454,13 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(() => {
     syncRecitationStates();
   }, [syncRecitationStates]);
+
+  useEffect(() => {
+    syncPageStateRef.current = () => {
+      syncRecitationListening();
+      syncRecitationStates();
+    };
+  }, [syncRecitationListening, syncRecitationStates]);
 
   const syncHighlights = useCallback((entries: HighlightElementMap) => {
     if (Platform.OS === 'web') {

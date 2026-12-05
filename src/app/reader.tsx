@@ -2121,12 +2121,11 @@ export default function ReaderScreen() {
             <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
           </View>
           <Text style={[styles.navPageSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
-            {live.notice ??
-              (live.snapshot.listening
-                ? recitationStatusLine(live.snapshot, live.preparing)
-                : live.model?.phase === 'downloading'
-                  ? live.model.line
-                  : `صفحة ${toArabicDigits(activePageNumber ?? 1)} · الجزء ${toArabicDigits(page?.juzNumber ?? 1)}`)}
+            {live.running
+              ? recitationStatusLine(live.snapshot, live.preparing)
+              : live.model?.phase === 'downloading'
+                ? live.model.line
+                : `صفحة ${toArabicDigits(activePageNumber ?? 1)} · الجزء ${toArabicDigits(page?.juzNumber ?? 1)}`}
           </Text>
         </Pressable>
         </StaggerIn>
@@ -2208,6 +2207,9 @@ export default function ReaderScreen() {
           isDark={isNightTheme}
           highlights={highlights}
           hiddenAyahIds={NO_HIDDEN_AYAHS}
+          // Without this the page never learns that a session is running, so
+          // every word stays visible while the screen says it is listening.
+          recitationListening={live.listening}
           recitationStates={live.states}
           selectedElementIds={selectedElementIds}
           topicBands={topicBands}
@@ -2265,7 +2267,7 @@ export default function ReaderScreen() {
             visible={navVisible}
             delay={90}
             label={
-              live.snapshot.listening
+              live.running
                 ? 'إيقاف التسميع'
                 : live.model?.phase === 'ready'
                   ? 'بدء التسميع'
@@ -2274,7 +2276,7 @@ export default function ReaderScreen() {
                     : 'نزّل محرك التسميع'
             }
             icon={
-              live.snapshot.listening
+              live.running
                 ? 'stop'
                 : live.model?.phase === 'ready'
                   ? 'mic'
@@ -2282,7 +2284,7 @@ export default function ReaderScreen() {
             }
             colors={colors}
             onPress={() => {
-              if (live.snapshot.listening) {
+              if (live.running) {
                 live.stop();
               } else if (live.model?.phase === 'ready') {
                 void live.start();
