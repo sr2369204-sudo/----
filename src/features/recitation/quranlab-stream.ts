@@ -48,6 +48,8 @@ function wordsOf(text: string): string[] {
 
 export function createQuranLabStream(options: {
   onWords: (words: string[]) => void;
+  /** Verdicts on the words of the page, from the comparison the page runs. */
+  onMarks?: (marks: Array<{ surahNumber: number; ayahNumber: number; position: number; ok: boolean }>) => void;
   onStatus?: (status: string) => void;
   onKeyNeeded?: () => void;
   onKeySaved?: () => void;
@@ -141,6 +143,19 @@ export function createQuranLabStream(options: {
         setStatus(`المحرك وقف: ${(text || code).slice(0, 60)}`);
         return;
       }
+      if (type === 'words') {
+        const items = Array.isArray(message.items) ? (message.items as Array<Record<string, unknown>>) : [];
+        const marks = items
+          .map((item) => ({
+            surahNumber: Number(item.s),
+            ayahNumber: Number(item.a),
+            position: Number(item.w),
+            ok: item.ok === true,
+          }))
+          .filter((mark) => mark.surahNumber > 0 && mark.ayahNumber > 0 && mark.position > 0);
+        if (marks.length > 0) options.onMarks?.(marks);
+        return;
+      }
       if (type === 'stats') {
         // The whole diagnostic on one line: whether the model is there, whether
         // the engine is producing chunks at all, whether any of them carry
@@ -158,13 +173,23 @@ export function createQuranLabStream(options: {
         const texts = typeof message.texts === 'number' ? message.texts : 0;
         const last = typeof message.last === 'string' ? message.last : '';
         const note = typeof message.note === 'string' ? message.note : '';
-        const parts = [
-          `الموديل: ${model}`,
-          `أحداث: ${toArabicDigits(events)}`,
-          `نص: ${toArabicDigits(texts)}`,
-        ];
+        const total = typeof message.total === 'number' ? message.total : 0;
+        const at = typeof message.at === 'number' ? message.at : 0;
+        const spoken = typeof message.spoken === 'number' ? message.spoken : 0;
+        const shape = typeof message.shape === 'string' ? message.shape : '';
+        const parts = [`الموديل: ${model}`];
+        if (total > 0) {
+          // The number he needs: how far along the ayah the comparison has got,
+          // out of how many sounds the ayah expects.
+          parts.push(`الموضع: ${toArabicDigits(at)}/${toArabicDigits(total)}`);
+          parts.push(`صوت: ${toArabicDigits(spoken)}`);
+        } else {
+          parts.push(`أحداث: ${toArabicDigits(events)}`);
+          parts.push(`نص: ${toArabicDigits(texts)}`);
+        }
         if (note) parts.push(note);
-        if (last) parts.push(`«${last}»`);
+        if (shape) parts.push(shape);
+        else if (last) parts.push(`«${last}»`);
         setStatus(parts.join(' · '));
         return;
       }

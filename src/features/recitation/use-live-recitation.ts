@@ -357,6 +357,19 @@ export function useLiveRecitation(): LiveRecitation {
             if (generationRef.current !== generation) return;
             setSpikeLine(line);
           },
+          onMarks: (marks) => {
+            if (generationRef.current !== generation) return;
+            // The comparison runs in the engine page; the page paints through
+            // the same marks the phrase path uses, so nothing on the page moves.
+            const next: WordMark[] = marks.map((mark) => ({
+              surahNumber: mark.surahNumber,
+              ayahNumber: mark.ayahNumber,
+              position: mark.position,
+              state: mark.ok ? 'ok' : 'wrong',
+            }));
+            marksRef.current = mergeMarks(marksRef.current, next);
+            setStates(statesFrom(marksRef.current));
+          },
           onKeyNeeded: () => {
             if (generationRef.current !== generation) return;
             setKeyPrompt(true);
