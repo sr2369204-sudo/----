@@ -414,7 +414,17 @@ function track(
   const to = Math.min(corpus.words.length, cursor + heard.length + options.lookaheadWords);
   const expected = expectedSlice(corpus, from, to);
   const check = alignChunk(expected, back, heard, Number.POSITIVE_INFINITY, back);
-  const marks = check.marks;
+  // A written word after the last word he actually said is not a word he
+  // skipped: the window simply ended before he reached it. Only a gap between
+  // words he did say can be a missing word.
+  let lastSaid = -1;
+  for (let index = 0; index < check.marks.length; index += 1) {
+    const status = check.marks[index].status;
+    if (status === 'ok' || status === 'close' || status === 'wrong') lastSaid = index;
+  }
+  const marks = check.marks.filter(
+    (mark, index) => index <= lastSaid || mark.status !== 'missing',
+  );
   let written = 0;
   for (const mark of marks) {
     if (mark.status !== 'extra') written += 1;
@@ -603,13 +613,22 @@ export function createPositionTracker(
       // says nothing at all. It never accuses him, never drags him elsewhere and
       // never clears the place.
       if (isPartial) {
+        // The window did not clear the following bar, but it does fit here: the
+        // words are his, in order, at this place. What it shows - including a
+        // word he said differently - is shown. Only a window that fits nowhere
+        // near the cursor stays silent, because silence is not an accusation.
+        const here =
+          result.fits &&
+          status === 'following' &&
+          result.matched >= MIN_WORDS_AT_PLACE &&
+          result.score >= settings.trackThreshold * 0.75;
         return update({
           status: 'uncertain',
           position: positionOf(corpus, Math.min(cursor, corpus.words.length - 1)),
-          matched: 0,
+          matched: here ? result.matched : 0,
           heard: heard.length,
           confidence: result.score,
-          marks: [],
+          marks: here ? result.marks : [],
         });
       }
 
