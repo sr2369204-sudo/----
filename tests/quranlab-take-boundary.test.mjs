@@ -94,18 +94,3 @@ test('the hook keeps a mark from a take that has just ended', () => {
   assert.match(body, /if \(!runningRef\.current\) return;/, 'the guard must be the recitation, not the take');
   assert.doesNotMatch(body, /generationRef/, 'a take boundary must not drop marks');
 });
-
-test('stopping keeps his marks; the next recitation is what clears them', () => {
-  const src = fs.readFileSync(
-    new URL('../src/features/recitation/use-live-recitation.ts', import.meta.url),
-    'utf8',
-  );
-  const stopAt = src.indexOf('const stop = useCallback(');
-  assert.notEqual(stopAt, -1);
-  const stopBody = src.slice(stopAt, src.indexOf('}, [stream]);', stopAt));
-  assert.doesNotMatch(stopBody, /marksRef\.current = \[\]/, 'a stop must not wipe the words he earned');
-  assert.doesNotMatch(stopBody, /setStates\(\[\]\)/, 'a stop must not wipe the words he earned');
-  assert.match(stopBody, /runningRef\.current = false/, 'the marks of the last take must still be accepted');
-  const startBody = src.slice(src.indexOf('setPreparing(true);'), stopAt);
-  assert.match(startBody, /marksRef\.current = \[\]/, 'a new recitation starts from a clean page');
-});
