@@ -88,42 +88,100 @@ setInterval(function () {
   }
 }, 5000);
 
-// The reference index is 8.5 MB fetched in one piece, and a connection that
-// drops at 46% costs the whole session. It is fetched here first, with three
-// tries, and left in the same cache the engine reads, so a failed attempt does
-// not throw the session away.
-var REFERENCE_KEY = 'reference/ref-v3.json';
-var REFERENCE_BYTES = 8517218;
-var REFERENCE_URL = 'https://tilawa.dev/v2/reference/ref-v3.json';
+// The engine's files come from our own Worker, not from tilawa.dev: that host
+// does not answer on his connection at all. Same account, same workers.dev
+// address that already answers for him. Each file is fetched here first, in one
+// streamed download with three tries, and left in the cache the engine reads,
+// so a connection that drops at 46% costs a retry instead of the session.
+var ASSET_BASE = 'https://tilawa-assets.mohamed-saeed.workers.dev/v2/';
+var ASSETS = [
+  {
+    stage: 'model',
+    label: 'المحرك',
+    key: 'tilawa-v2-lite-c16-l128-int8@1',
+    url: ASSET_BASE + 'models/tilawa-v2-lite-c16-l128-int8/1/model.onnx',
+    bytes: 24684101,
+  },
+  {
+    stage: 'reference',
+    label: 'الفهرس',
+    key: 'reference/ref-v3.json',
+    url: ASSET_BASE + 'reference/ref-v3.json',
+    bytes: 8517218,
+  },
+];
 
-async function warmReference() {
+async function downloadWithProgress(url, total, stage) {
+  var res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  var reader = res.body && res.body.getReader ? res.body.getReader() : null;
+  if (!reader) {
+    var whole = new Uint8Array(await res.arrayBuffer());
+    post({ t: 'progress', fraction: 1, stage: stage });
+    return whole;
+  }
+  var chunks = [];
+  var got = 0;
+  for (;;) {
+    var step = await reader.read();
+    if (step.done) break;
+    chunks.push(step.value);
+    got += step.value.length;
+    lastSign = Date.now();
+    post({ t: 'progress', fraction: Math.min(1, got / total), stage: stage });
+  }
+  var out = new Uint8Array(got);
+  var at = 0;
+  for (var i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], at);
+    at += chunks[i].length;
+  }
+  return out;
+}
+
+async function warmAssets() {
   if (typeof caches === 'undefined') return;
+  var cache = null;
   try {
-    var cache = await caches.open('tilawa-models');
-    var key = 'https://tilawa.models/' + REFERENCE_KEY;
-    var hit = await cache.match(key);
-    if (hit) {
-      var have = await hit.arrayBuffer();
-      if (have.byteLength === REFERENCE_BYTES) return;
-      await cache.delete(key);
-    }
-    for (var attempt = 1; attempt <= 3; attempt++) {
-      try {
-        post({ t: 'status', line: 'تنزيل الفهرس · محاولة ' + attempt });
-        lastSign = Date.now();
-        var res = await fetch(REFERENCE_URL);
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        var buf = new Uint8Array(await res.arrayBuffer());
-        if (buf.length !== REFERENCE_BYTES) throw new Error('ناقص ' + buf.length);
-        await cache.put(key, new Response(buf, { headers: { 'content-length': String(buf.length) } }));
-        post({ t: 'status', line: 'الفهرس جاهز' });
-        return;
-      } catch (err) {
-        post({ t: 'status', line: 'الفهرس فشل: ' + String((err && err.message) || err).slice(0, 40) });
-      }
-    }
+    cache = await caches.open('tilawa-models');
   } catch (err) {
-    // No cache storage here: the engine fetches it itself, as before.
+    return;
+  }
+  for (var a = 0; a < ASSETS.length; a++) {
+    var asset = ASSETS[a];
+    var cacheKey = 'https://tilawa.models/' + asset.key;
+    try {
+      var hit = await cache.match(cacheKey);
+      if (hit) {
+        var have = await hit.arrayBuffer();
+        if (have.byteLength === asset.bytes) {
+          post({ t: 'progress', fraction: 1, stage: asset.stage });
+          continue;
+        }
+        await cache.delete(cacheKey);
+      }
+      var done = false;
+      for (var attempt = 1; attempt <= 3 && !done; attempt++) {
+        try {
+          post({ t: 'status', line: 'تنزيل ' + asset.label + ' · محاولة ' + attempt });
+          var bytes = await downloadWithProgress(asset.url, asset.bytes, asset.stage);
+          if (bytes.length !== asset.bytes) throw new Error('ناقص ' + bytes.length);
+          await cache.put(
+            cacheKey,
+            new Response(bytes, { headers: { 'content-length': String(bytes.length) } }),
+          );
+          done = true;
+        } catch (err) {
+          post({
+            t: 'status',
+            line: asset.label + ' فشل: ' + String((err && err.message) || err).slice(0, 40),
+          });
+        }
+      }
+      if (!done) return;
+    } catch (err) {
+      return;
+    }
   }
 }
 
@@ -131,12 +189,13 @@ async function boot(opts) {
   try {
     post({ t: 'status', line: 'تحميل المحرك' });
     var mod = await importEngine();
-    await warmReference();
+    await warmAssets();
     var sawCache = false;
     tilawa = await mod.createTilawa({
-      // Said out loud as well, so the files come from where they exist even if
-      // the pinned import is ever ignored.
-      wasmPaths: 'https://tilawa.dev/v2/runtime/ort/1.30.0/',
+      // The engine's own files, from our Worker: the model, the reference and
+      // the WebAssembly runtime all under one address that answers for him.
+      assetBase: ASSET_BASE,
+      wasmPaths: ASSET_BASE + 'runtime/ort/1.30.0/',
       onProgress: function (p) {
         if (p.fromCache) sawCache = true;
         lastSign = Date.now();
