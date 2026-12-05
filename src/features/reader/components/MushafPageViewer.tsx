@@ -86,6 +86,13 @@ type Props = {
    * unpainted, and taps no longer open the word/ayah tools.
    */
   recitationFocus?: boolean;
+  /**
+   * While memorisation listening runs, the words of one ayah are uncovered up to
+   * the place the reader has reached in the text. The count follows the sound
+   * only — never right or wrong — and the rest of the page stays hidden around
+   * it, so the words appear one by one as they are read.
+   */
+  tasmi3Reveal?: { ayahId: string; upTo: number } | null;
   onWordPress: (
     surahNumber: number,
     ayahNumber: number,
@@ -194,6 +201,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   activeAyahId,
   activeWordId = null,
   recitationFocus = false,
+  tasmi3Reveal = null,
   onWordPress,
   onAyahPress,
   onInteractionError,
@@ -395,6 +403,19 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [hiddenAyahIds]);
 
+  const syncTasmi3Reveal = useCallback(() => {
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(
+        { source: 'mushaf-page-parent', tasmi3Reveal },
+        '*',
+      );
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.setTasmi3Reveal?.(${JSON.stringify(tasmi3Reveal)}); true;`,
+      );
+    }
+  }, [tasmi3Reveal]);
+
   const syncHighlights = useCallback((entries: HighlightElementMap) => {
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -427,6 +448,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncRecitationWord();
     syncRecitationFocus();
     syncHiddenAyahs();
+    syncTasmi3Reveal();
     syncHighlights(highlightEntries);
     syncTopicBands();
   }, [
@@ -437,6 +459,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncRecitationWord,
     syncHiddenAyahs,
     syncSelectedElement,
+    syncTasmi3Reveal,
     syncTopicBands,
   ]);
 
@@ -449,6 +472,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(() => {
     syncHiddenAyahs();
   }, [hiddenAyahIds, syncHiddenAyahs]);
+
+  useEffect(() => {
+    syncTasmi3Reveal();
+  }, [syncTasmi3Reveal]);
 
   const onNativeMessage = useCallback(
     (event: WebViewMessageEvent): void => {
@@ -880,6 +907,12 @@ body.tasmi3-hidden-page #recitation-word-layer {
   user-select: none;
   pointer-events: none;
 }
+/* Words the reader has reached during memorisation are uncovered one by one by
+   the model's count of what was heard; the page stays hidden around them, so
+   the words simply appear as they are read. */
+body.tasmi3-hidden-page .word.tasmi3-revealed {
+  visibility: visible;
+}
 /* The ayah selection is drawn as an overlay box, never as a class on the
    words themselves: the frame then reads as one continuous rectangle around a
    whole ayah (or a run of ayahs) instead of a per-word highlight. */
@@ -1220,6 +1253,33 @@ function setTasmi3Hidden(ids) {
 window.setTasmi3Hidden = setTasmi3Hidden;
 
 /**
+ * Uncovers the words of one ayah up to the place the reader has reached, while
+ * the memorisation page hides everything else. The count is the reader's place
+ * in the text as the model heard it — it says nothing about right or wrong, so
+ * no judgement is shown here.
+ */
+let tasmi3Reveal = null;
+
+function setTasmi3Reveal(reveal) {
+  tasmi3Reveal = reveal && typeof reveal.ayahId === "string" ? reveal : null;
+  document.querySelectorAll(".word.tasmi3-revealed").forEach((element) => {
+    element.classList.remove("tasmi3-revealed");
+  });
+  if (!tasmi3Reveal) return;
+  const upTo = Number.isFinite(tasmi3Reveal.upTo) ? Math.max(0, Math.floor(tasmi3Reveal.upTo)) : 0;
+  if (upTo < 1) return;
+  const parts = String(tasmi3Reveal.ayahId).split("-");
+  if (parts.length < 3) return;
+  const words = document.querySelectorAll(
+    '.word[data-surah="' + parts[1] + '"][data-ayah="' + parts[2] + '"]',
+  );
+  for (let index = 0; index < words.length && index < upTo; index++) {
+    words[index].classList.add("tasmi3-revealed");
+  }
+}
+window.setTasmi3Reveal = setTasmi3Reveal;
+
+/**
  * Applies saved highlights without touching the document markup.
  *
  * Highlights live outside the generated HTML so that a pre-rendered neighbour
@@ -1428,6 +1488,7 @@ function preparePage() {
   selectMushafElements(selectedIds);
   selectRecitationAyah(recitationAyahId);
   selectRecitationWord(recitationWordId);
+  setTasmi3Reveal(tasmi3Reveal);
   renderTopicBandBoxes(topicBands);
   signalPageReady();
 }
@@ -1640,6 +1701,9 @@ window.addEventListener("message", (event) => {
     }
     if (event.data.hiddenAyahIds !== undefined) {
       setTasmi3Hidden(event.data.hiddenAyahIds);
+    }
+    if (event.data.tasmi3Reveal !== undefined) {
+      setTasmi3Reveal(event.data.tasmi3Reveal);
     }
     if (event.data.highlights !== undefined) {
       applyMushafHighlights(event.data.highlights);

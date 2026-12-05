@@ -35,7 +35,7 @@ import {
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
 import { QuranLabTake } from '@/features/quranlab/components/QuranLabTake';
-import { quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
+import { cancelQuranLabTake, quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -48,12 +48,14 @@ type Props = {
   visible: boolean;
   scope: RecitationScope;
   ayahWords: string[] | null;
+  /** Reports the word the reader has reached, so the page uncovers it live. */
+  onProgress?: (word: number | null) => void;
   onHide: () => void;
   onReveal: () => void;
   onExit: () => void;
 };
 
-export function Tasmi3Panel({ visible, scope, ayahWords, onHide, onReveal, onExit }: Props) {
+export function Tasmi3Panel({ visible, scope, ayahWords, onProgress, onHide, onReveal, onExit }: Props) {
   const colors = useTheme();
   const insets = useSafeAreaInsets();
   const database = useSQLiteContext();
@@ -73,6 +75,9 @@ export function Tasmi3Panel({ visible, scope, ayahWords, onHide, onReveal, onExi
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
+  // True while Quran Lab is listening, so the floating control shows the same
+  // stop state as the panel's own button.
+  const [takeRunning, setTakeRunning] = useState(false);
   const [pan] = useState(() => new Animated.ValueXY());
   const panOffset = useRef({ x: 0, y: 0 });
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
@@ -81,6 +86,9 @@ export function Tasmi3Panel({ visible, scope, ayahWords, onHide, onReveal, onExi
     () => recordings.find((recording) => recording.id === playingId) ?? null,
     [recordings, playingId],
   );
+  // Either path — Quran Lab listening or the plain recorder — lights the same
+  // stop state on the floating control.
+  const isListening = takeRunning || recorderState.isRecording;
   const isPlayingCurrent = !!currentRecording && playerStatus.playing;
   const panResponder = useMemo(
     () =>
@@ -261,6 +269,12 @@ export function Tasmi3Panel({ visible, scope, ayahWords, onHide, onReveal, onExi
   }
 
   async function exitTasmi3(): Promise<void> {
+    if (takeRunning) {
+      // Listening lives in Quran Lab, not the recorder, so it is stopped the
+      // same way the take's own button would.
+      cancelQuranLabTake();
+      setTakeRunning(false);
+    }
     if (recorderState.isRecording) {
       await recorder.stop().catch(() => undefined);
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
@@ -305,46 +319,52 @@ export function Tasmi3Panel({ visible, scope, ayahWords, onHide, onReveal, onExi
           <View style={[styles.notice, { backgroundColor: colors.backgroundSelected }]}>
             <Ionicons name="eye-off-outline" size={20} color={colors.primary} />
             <Text style={[styles.noticeText, { color: colors.text }]}>
-              الآيات مخفية ببلور. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.
+              {quranLabAvailable()
+                ? 'الآيات مخفية. اقرأ من حفظك؛ ستظهر الكلمات مع قراءتك، ثم تظهر نتيجة المراجعة بعد الإيقاف.'
+                : 'الآيات مخفية. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.'}
             </Text>
           </View>
 
-          <View
-            style={[
-              styles.recordRing,
-              {
-                borderColor: recorderState.isRecording
-                  ? 'rgba(198,40,40,0.32)'
-                  : 'rgba(201,151,60,0.38)',
-              },
-            ]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={recorderState.isRecording ? 'إيقاف التسميع' : 'بدء التسميع'}
-              disabled={busy}
-              onPress={() => void (recorderState.isRecording ? stopRecording() : startRecording())}
-              style={({ pressed }) => [
-                styles.recordButton,
-                { backgroundColor: recorderState.isRecording ? '#C62828' : colors.primary },
-                pressed && styles.pressed,
-                busy && styles.disabled,
-              ]}>
-              {busy ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Ionicons
-                  name={recorderState.isRecording ? 'stop' : 'mic'}
-                  size={30}
-                  color="#FFFFFF"
-                />
-              )}
-            </Pressable>
-          </View>
-          <Text style={[styles.timer, { color: recorderState.isRecording ? '#C62828' : colors.textSecondary }]}>
-            {recorderState.isRecording
-              ? formatRecordingDuration(recorderState.durationMillis)
-              : 'اضغط لبدء التسميع'}
-          </Text>
+          {!quranLabAvailable() && (
+            <>
+              <View
+                style={[
+                  styles.recordRing,
+                  {
+                    borderColor: recorderState.isRecording
+                      ? 'rgba(198,40,40,0.32)'
+                      : 'rgba(201,151,60,0.38)',
+                  },
+                ]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={recorderState.isRecording ? 'إيقاف التسميع' : 'بدء التسميع'}
+                  disabled={busy}
+                  onPress={() => void (recorderState.isRecording ? stopRecording() : startRecording())}
+                  style={({ pressed }) => [
+                    styles.recordButton,
+                    { backgroundColor: recorderState.isRecording ? '#C62828' : colors.primary },
+                    pressed && styles.pressed,
+                    busy && styles.disabled,
+                  ]}>
+                  {busy ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Ionicons
+                      name={recorderState.isRecording ? 'stop' : 'mic'}
+                      size={30}
+                      color="#FFFFFF"
+                    />
+                  )}
+                </Pressable>
+              </View>
+              <Text style={[styles.timer, { color: recorderState.isRecording ? '#C62828' : colors.textSecondary }]}>
+                {recorderState.isRecording
+                  ? formatRecordingDuration(recorderState.durationMillis)
+                  : 'اضغط لبدء التسميع'}
+              </Text>
+            </>
+          )}
 
           {recordings.length > 0 && (
             <View style={styles.recordings}>
@@ -416,7 +436,14 @@ export function Tasmi3Panel({ visible, scope, ayahWords, onHide, onReveal, onExi
             </View>
           )}
           {quranLabAvailable() && (
-            <QuranLabTake scope={scope} ayahWords={ayahWords} onHide={onHide} onReveal={onReveal} />
+            <QuranLabTake
+              scope={scope}
+              ayahWords={ayahWords}
+              onHide={onHide}
+              onReveal={onReveal}
+              onProgress={onProgress}
+              onRunningChange={setTakeRunning}
+            />
           )}
           <Pressable
             accessibilityRole="button"
@@ -493,14 +520,14 @@ export function Tasmi3Panel({ visible, scope, ayahWords, onHide, onReveal, onExi
             pressed && styles.pressed,
           ]}>
           <Ionicons
-            name={recorderState.isRecording ? 'stop' : expanded ? 'chevron-down' : 'mic'}
+            name={isListening ? 'stop' : expanded ? 'chevron-down' : 'mic'}
             size={22}
             color={colors.onPrimary}
           />
-          {!expanded && !recorderState.isRecording && (
+          {!expanded && !isListening && (
             <Text style={[styles.floatingLabel, { color: colors.onPrimary }]}>تسميع</Text>
           )}
-          {recorderState.isRecording && <View style={styles.recordingDot} />}
+          {isListening && <View style={styles.recordingDot} />}
         </Pressable>
       )}
     </Animated.View>

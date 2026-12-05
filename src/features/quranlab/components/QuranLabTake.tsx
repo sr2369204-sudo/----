@@ -26,6 +26,13 @@ type Props = {
   ayahWords: string[] | null;
   onHide: () => void;
   onReveal: () => void;
+  /**
+   * Reports the word the reader has reached, so the page can uncover the text
+   * word by word as it is read. It is a place in the text, never a judgement.
+   */
+  onProgress?: (word: number | null) => void;
+  /** Reports whether listening is running, so the floating control can follow. */
+  onRunningChange?: (running: boolean) => void;
 };
 
 type WordResult = {
@@ -83,7 +90,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
  * The model listens to one ayah; after the take, the calibrated engine reads
  * the whole-take heads and marks the corresponding Quran words.
  */
-export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
+export function QuranLabTake({
+  scope,
+  ayahWords,
+  onHide,
+  onReveal,
+  onProgress,
+  onRunningChange,
+}: Props) {
   const colors = useTheme();
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -92,6 +106,13 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
   const [heard, setHeard] = useState<string | null>(null);
   const [readWord, setReadWord] = useState<number | null>(null);
   const runningRef = useRef(false);
+  const readWordRef = useRef(0);
+  const onProgressRef = useRef(onProgress);
+  const onRunningChangeRef = useRef(onRunningChange);
+  useEffect(() => {
+    onProgressRef.current = onProgress;
+    onRunningChangeRef.current = onRunningChange;
+  });
   const wordCount = ayahWords?.length ?? 0;
   const range = scopeRange(scope);
   const singleAyah = !!range && range.from === range.to;
@@ -107,8 +128,10 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
       const progress =
         estimateWordProgressFromCount(chunk.wordCount, wordCount) ??
         estimateWordProgress(chunk.tokens, chunk.settled, wordCount);
-      if (progress !== null) {
-        setReadWord((current) => Math.max(current ?? 0, progress));
+      if (progress !== null && progress > readWordRef.current) {
+        readWordRef.current = progress;
+        setReadWord(progress);
+        onProgressRef.current?.(progress);
       }
     });
     const offEvents = observeQuranLabEvents((event) => {
@@ -117,6 +140,7 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
       } else if (event.type === 'ended' && runningRef.current) {
         runningRef.current = false;
         setRunning(false);
+        onRunningChangeRef.current?.(false);
       }
     });
     return () => {
@@ -175,6 +199,8 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
     setWordResults(null);
     setHeard(null);
     setReadWord(null);
+    readWordRef.current = 0;
+    onProgressRef.current?.(null);
     onHide();
     const started = await startQuranLabTake();
     setBusy(false);
@@ -185,6 +211,7 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
     }
     runningRef.current = true;
     setRunning(true);
+    onRunningChangeRef.current?.(true);
   }
 
   async function stop(): Promise<void> {
@@ -196,7 +223,10 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
     const result = await withTimeout(finishQuranLabTake(), ANALYSIS_TIMEOUT_MS);
     runningRef.current = false;
     setRunning(false);
+    onRunningChangeRef.current?.(false);
     setReadWord(null);
+    readWordRef.current = 0;
+    onProgressRef.current?.(null);
     onReveal();
     if (!result) {
       // A finish that never settles leaves the take open on the native side.
@@ -296,26 +326,32 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
         </Text>
       </View>
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={running ? 'إيقاف الاستماع' : 'بدء الاستماع والتحليل'}
-        disabled={busy || (!running && !canAnalyze)}
-        onPress={() => void (running ? stop() : start())}
-        style={({ pressed }) => [
-          styles.takeButton,
-          { backgroundColor: running ? '#C62828' : colors.primary, borderColor: colors.accent },
-          pressed && styles.pressed,
-          busy && styles.disabled,
+      <View
+        style={[
+          styles.takeRing,
+          { borderColor: running ? 'rgba(198,40,40,0.32)' : 'rgba(201,151,60,0.38)' },
         ]}>
-        {busy ? (
-          <ActivityIndicator color="#FFFFFF" />
-        ) : (
-          <Ionicons name={running ? 'stop' : 'analytics'} size={22} color="#FFFFFF" />
-        )}
-        <Text style={styles.takeLabel}>
-          {running ? 'إيقاف الاستماع' : 'بدء الاستماع والتحليل'}
-        </Text>
-      </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={running ? 'إيقاف التسميع' : 'بدء التسميع'}
+          disabled={busy || (!running && !canAnalyze)}
+          onPress={() => void (running ? stop() : start())}
+          style={({ pressed }) => [
+            styles.takeButton,
+            { backgroundColor: running ? '#C62828' : colors.primary },
+            pressed && styles.pressed,
+            busy && styles.disabled,
+          ]}>
+          {busy ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Ionicons name={running ? 'stop' : 'mic'} size={30} color="#FFFFFF" />
+          )}
+        </Pressable>
+      </View>
+      <Text style={[styles.timer, { color: running ? '#C62828' : colors.textSecondary }]}>
+        {running ? 'جارٍ الاستماع…' : 'اضغط لبدء التسميع'}
+      </Text>
 
       {!singleAyah && (
         <Text style={[styles.note, { color: colors.textSecondary }]}>
@@ -423,8 +459,9 @@ const styles = StyleSheet.create({
   section: { gap: 10, borderTopWidth: 1, paddingTop: 12 },
   head: { flexDirection: 'row', justifyContent: 'flex-end' },
   heading: { fontSize: 12, fontWeight: '800', textAlign: 'right' },
-  takeButton: { minHeight: 44, borderRadius: 12, borderWidth: 1, flexDirection: 'row-reverse', gap: 8, alignItems: 'center', justifyContent: 'center' },
-  takeLabel: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  takeRing: { alignSelf: 'center', width: 96, height: 96, borderRadius: 48, borderWidth: 3, alignItems: 'center', justifyContent: 'center' },
+  takeButton: { width: 78, height: 78, borderRadius: 39, alignItems: 'center', justifyContent: 'center' },
+  timer: { fontSize: 16, fontWeight: '800', textAlign: 'center' },
   heard: { borderRadius: 12, padding: 12, gap: 6 },
   heardLabel: { fontSize: 11, fontWeight: '800', textAlign: 'right' },
   heardText: { fontSize: 20, lineHeight: 34, textAlign: 'right' },

@@ -52,6 +52,8 @@ export type SwipePageViewerProps = {
   activeWordId: string | null;
   /** True while a recitation is running: only its frame is drawn. */
   recitationFocus: boolean;
+  /** Words of one ayah uncovered up to the reader's place during memorisation. */
+  tasmi3Reveal?: { ayahId: string; upTo: number } | null;
   onWordPress: (
     surahNumber: number,
     ayahNumber: number,
@@ -106,6 +108,7 @@ export function SwipePageViewer({
   activeAyahId,
   activeWordId,
   recitationFocus,
+  tasmi3Reveal = null,
   onWordPress,
   onAyahPress,
   onBackgroundPress,
@@ -416,6 +419,7 @@ export function SwipePageViewer({
                     activeAyahId={isCurrent ? activeAyahId : null}
                     activeWordId={isCurrent ? activeWordId : null}
                     recitationFocus={isCurrent ? recitationFocus : false}
+                    tasmi3Reveal={isCurrent ? tasmi3Reveal : null}
                     isInteractive={isCurrent}
                     onWordPress={onWordPress}
                     onAyahPress={onAyahPress}
@@ -465,6 +469,8 @@ type PageSlotProps = {
   activeWordId: string | null;
   /** True while a recitation is running: only its frame is drawn. */
   recitationFocus: boolean;
+  /** Words of one ayah uncovered up to the reader's place during memorisation. */
+  tasmi3Reveal: { ayahId: string; upTo: number } | null;
   isInteractive: boolean;
   onWordPress: (
     surahNumber: number,
@@ -508,6 +514,7 @@ const PageSlot = memo(function PageSlot({
   activeAyahId,
   activeWordId,
   recitationFocus,
+  tasmi3Reveal,
   isInteractive,
   onWordPress,
   onAyahPress,
@@ -572,6 +579,7 @@ const PageSlot = memo(function PageSlot({
         activeAyahId={activeAyahId}
         activeWordId={activeWordId}
         recitationFocus={recitationFocus}
+        tasmi3Reveal={tasmi3Reveal}
         onWordPress={onWordPress}
         onAyahPress={onAyahPress}
         onBackgroundPress={onBackgroundPress}
