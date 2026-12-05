@@ -180,10 +180,12 @@ export function createQuranLabStream(options: {
         const note = typeof message.note === 'string' ? message.note : '';
         const total = typeof message.total === 'number' ? message.total : 0;
         const at = typeof message.at === 'number' ? message.at : 0;
+        const ayah = typeof message.ayah === 'number' ? message.ayah : 0;
         const parts = [`الموديل: ${model}`];
         if (total > 0) {
-          // Short, for him: how far along the ayah the comparison has got, and
-          // whether anything has been painted. The shapes go to the Worker.
+          // Short, for him: which ayah is live, how far along it the comparison
+          // has got, and how many words have been painted.
+          if (ayah > 0) parts.push(`آية ${toArabicDigits(ayah)}`);
           parts.push(`الموضع: ${toArabicDigits(at)}/${toArabicDigits(total)}`);
           parts.push(`كلمات: ${toArabicDigits(painted)}`);
         } else {
