@@ -1,0 +1,40 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.quranlabtajweed'
+version = '1.0.0'
+
+// The app key is never in the repository. It comes from the Gradle property
+// that the Quran Lab config plugin writes at prebuild (from the QURANLAB_KEY
+// environment variable), or from the git-ignored android/local.properties.
+def quranlabKey = project.findProperty('QURANLAB_KEY') ?: ''
+if (!quranlabKey) {
+  def quranlabLocal = rootProject.file('local.properties')
+  if (quranlabLocal.exists()) {
+    def quranlabProps = new Properties()
+    quranlabLocal.withInputStream { quranlabProps.load(it) }
+    quranlabKey = quranlabProps.getProperty('QURANLAB_KEY', '')
+  }
+}
+
+android {
+  namespace 'expo.modules.quranlabtajweed'
+
+  buildFeatures {
+    buildConfig true
+  }
+
+  defaultConfig {
+    minSdkVersion 26
+    versionCode 1
+    versionName '1.0.0'
+    buildConfigField 'String', 'QURANLAB_KEY', "\"${quranlabKey}\""
+  }
+}
+
+dependencies {
+  // Quran Lab's TajweedFormer SDK. The newest release; Maven Central.
+  implementation 'ai.quranlab:tajweedformer:4.0.5'
+}

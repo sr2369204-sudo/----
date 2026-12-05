@@ -29,6 +29,7 @@ import { setNativeImmersive } from '@/features/prayer/services/adhan-native';
 import { downloadMissingVoices } from '@/features/prayer/services/adhan-voice-sync';
 import { AdhanBridge } from '@/features/prayer/components/adhan-bridge';
 import { OfflineLibrary } from '@/features/reader/services/offline-library';
+import { prefetchQuranLabModel } from '@/features/quranlab/services/quranlab-native';
 import { useOfflineDownloadStore } from '@/features/reader/state/offline-download-store';
 import {
   DEFAULT_RECITER_ID,
@@ -132,6 +133,18 @@ function AppLayout() {
     }, 15000);
     return () => clearTimeout(timer);
   }, [database, introFinished]);
+
+  // Download and verify the Quran Lab model once at first launch, never at the
+  // first recitation, so a learner never waits for it mid-take.
+  useEffect(() => {
+    if (!introFinished || Platform.OS !== 'android') {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void prefetchQuranLabModel().catch(() => undefined);
+    }, 30000);
+    return () => clearTimeout(timer);
+  }, [introFinished]);
 
   useEffect(() => {
     if (!introFinished || Platform.OS === 'web' || !Updates.isEnabled) {

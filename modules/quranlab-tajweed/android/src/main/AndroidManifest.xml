@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The SDK records the learner's voice for its own session. It also declares
+       this in its manifest; repeating it here keeps the app's own manifest
+       explicit about what the microphone is used for. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+</manifest>

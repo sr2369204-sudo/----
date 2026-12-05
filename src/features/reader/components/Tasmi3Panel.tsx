@@ -34,6 +34,8 @@ import {
   formatRecordingStamp,
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
+import { QuranLabTake } from '@/features/quranlab/components/QuranLabTake';
+import { quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -411,6 +413,9 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
                 })}
               </ScrollView>
             </View>
+          )}
+          {quranLabAvailable() && (
+            <QuranLabTake scope={scope} onHide={onHide} onReveal={onReveal} />
           )}
           <Pressable
             accessibilityRole="button"

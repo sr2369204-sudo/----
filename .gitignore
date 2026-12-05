@@ -44,3 +44,6 @@ example
 /ios
 /android
 /node_modules
+
+# Quran Lab SDK skill self-check timestamp
+.trae/skills/quranlab-sdk/quranlab-sdk.checked

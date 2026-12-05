@@ -82,7 +82,11 @@
           "locationWhenInUsePermission": "يستخدم التطبيق موقعك مرة واحدة لحساب مواقيت الصلاة على جهازك، ولا يُرسل لأي جهة."
         }
       ],
-      "./plugins/with-adhan-activity.js"
+      "./plugins/with-adhan-activity.js",
+      "./plugins/with-quranlab-sdk.js",
+      "expo-image",
+      "expo-status-bar",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,
