@@ -199,6 +199,7 @@ function fakePage() {
     };
   });
   const document = {
+    body: { classList: { toggle() {} } },
     querySelectorAll: (selector) => {
       if (selector === '[data-kind="word"]') return words;
       return selector === '.recitation-ok, .recitation-wrong'
@@ -221,11 +222,16 @@ function fakePage() {
     },
   };
   const window = {};
-  const run = new Function('document', 'window', `${recitationStatesJs()}; return window.setRecitationStates;`);
-  return { setStates: run(document, window), words };
+  const run = new Function(
+    'document',
+    'window',
+    `${recitationStatesJs()}; return { setStates: window.setRecitationStates, setListening: window.setRecitationListening };`,
+  );
+  const api = run(document, window);
+  return { setStates: api.setStates, setListening: api.setListening, words };
 }
 
-test('the page function colours the words it is given and clears the rest', () => {
+test('the page function colours the words it is given and never takes it back', () => {
   const page = fakePage();
   page.setStates([
     [2, 255, 1, 0],
@@ -236,17 +242,20 @@ test('the page function colours the words it is given and clears the rest', () =
   assert.equal(page.words[1].own.size, 0);
   // A word that is not on this page is ignored, not created.
   page.setStates([[9, 9, 9, 0]]);
-  assert.equal(page.words[0].own.size, 0);
-  assert.equal(page.words[2].own.size, 0);
+  assert.equal(page.words[0].own.has('recitation-ok'), true);
+  assert.equal(page.words[2].own.has('recitation-wrong'), true);
+  // A painted word keeps its colour whatever arrives later: he saw words come
+  // back and go again, and a colour that can be taken away is not a record.
+  page.setStates([]);
+  assert.equal(page.words[0].own.has('recitation-ok'), true);
+  page.setStates([[2, 255, 1, 1]]);
+  assert.equal(page.words[0].own.has('recitation-ok'), true, 'a later verdict must not repaint a painted word');
 });
 
 test('stopping puts every word back to normal', () => {
   const page = fakePage();
   page.setStates([[2, 255, 1, 0]]);
   assert.equal(page.words[0].own.has('recitation-ok'), true);
-  page.setStates([]);
-  assert.equal(page.words[0].own.size, 0);
-  // Anything that is not a list of entries clears rather than throws.
-  page.setStates(null);
+  page.setListening(false);
   assert.equal(page.words[0].own.size, 0);
 });

@@ -112,25 +112,21 @@ function setRecitationListening(listening) {
 // Only the words whose mark differs are touched: a word that is already right
 // keeps its class, so its reveal does not play again, and the page does not
 // blink. A word that has left the set goes back to how the page draws it.
+// A word that has been painted keeps its colour. Nothing the engine sends
+// afterwards can take it away - not a shorter list, not a verdict that changed
+// its mind. Only stopping the session puts the page back.
 function setRecitationStates(entries) {
-  if (!Array.isArray(entries)) entries = [];
-  var next = new Map();
+  if (!Array.isArray(entries)) return;
   for (var i = 0; i < entries.length; i++) {
     var entry = entries[i];
     var key = entry[0] + ":" + entry[1] + ":" + entry[2];
     var state = entry[3] ? "wrong" : "ok";
-    next.set(key, state);
-    if (recitationApplied.get(key) === state) continue;
+    // The first verdict is the verdict. A word painted green stays green, one
+    // painted red stays red; a later update cannot take a colour back.
+    if (recitationApplied.has(key)) continue;
+    recitationApplied.set(key, state);
     recitationPaint(key, state);
   }
-  recitationApplied.forEach(function (state, key) {
-    if (next.has(key)) return;
-    var element = recitationWordMap().get(key);
-    if (!element) return;
-    if (element.classList.contains("recitation-ok")) element.classList.remove("recitation-ok");
-    if (element.classList.contains("recitation-wrong")) element.classList.remove("recitation-wrong");
-  });
-  recitationApplied = next;
 }
 window.setRecitationListening = setRecitationListening;
 window.setRecitationStates = setRecitationStates;`;
