@@ -582,6 +582,9 @@ const PageSlot = memo(function PageSlot({
         topicBands={topicBands}
         hiddenAyahIds={hiddenAyahIds}
         recitationStates={recitationStates}
+        // Without this the page never hears that a session is running: it keeps
+        // its default, which is "not listening", and every word stays visible.
+        recitationListening={recitationListening}
         activeAyahId={activeAyahId}
         activeWordId={activeWordId}
         recitationFocus={recitationFocus}
