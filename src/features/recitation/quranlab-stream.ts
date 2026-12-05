@@ -33,6 +33,12 @@ export type QuranLabStream = {
 
 type Post = (js: string) => void;
 
+const ARABIC_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+
+function toArabicDigits(value: number): string {
+  return String(value).replace(/[0-9]/g, (digit) => ARABIC_DIGITS[Number(digit)]);
+}
+
 function wordsOf(text: string): string[] {
   return text
     .split(/[\s\u060C\u061B\u061F.,:;!?()"'\-\u2013\u2014]+/)
@@ -133,6 +139,33 @@ export function createQuranLabStream(options: {
         // The real reason, never a generic word: a spike that fails on the phone
         // has to say why, or the only way to find out is another build.
         setStatus(`المحرك وقف: ${(text || code).slice(0, 60)}`);
+        return;
+      }
+      if (type === 'stats') {
+        // The whole diagnostic on one line: whether the model is there, whether
+        // the engine is producing chunks at all, whether any of them carry
+        // words, and the last thing it heard. A screenshot then says exactly
+        // where it stops.
+        const model =
+          message.model === 'ready'
+            ? 'جاهز'
+            : message.model === 'downloading'
+              ? 'بينزل'
+              : message.model === 'failed'
+                ? 'فشل'
+                : 'لسه';
+        const events = typeof message.chunks === 'number' ? message.chunks : 0;
+        const texts = typeof message.texts === 'number' ? message.texts : 0;
+        const last = typeof message.last === 'string' ? message.last : '';
+        const note = typeof message.note === 'string' ? message.note : '';
+        const parts = [
+          `الموديل: ${model}`,
+          `أحداث: ${toArabicDigits(events)}`,
+          `نص: ${toArabicDigits(texts)}`,
+        ];
+        if (note) parts.push(note);
+        if (last) parts.push(`«${last}»`);
+        setStatus(parts.join(' · '));
         return;
       }
       if (type !== 'chunk') return;
