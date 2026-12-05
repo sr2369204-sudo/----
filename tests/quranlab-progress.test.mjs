@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { estimateWordProgress } from '../src/features/quranlab/feedback/progress.ts';
+import { estimateWordProgress, estimateWordProgressFromCount } from '../src/features/quranlab/feedback/progress.ts';
 
 test('estimates the current word from settled word-boundary tokens', () => {
   const tokens = JSON.stringify([
@@ -30,4 +30,19 @@ test('ignores malformed tokens and invalid word counts', () => {
   assert.equal(estimateWordProgress('not-json', 1, 3), null);
   assert.equal(estimateWordProgress('[{\"id\":\"word\"}]', 1, 3), null);
   assert.equal(estimateWordProgress('[{\"id\":2}]', 1, 0), null);
+});
+
+test('follows the SDK word count as the reader place in the ayah', () => {
+  assert.equal(estimateWordProgressFromCount(1, 5), 1);
+  assert.equal(estimateWordProgressFromCount(3, 5), 3);
+});
+
+test('keeps the counted place within the selected ayah', () => {
+  assert.equal(estimateWordProgressFromCount(9, 5), 5);
+});
+
+test('counts no place before a word is heard', () => {
+  assert.equal(estimateWordProgressFromCount(0, 5), null);
+  assert.equal(estimateWordProgressFromCount(2, 0), null);
+  assert.equal(estimateWordProgressFromCount(undefined, 5), null);
 });

@@ -58,6 +58,8 @@ export type QuranLabChunk = {
   /** How many tokens of the chunk are settled; the rest may still change. */
   settled: number;
   isFinal: boolean;
+  /** Words the SDK has heard in the whole take so far, split at the word bar. */
+  wordCount: number;
   /** JSON array of `{ id, name, firstMs, lastMs, confidence }`. */
   tokens: string;
 };

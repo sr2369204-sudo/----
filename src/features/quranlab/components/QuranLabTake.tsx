@@ -7,8 +7,9 @@ import { toArabicNumberString } from '@/features/reader/services/mushaf-page-mar
 import { useTheme } from '@/hooks/use-theme';
 
 import { analyzeTake, type EngineInput } from '../feedback/engine';
-import { estimateWordProgress } from '../feedback/progress';
+import { estimateWordProgress, estimateWordProgressFromCount } from '../feedback/progress';
 import {
+  cancelQuranLabTake,
   finishQuranLabTake,
   observeQuranLabChunks,
   observeQuranLabEvents,
@@ -59,6 +60,25 @@ function classLabel(siteClass: string): string {
   return CLASS_LABELS[siteClass] ?? siteClass;
 }
 
+/** An analysis step that never settles must not leave the screen loading forever. */
+const ANALYSIS_TIMEOUT_MS = 20000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise<T | null>((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
 /**
  * The model listens to one ayah; after the take, the calibrated engine reads
  * the whole-take heads and marks the corresponding Quran words.
@@ -69,6 +89,7 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [wordResults, setWordResults] = useState<WordResult[] | null>(null);
+  const [heard, setHeard] = useState<string | null>(null);
   const [readWord, setReadWord] = useState<number | null>(null);
   const runningRef = useRef(false);
   const wordCount = ayahWords?.length ?? 0;
@@ -81,7 +102,11 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
       if (!runningRef.current) {
         return;
       }
-      const progress = estimateWordProgress(chunk.tokens, chunk.settled, wordCount);
+      // The SDK's own word split of the whole take is the reader's place in the
+      // text; the token boundaries stay a fallback for a bridge without it.
+      const progress =
+        estimateWordProgressFromCount(chunk.wordCount, wordCount) ??
+        estimateWordProgress(chunk.tokens, chunk.settled, wordCount);
       if (progress !== null) {
         setReadWord((current) => Math.max(current ?? 0, progress));
       }
@@ -148,6 +173,7 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
     setBusy(true);
     setNote(null);
     setWordResults(null);
+    setHeard(null);
     setReadWord(null);
     onHide();
     const started = await startQuranLabTake();
@@ -167,23 +193,36 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
     if (range) {
       reportQuranLabRecited(range.surah, range.from, range.to);
     }
-    const result = await finishQuranLabTake();
+    const result = await withTimeout(finishQuranLabTake(), ANALYSIS_TIMEOUT_MS);
     runningRef.current = false;
     setRunning(false);
     setReadWord(null);
     onReveal();
     if (!result) {
+      // A finish that never settles leaves the take open on the native side.
+      cancelQuranLabTake();
       setBusy(false);
-      setNote('تعذّر إنهاء الاستماع.');
+      setNote('تعذّر إنهاء الاستماع؛ أُوقف الأخذ. أعد المحاولة.');
       return;
     }
+    // What was heard is shown whether or not the engine can run.
+    setHeard(result.text.trim() ? result.text.trim() : null);
 
     if (!range || range.from !== range.to || !ayahWords) {
       setBusy(false);
       setNote('لم تتوفر آية واحدة ونصّها للمقارنة؛ لم نعرض حكمًا على التلاوة.');
       return;
     }
-    const { input, error } = await buildInput(result, range.surah, range.from);
+    const built = await withTimeout(
+      buildInput(result, range.surah, range.from),
+      ANALYSIS_TIMEOUT_MS,
+    );
+    if (!built) {
+      setBusy(false);
+      setNote('تأخّر تجهيز مرجع الآية؛ لم نعرض حكمًا على التلاوة.');
+      return;
+    }
+    const { input, error } = built;
     if (!input) {
       setBusy(false);
       setNote(error);
@@ -345,6 +384,13 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
         </View>
       )}
 
+      {heard && !wordResults && (
+        <View style={[styles.heard, { backgroundColor: colors.backgroundSelected }]}>
+          <Text style={[styles.heardLabel, { color: colors.textSecondary }]}>ما سمعه النموذج</Text>
+          <Text style={[styles.heardText, { color: colors.text }]}>{heard}</Text>
+        </View>
+      )}
+
       {__DEV__ && (
         <Pressable
           accessibilityRole="button"
@@ -381,6 +427,7 @@ const styles = StyleSheet.create({
   takeLabel: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   heard: { borderRadius: 12, padding: 12, gap: 6 },
   heardLabel: { fontSize: 11, fontWeight: '800', textAlign: 'right' },
+  heardText: { fontSize: 20, lineHeight: 34, textAlign: 'right' },
   liveLabel: { fontSize: 12, fontWeight: '700', textAlign: 'right' },
   progressDisclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'right' },
   results: { borderRadius: 12, padding: 12, gap: 8 },

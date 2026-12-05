@@ -38,3 +38,20 @@ export function estimateWordProgress(
 
   return Math.min(wordIndex, wordCount);
 }
+
+/**
+ * يقدّر موضع الكلمة من عدد الكلمات التي قسّمها النموذج نفسه في الأخذ كله حتى
+ * الآن، وهو المكان الذي بلغه صوت القارئ في النص، لا حكمٌ على النطق.
+ */
+export function estimateWordProgressFromCount(
+  decodedWordCount: number,
+  wordCount: number,
+): number | null {
+  if (!Number.isInteger(decodedWordCount) || decodedWordCount < 1) {
+    return null;
+  }
+  if (!Number.isInteger(wordCount) || wordCount < 1) {
+    return null;
+  }
+  return Math.min(decodedWordCount, wordCount);
+}

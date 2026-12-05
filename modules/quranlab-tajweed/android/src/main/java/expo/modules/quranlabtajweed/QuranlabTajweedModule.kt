@@ -124,7 +124,19 @@ class QuranlabTajweedModule : Module() {
       val started = model.listen(feedbackOptions(model))
       session = started
       chunksPump = appContext.backgroundCoroutineScope.launch {
-        started.chunks.collect { chunk -> sendEvent("onChunk", chunkPayload(chunk)) }
+        var reported = false
+        started.chunks.collect { chunk ->
+          // One chunk that cannot cross the bridge must never stop the stream:
+          // the take goes on and the learner keeps hearing it.
+          try {
+            sendEvent("onChunk", chunkPayload(chunk))
+          } catch (error: Throwable) {
+            if (!reported) {
+              reported = true
+              sendEvent("onEvent", mapOf("type" to "error", "message" to (error.message ?: "")))
+            }
+          }
+        }
       }
       appContext.backgroundCoroutineScope.launch {
         started.events.collect { event -> sendEvent("onEvent", eventPayload(event)) }
@@ -314,6 +326,10 @@ class QuranlabTajweedModule : Module() {
     "text" to chunk.decoded.text,
     "settled" to chunk.decoded.settled,
     "isFinal" to chunk.decoded.isFinal,
+    // The SDK splits what was heard into words itself (every chunk carries the
+    // whole take decoded), so the app follows the learner's place in the text
+    // from the model's own count instead of guessing it from the tokens.
+    "wordCount" to chunk.decoded.words.size,
     "tokens" to tokensJson(chunk),
   )
 
