@@ -249,6 +249,23 @@ type Candidate = {
   marks: AlignedWord[];
 };
 
+/**
+ * Drops the written words that come after the last word he actually said.
+ *
+ * The alignment window always reaches a little past the phrase, so the words at
+ * its end are simply not reached yet - they are not words he skipped. Only a gap
+ * between words he did say can be a missing word, and a mark on a word he never
+ * got to is a difference shown on a correct recitation.
+ */
+function trimTrailingMissing(marks: AlignedWord[]): AlignedWord[] {
+  let lastSaid = -1;
+  for (let index = 0; index < marks.length; index += 1) {
+    const status = marks[index].status;
+    if (status === 'ok' || status === 'close' || status === 'wrong') lastSaid = index;
+  }
+  return marks.filter((mark, index) => index <= lastSaid || mark.status !== 'missing');
+}
+
 function scoreAt(
   corpus: RecitationCorpus,
   start: number,
@@ -289,7 +306,7 @@ function scoreAt(
     cursor: last < 0 ? from : from + last + 1,
     matched,
     score: span === 0 || heard.length === 0 ? 0 : matched / Math.max(heard.length, span),
-    marks: alignment.words,
+    marks: trimTrailingMissing(alignment.words),
   };
 }
 
@@ -417,14 +434,7 @@ function track(
   // A written word after the last word he actually said is not a word he
   // skipped: the window simply ended before he reached it. Only a gap between
   // words he did say can be a missing word.
-  let lastSaid = -1;
-  for (let index = 0; index < check.marks.length; index += 1) {
-    const status = check.marks[index].status;
-    if (status === 'ok' || status === 'close' || status === 'wrong') lastSaid = index;
-  }
-  const marks = check.marks.filter(
-    (mark, index) => index <= lastSaid || mark.status !== 'missing',
-  );
+  const marks = trimTrailingMissing(check.marks);
   let written = 0;
   for (const mark of marks) {
     if (mark.status !== 'extra') written += 1;
