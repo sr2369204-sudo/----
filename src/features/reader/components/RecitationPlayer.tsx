@@ -716,7 +716,9 @@ type ScopeDialogProps = {
   error: string | null;
   onSelectReciter: (reciterId: number) => void;
   onConfirm: (scope: RecitationScope) => void;
-  onTasmi3: (scope: RecitationScope) => void;
+  /** Memorisation mode is started from the reader's own button now, so the
+   * dialog only offers it when a caller asks for that intent. */
+  onTasmi3?: (scope: RecitationScope) => void;
   onClose: () => void;
   chapterOnly: boolean;
   ayahSeek?: boolean;
@@ -1056,7 +1058,7 @@ export function RecitationScopeDialog({
           )}
 
           <View style={styles.footerRow}>
-            {isTasmi3 && (
+            {isTasmi3 && onTasmi3 && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="بدء التسميع"
@@ -1064,7 +1066,7 @@ export function RecitationScopeDialog({
               onPress={() => {
                 setLocalError(null);
                 try {
-                  onTasmi3(getSelectedScope());
+                  onTasmi3?.(getSelectedScope());
                 } catch (validationError) {
                   setLocalError(
                     friendlyError(validationError, 'تحقق من القيم المدخلة.'),
