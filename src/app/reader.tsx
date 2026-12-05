@@ -79,7 +79,7 @@ import {
   type RepeatMode,
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
-import { TilawaWebView } from '@/features/recitation/tilawa-webview';
+import { QuranLabWebView } from '@/features/recitation/quranlab-webview';
 import { useLiveRecitation } from '@/features/recitation/use-live-recitation';
 import type { RecitationAnchor } from '@/features/recitation/position';
 import { recitationStatusLine } from '@/features/recitation/status-line';
@@ -2351,8 +2351,9 @@ export default function ReaderScreen() {
       )}
       {highlightError && <Text accessibilityRole="alert" style={styles.error}>{highlightError}</Text>}
       {live.spike && (
-        <TilawaWebView
+        <QuranLabWebView
           stream={live.spike.stream}
+          expanded={live.keyPrompt}
           surah={live.spike.surah}
           fromAyah={live.spike.fromAyah}
           toAyah={live.spike.toAyah}

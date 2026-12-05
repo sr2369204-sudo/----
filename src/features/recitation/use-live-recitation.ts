@@ -24,7 +24,7 @@ import { buildCorpus, type RecitationCorpus } from './corpus';
 import { createRecitationEngine, type RecitationEngine } from './engine';
 import { createWorkerEngine } from './worker-engine';
 import { createWorkerStream, type WorkerStream } from './worker-stream';
-import { createTilawaStream, type TilawaStream } from './tilawa-stream';
+import { createQuranLabStream, type QuranLabStream } from './quranlab-stream';
 import { createWindowStream, type WindowStream } from './window-stream';
 import { SHORT_PHRASE_POLICY } from './phrase';
 import {
@@ -51,7 +51,9 @@ export type LiveRecitation = {
   snapshot: RecitationSnapshot;
   /** The Tilawa engine in its WebView, when a spike session is running. The
    * screen renders it so the engine has somewhere to run; it draws nothing. */
-  spike: { stream: TilawaStream; surah: number; fromAyah: number; toAyah: number } | null;
+  spike: { stream: QuranLabStream; surah: number; fromAyah: number; toAyah: number } | null;
+  /** The engine page needs its key typed once on this device. */
+  keyPrompt: boolean;
   /** The spike's own line: what the engine page is doing, then what it measured.
    * It replaces the phrase-engine line, which has nothing to say here. */
   spikeLine: string | null;
@@ -155,10 +157,11 @@ export function useLiveRecitation(): LiveRecitation {
   /** The window stream to the Worker, alive only while a session runs. */
   const streamRef = useRef<WindowStream | null>(null);
   /** The Tilawa engine in its WebView, alive only while a spike session runs. */
-  const tilawaRef = useRef<TilawaStream | null>(null);
+  const tilawaRef = useRef<QuranLabStream | null>(null);
   const [spikeLine, setSpikeLine] = useState<string | null>(null);
+  const [keyPrompt, setKeyPrompt] = useState(false);
   const [spike, setSpike] = useState<{
-    stream: TilawaStream;
+    stream: QuranLabStream;
     surah: number;
     fromAyah: number;
     toAyah: number;
@@ -180,9 +183,6 @@ export function useLiveRecitation(): LiveRecitation {
     // The same audio goes to the server as it is spoken, so words can be judged
     // while he is still reciting instead of after a phrase is cut.
     streamRef.current?.push(new Int16Array(buffer.data), rate);
-    // In the spike the audio goes to the engine in the WebView instead, and the
-    // words come back from the phone.
-    tilawaRef.current?.push(new Int16Array(buffer.data), rate);
     // The spike's line is the engine page's own: its download progress, then the
     // measured latency. The server readout must not overwrite it.
     if (TILAWA_SPIKE) return;
@@ -348,34 +348,36 @@ export function useLiveRecitation(): LiveRecitation {
         // The engine in the WebView: the words come back as positions, and each
         // position is handed to the session as the words just heard, so the
         // page paints them through the path it already has.
-        const tilawa = createTilawaStream({
+        const quranlab = createQuranLabStream({
           onWords: (heard) => {
             if (generationRef.current !== generation) return;
             sessionRef.current?.feedWords(heard, 0);
-            const engine = tilawaRef.current;
-            if (!engine) return;
-            const { median, worst, count } = engine.latency;
-            if (count > 0) {
-              setSpikeLine(
-                `${toArabicDigits(engine.words)} كلمة · متوسط ${toArabicDigits(median)} · أسوأ ${toArabicDigits(worst)} مللي`,
-              );
-            }
           },
           onStatus: (line) => {
             if (generationRef.current !== generation) return;
             setSpikeLine(line);
           },
-          onClose: () => {
-            // The page has already said why, in its own words; this only has to
-            // stop pretending the engine is still coming up.
+          onKeyNeeded: () => {
             if (generationRef.current !== generation) return;
+            setKeyPrompt(true);
+          },
+          onKeySaved: () => {
+            if (generationRef.current !== generation) return;
+            setKeyPrompt(false);
+            setSpikeLine('بنكلم Quran Lab');
+            const passageNow = anchorRef.current ?? { surahNumber: 1, fromAyah: 1, toAyah: 7 };
+            tilawaRef.current?.boot({
+              surah: passageNow.surahNumber,
+              fromAyah: passageNow.fromAyah,
+              toAyah: passageNow.toAyah,
+            });
           },
         });
-        tilawaRef.current = tilawa;
+        tilawaRef.current = quranlab;
         setSpikeLine('بفتح صفحة المحرك');
         const passage = anchorRef.current ?? { surahNumber: 1, fromAyah: 1, toAyah: 7 };
         setSpike({
-          stream: tilawa,
+          stream: quranlab,
           surah: passage.surahNumber,
           fromAyah: passage.fromAyah,
           toAyah: passage.toAyah,
@@ -397,14 +399,6 @@ export function useLiveRecitation(): LiveRecitation {
           onWords: (heard) => {
             if (generationRef.current !== generation) return;
             sessionRef.current?.feedWords(heard, 0);
-            const engine = tilawaRef.current;
-            if (!engine) return;
-            const { median, worst, count } = engine.latency;
-            if (count > 0) {
-              setSpikeLine(
-                `${toArabicDigits(engine.words)} كلمة · متوسط ${toArabicDigits(median)} · أسوأ ${toArabicDigits(worst)} مللي`,
-              );
-            }
           },
           onClose: () => {
             if (generationRef.current !== generation) return;
@@ -445,6 +439,7 @@ export function useLiveRecitation(): LiveRecitation {
     tilawaRef.current = null;
     setSpike(null);
     setSpikeLine(null);
+    setKeyPrompt(false);
     try {
       stream.stop();
     } catch {
@@ -454,11 +449,8 @@ export function useLiveRecitation(): LiveRecitation {
     sessionRef.current = null;
     // The spike's number, left on screen after the session: the words it painted
     // and how long each took from the audio arriving to the word being known.
-    if (TILAWA_SPIKE && spikeEngine && spikeEngine.latency.count > 0) {
-      const { median, worst, count } = spikeEngine.latency;
-      setNotice(
-        `تلاوة · ${toArabicDigits(count)} كلمة · متوسط ${toArabicDigits(median)} · أسوأ ${toArabicDigits(worst)} مللي`,
-      );
+    if (TILAWA_SPIKE && spikeEngine && spikeEngine.words > 0) {
+      setNotice(`Quran Lab · ${toArabicDigits(spikeEngine.words)} كلمة · ${toArabicDigits(spikeEngine.windows)} مقطع`);
     }
     // The page goes back to how it draws itself - no word left hidden or
     // coloured - and the screen forgets the session entirely: the page number
@@ -502,6 +494,7 @@ export function useLiveRecitation(): LiveRecitation {
     readout,
     diag,
     spikeLine,
+    keyPrompt,
     model,
     start,
     stop,
