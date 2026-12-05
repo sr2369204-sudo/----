@@ -87,9 +87,9 @@ export function Tasmi3Panel({ visible, scope, ayahWords, ayahWordCounts, onProgr
     () => recordings.find((recording) => recording.id === playingId) ?? null,
     [recordings, playingId],
   );
-  // Either path — Quran Lab listening or the plain recorder — lights the same
-  // stop state on the floating control.
-  const isListening = takeRunning || recorderState.isRecording;
+  // The floating control follows the active path only; a stale recorder state
+  // must not make the Quran Lab flow look as though it is listening.
+  const isListening = quranLabAvailable() ? takeRunning : recorderState.isRecording;
   const isPlayingCurrent = !!currentRecording && playerStatus.playing;
   const panResponder = useMemo(
     () =>

@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
+import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { friendlyError } from '@/features/errors/friendly-error';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
 import { toArabicNumberString } from '@/features/reader/services/mushaf-page-markup';
 import { useTheme } from '@/hooks/use-theme';
@@ -117,6 +119,7 @@ export function QuranLabTake({
   const runningRef = useRef(false);
   const finishingRef = useRef(false);
   const speechEndedRef = useRef(false);
+  const startErrorRef = useRef<string | null>(null);
   const readWordRef = useRef(0);
   const settledWordRef = useRef(0);
   const finishTakeRef = useRef<() => void>(() => undefined);
@@ -167,7 +170,12 @@ export function QuranLabTake({
     });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
-        setNote(event.message || event.fix || 'تعذّر الاستماع.');
+        const message = friendlyError(
+          event.message || event.error || event.fix,
+          'تعذّر الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت ثم أعد المحاولة.',
+        );
+        startErrorRef.current = message;
+        setNote(message);
       } else if (event.type === 'speech_started') {
         speechEndedRef.current = false;
       } else if (event.type === 'speech_ended') {
@@ -244,6 +252,7 @@ export function QuranLabTake({
     setBusy(true);
     setNote(null);
     setWordResults(null);
+    startErrorRef.current = null;
     finishingRef.current = false;
     speechEndedRef.current = false;
     setReadWord(null);
@@ -251,11 +260,36 @@ export function QuranLabTake({
     settledWordRef.current = 0;
     onProgressRef.current?.(null);
     onHide();
-    const started = await startQuranLabTake();
-    setBusy(false);
-    if (!started) {
-      onReveal();
-      setNote('تعذّر بدء الاستماع.');
+    try {
+      const permission = await requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        setBusy(false);
+        setNote('لم يتم منح إذن الميكروفون. اسمح به من إعدادات التطبيق ثم أعد المحاولة.');
+        return;
+      }
+      const started = await startQuranLabTake();
+      setBusy(false);
+      if (!started) {
+        runningRef.current = false;
+        setRunning(false);
+        onRunningChangeRef.current?.(false);
+        setNote(
+          startErrorRef.current ??
+            'تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.',
+        );
+        return;
+      }
+    } catch (error) {
+      const message = friendlyError(
+        error,
+        'تعذّر بدء الاستماع. تحقق من إذن الميكروفون ثم أعد المحاولة.',
+      );
+      startErrorRef.current = message;
+      setBusy(false);
+      setRunning(false);
+      runningRef.current = false;
+      onRunningChangeRef.current?.(false);
+      setNote(message);
       return;
     }
     runningRef.current = true;
