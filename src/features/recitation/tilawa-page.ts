@@ -1,0 +1,148 @@
+/**
+ * The page that runs Tilawa v2 on the phone.
+ *
+ * The model is ONNX and runs on WASM, so it needs a JavaScript runtime with a
+ * real WebAssembly engine - the phone's own JS runtime has none. A WebView has
+ * one, and it is already in the app for the mushaf page itself, so the engine
+ * lives there: this page loads `@tilawa/core/web` from a CDN, takes the
+ * microphone audio the app hands it, and posts back the word it heard.
+ *
+ * Nothing of the mushaf page is involved: this page has no DOM to show. It is
+ * one by one pixels, off screen, and every word it reports is painted by the
+ * app through the same CSS the page already has.
+ *
+ * The audio is handed over as base64 int16 (the microphone's own format) and
+ * kept in a queue until the model is loaded, so the first seconds of a session
+ * are not lost while the engine warms up. Every word it reports carries the
+ * time it took from the audio arriving here to the word being known, which is
+ * the number this spike exists to measure.
+ */
+export const TILAWA_PAGE_HTML = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body>
+<script type="module">
+var post = function (m) {
+  try { window.ReactNativeWebView.postMessage(JSON.stringify(m)); } catch (e) {}
+};
+var tilawa = null;
+var session = null;
+var queue = [];
+var arrivals = [];
+var queuedMs = 0;
+var draining = false;
+var ready = false;
+var stopped = false;
+
+function b64ToFloat32(b64) {
+  var bin = atob(b64);
+  var n = bin.length >> 1;
+  var out = new Float32Array(n);
+  for (var i = 0; i < n; i++) {
+    var v = bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8);
+    if (v >= 32768) v -= 65536;
+    out[i] = v / 32768;
+  }
+  return out;
+}
+
+function wallForAudio(timeMs) {
+  for (var i = 0; i < arrivals.length; i++) {
+    if (arrivals[i].endMs >= timeMs) return arrivals[i].wallMs;
+  }
+  return arrivals.length ? arrivals[arrivals.length - 1].wallMs : performance.now();
+}
+
+// Two ways to the same module: a CDN that is down or blocked must not be the
+// end of a session, so the second one is tried before the page gives up.
+async function importEngine() {
+  var urls = [
+    'https://esm.sh/@tilawa/core@2.1.0/web',
+    'https://cdn.jsdelivr.net/npm/@tilawa/core@2.1.0/web/+esm',
+  ];
+  var lastError = null;
+  for (var i = 0; i < urls.length; i++) {
+    try {
+      return await import(urls[i]);
+    } catch (err) {
+      lastError = err;
+      post({ t: 'status', line: 'مصدر المحرك ' + (i + 1) + ' فشل' });
+    }
+  }
+  throw lastError;
+}
+
+async function boot(opts) {
+  try {
+    post({ t: 'status', line: 'تحميل المحرك' });
+    var mod = await importEngine();
+    tilawa = await mod.createTilawa({
+      onProgress: function (p) {
+        post({ t: 'progress', fraction: p.fraction, stage: p.stage });
+      },
+    });
+    post({ t: 'status', line: 'تشغيل المحرك' });
+    session = tilawa.startMemorization({
+      surah: opts.surah,
+      fromAyah: opts.fromAyah,
+      toAyah: opts.toAyah,
+    });
+    session.subscribe(function (e) {
+      if (e.type === 'position' && e.observed && e.observed[0]) {
+        var w = e.observed[0].word;
+        post({
+          t: 'pos',
+          s: w.surah,
+          a: w.ayah,
+          w: w.word,
+          state: e.state,
+          lat: Math.max(0, performance.now() - wallForAudio(e.timeMs)),
+        });
+      } else if (e.type === 'checker' && e.state === 'confirmed') {
+        post({ t: 'mistake' });
+      }
+    });
+    ready = true;
+    post({ t: 'ready' });
+    void drain();
+  } catch (err) {
+    post({ t: 'err', message: String((err && err.message) || err) });
+  }
+}
+
+async function drain() {
+  if (draining) return;
+  draining = true;
+  while (ready && !stopped && queue.length > 0) {
+    var chunk = queue.shift();
+    try {
+      await session.pushAudio(chunk, 16000);
+    } catch (err) {
+      post({ t: 'err', message: String((err && err.message) || err) });
+      break;
+    }
+  }
+  draining = false;
+}
+
+window.__tilawaBoot = boot;
+window.__tilawaPush = function (b64) {
+  if (stopped) return;
+  var samples = b64ToFloat32(b64);
+  queuedMs += samples.length / 16;
+  arrivals.push({ endMs: queuedMs, wallMs: performance.now() });
+  while (arrivals.length > 400) arrivals.shift();
+  queue.push(samples);
+  void drain();
+};
+window.__tilawaStop = async function () {
+  stopped = true;
+  ready = false;
+  queue = [];
+  try { if (session && session.end) await session.end(); } catch (e) {}
+  post({ t: 'stopped' });
+};
+post({ t: 'page' });
+</script>
+</body>
+</html>`;

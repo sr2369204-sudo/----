@@ -24,6 +24,7 @@ import { buildCorpus, type RecitationCorpus } from './corpus';
 import { createRecitationEngine, type RecitationEngine } from './engine';
 import { createWorkerEngine } from './worker-engine';
 import { createWorkerStream, type WorkerStream } from './worker-stream';
+import { createTilawaStream, type TilawaStream } from './tilawa-stream';
 import { createWindowStream, type WindowStream } from './window-stream';
 import { SHORT_PHRASE_POLICY } from './phrase';
 import {
@@ -37,10 +38,20 @@ import { RecitationSession, type RecitationSnapshot } from './session';
 import { toArabicDigits } from './status-line';
 import type { RecitationAnchor } from './position';
 
+/**
+ * The spike: Tilawa v2 running in a WebView instead of the Worker, so the words
+ * come from the phone itself. It is a separate switch because it replaces the
+ * engine, not the page: everything the screen draws stays exactly as it is.
+ */
+export const TILAWA_SPIKE = true;
+
 export type PermissionState = 'unknown' | 'granted' | 'denied';
 
 export type LiveRecitation = {
   snapshot: RecitationSnapshot;
+  /** The Tilawa engine in its WebView, when a spike session is running. The
+   * screen renders it so the engine has somewhere to run; it draws nothing. */
+  spike: { stream: TilawaStream; surah: number; fromAyah: number; toAyah: number } | null;
   /** A line the screen must show: why the session did not start, or why nothing
    * is being heard. Null when there is nothing to say. */
   notice: string | null;
@@ -140,6 +151,14 @@ export function useLiveRecitation(): LiveRecitation {
 
   /** The window stream to the Worker, alive only while a session runs. */
   const streamRef = useRef<WindowStream | null>(null);
+  /** The Tilawa engine in its WebView, alive only while a spike session runs. */
+  const tilawaRef = useRef<TilawaStream | null>(null);
+  const [spike, setSpike] = useState<{
+    stream: TilawaStream;
+    surah: number;
+    fromAyah: number;
+    toAyah: number;
+  } | null>(null);
   /** The native stream, so a buffer can be labelled with the rate it really has. */
   const audioStreamRef = useRef<{ sampleRate?: number } | null>(null);
 
@@ -153,6 +172,9 @@ export function useLiveRecitation(): LiveRecitation {
     // The same audio goes to the server as it is spoken, so words can be judged
     // while he is still reciting instead of after a phrase is cut.
     streamRef.current?.push(new Int16Array(buffer.data), rate);
+    // In the spike the audio goes to the engine in the WebView instead, and the
+    // words come back from the phone.
+    tilawaRef.current?.push(new Int16Array(buffer.data), rate);
     const now = Date.now();
     if (now - diagAtRef.current > 400) {
       diagAtRef.current = now;
@@ -180,7 +202,11 @@ export function useLiveRecitation(): LiveRecitation {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      if (await modelIsReady()) {
+      if (TILAWA_SPIKE) {
+        // The spike brings its own engine; the phone's model files have nothing
+        // to do with it, so the button must never wait on them.
+        setModel({ phase: 'ready', fraction: 1, written: 0, total: 0, file: '', line: 'المحرك جاهز' });
+      } else if (await modelIsReady()) {
         setModel({
           phase: 'ready',
           fraction: 1,
@@ -245,7 +271,7 @@ export function useLiveRecitation(): LiveRecitation {
 
     // The model is the one thing that can make a session pointless. Say so and
     // offer the download; never start and wait in silence.
-    if (!(await modelIsReady())) {
+    if (!TILAWA_SPIKE && !(await modelIsReady())) {
       setNotice('محرك التسميع مش موجود، نزّله الأول (حوالي ١٠٤ ميجا)');
       return;
     }
@@ -261,12 +287,14 @@ export function useLiveRecitation(): LiveRecitation {
     setSnapshot({ ...EMPTY_SNAPSHOT, listening: true });
     try {
       if (!corpusRef.current) corpusRef.current = createCorpus();
-      await engine.prepare();
+      if (!TILAWA_SPIKE) await engine.prepare();
       // The one-time check the readout shows at the start of a session: what the
       // session was actually created with, not what was asked for.
       const runtime = engine.runtime;
       setReadout(
-        runtime
+        TILAWA_SPIKE
+          ? 'تلاوة · على الموبايل'
+          : runtime
           ? runtime.provider === 'worker'
             ? 'سيرفر'
             : `${toArabicDigits(runtime.threads)} خيوط · ${runtime.provider === 'nnapi' ? 'NNAPI' : 'CPU'}`
@@ -305,6 +333,43 @@ export function useLiveRecitation(): LiveRecitation {
       sessionRef.current = session;
       session.setAnchor(anchorRef.current);
       session.start();
+      if (TILAWA_SPIKE) {
+        // The engine in the WebView: the words come back as positions, and each
+        // position is handed to the session as the words just heard, so the
+        // page paints them through the path it already has.
+        const tilawa = createTilawaStream({
+          onWords: (heard) => {
+            if (generationRef.current !== generation) return;
+            sessionRef.current?.feedWords(heard, 0);
+            const engine = tilawaRef.current;
+            if (!engine) return;
+            const { median, worst, count } = engine.latency;
+            if (count > 0) {
+              setDiag(
+                `${toArabicDigits(engine.words)} كلمة · متوسط ${toArabicDigits(median)} · أسوأ ${toArabicDigits(worst)} مللي`,
+              );
+            }
+          },
+          onStatus: (line) => {
+            if (generationRef.current !== generation) return;
+            setDiag(line);
+          },
+          onClose: () => {
+            if (generationRef.current !== generation) return;
+            setDiag('المحرك وقف');
+          },
+        });
+        tilawaRef.current = tilawa;
+        const passage = anchorRef.current ?? { surahNumber: 1, fromAyah: 1, toAyah: 7 };
+        setSpike({
+          stream: tilawa,
+          surah: passage.surahNumber,
+          fromAyah: passage.fromAyah,
+          toAyah: passage.toAyah,
+        });
+        await stream.start();
+        return;
+      }
       await stream.start();
 
 
@@ -319,6 +384,14 @@ export function useLiveRecitation(): LiveRecitation {
           onWords: (heard) => {
             if (generationRef.current !== generation) return;
             sessionRef.current?.feedWords(heard, 0);
+            const engine = tilawaRef.current;
+            if (!engine) return;
+            const { median, worst, count } = engine.latency;
+            if (count > 0) {
+              setDiag(
+                `${toArabicDigits(engine.words)} كلمة · متوسط ${toArabicDigits(median)} · أسوأ ${toArabicDigits(worst)} مللي`,
+              );
+            }
           },
           onClose: () => {
             if (generationRef.current !== generation) return;
@@ -351,9 +424,13 @@ export function useLiveRecitation(): LiveRecitation {
 
   const stop = useCallback(() => {
     // Anything the session still publishes is from a session that is over.
+    const spikeEngine = tilawaRef.current;
     generationRef.current += 1;
     streamRef.current?.close();
     streamRef.current = null;
+    tilawaRef.current?.close();
+    tilawaRef.current = null;
+    setSpike(null);
     try {
       stream.stop();
     } catch {
@@ -361,6 +438,14 @@ export function useLiveRecitation(): LiveRecitation {
     }
     sessionRef.current?.stop();
     sessionRef.current = null;
+    // The spike's number, left on screen after the session: the words it painted
+    // and how long each took from the audio arriving to the word being known.
+    if (TILAWA_SPIKE && spikeEngine && spikeEngine.latency.count > 0) {
+      const { median, worst, count } = spikeEngine.latency;
+      setNotice(
+        `تلاوة · ${toArabicDigits(count)} كلمة · متوسط ${toArabicDigits(median)} · أسوأ ${toArabicDigits(worst)} مللي`,
+      );
+    }
     // The page goes back to how it draws itself - no word left hidden or
     // coloured - and the screen forgets the session entirely: the page number
     // comes back and no count from it stays on screen.
@@ -393,6 +478,7 @@ export function useLiveRecitation(): LiveRecitation {
   return {
     snapshot,
     notice,
+    spike,
     states,
     running,
     listening: running,

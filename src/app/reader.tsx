@@ -79,6 +79,7 @@ import {
   type RepeatMode,
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
+import { TilawaWebView } from '@/features/recitation/tilawa-webview';
 import { useLiveRecitation } from '@/features/recitation/use-live-recitation';
 import type { RecitationAnchor } from '@/features/recitation/position';
 import { recitationStatusLine } from '@/features/recitation/status-line';
@@ -2349,6 +2350,14 @@ export default function ReaderScreen() {
         <Text accessibilityRole="alert" style={styles.error}>{displayPreferencesError}</Text>
       )}
       {highlightError && <Text accessibilityRole="alert" style={styles.error}>{highlightError}</Text>}
+      {live.spike && (
+        <TilawaWebView
+          stream={live.spike.stream}
+          surah={live.spike.surah}
+          fromAyah={live.spike.fromAyah}
+          toAyah={live.spike.toAyah}
+        />
+      )}
       {live.notice && (
         <Text accessibilityRole="alert" style={styles.error}>{live.notice}</Text>
       )}
