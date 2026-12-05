@@ -23,6 +23,7 @@ import { getBundledAyahText, getSurahAyahCount } from '@/features/offline-data';
 import { buildCorpus, type RecitationCorpus } from './corpus';
 import { createRecitationEngine, type RecitationEngine } from './engine';
 import { createWorkerEngine } from './worker-engine';
+import { createWorkerStream, type WorkerStream } from './worker-stream';
 import {
   downloadModel,
   loadModelFromDisk,
@@ -125,8 +126,14 @@ export function useLiveRecitation(): LiveRecitation {
     [],
   );
 
+  /** The live socket to the Worker, open only while a session runs. */
+  const streamRef = useRef<WorkerStream | null>(null);
+
   const onBuffer = useCallback((buffer: { data: ArrayBuffer }) => {
     sessionRef.current?.pushBuffer(buffer.data, 'int16');
+    // The same audio goes to the server as it is spoken, so words can be judged
+    // while he is still reciting instead of after a phrase is cut.
+    streamRef.current?.push(new Int16Array(buffer.data), 16000);
   }, []);
 
   const { stream } = useAudioStream({
@@ -261,6 +268,28 @@ export function useLiveRecitation(): LiveRecitation {
       session.setAnchor(anchorRef.current);
       session.start();
       await stream.start();
+
+      // The socket is opened for this session only. If it does not come up, the
+      // phrase path stays exactly as it was: the on-device engine, one phrase at
+      // a time, which is the path that always works.
+      const liveStream = createWorkerStream({
+        onWords: (heard) => {
+          if (generationRef.current !== generation) return;
+          sessionRef.current?.feedWords(heard, 0);
+        },
+        onClose: () => {
+          if (generationRef.current !== generation) return;
+          sessionRef.current?.setStreaming(false);
+        },
+      });
+      streamRef.current = liveStream;
+      const streaming = await liveStream.open();
+      if (generationRef.current !== generation) {
+        liveStream.close();
+        streamRef.current = null;
+        return;
+      }
+      if (streaming) session.setStreaming(true);
     } catch (error) {
       // A session that could not start must leave nothing behind: no hidden
       // words, no stop button, no counts.
@@ -283,6 +312,8 @@ export function useLiveRecitation(): LiveRecitation {
   const stop = useCallback(() => {
     // Anything the session still publishes is from a session that is over.
     generationRef.current += 1;
+    streamRef.current?.close();
+    streamRef.current = null;
     try {
       stream.stop();
     } catch {

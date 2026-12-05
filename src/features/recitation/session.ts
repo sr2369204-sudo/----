@@ -110,6 +110,8 @@ export class RecitationSession {
   private readonly onJudged?: (update: PositionUpdate) => void;
   private queue: Phrase[] = [];
   private running = false;
+  /** The server is judging the audio as it arrives, so phrases are not sent. */
+  private streaming = false;
   private dropped = 0;
   private snapshot: RecitationSnapshot = { ...EMPTY };
 
@@ -202,6 +204,27 @@ export class RecitationSession {
     if (phrases.length === 0) this.publish();
   }
 
+  /**
+   * True while the server is judging the audio as it arrives. The phrase cutter
+   * keeps running for the counters, but a phrase is not sent to the engine any
+   * more: the same words are already coming back from the socket.
+   */
+  setStreaming(on: boolean): void {
+    this.streaming = on;
+    if (on) this.queue = [];
+  }
+
+  /**
+   * Words the server recognised while he was still speaking, judged against the
+   * same place as a phrase: the position logic does not know where the words
+   * came from.
+   */
+  feedWords(heard: string[], ms = 0): void {
+    if (!this.snapshot.listening || heard.length === 0) return;
+    this.snapshot = { ...this.snapshot, phrases: this.snapshot.phrases + 1 };
+    this.apply({ ok: true, text: heard.join(' '), words: heard, ms });
+  }
+
   /** Waits for every queued phrase to be judged; used by the tests and by stop. */
   async settled(): Promise<RecitationSnapshot> {
     while (this.running || this.queue.length > 0) {
@@ -222,6 +245,10 @@ export class RecitationSession {
 
   private async drain(): Promise<void> {
     if (this.running) return;
+    if (this.streaming) {
+      this.queue = [];
+      return;
+    }
     this.running = true;
     try {
       while (this.queue.length > 0) {
