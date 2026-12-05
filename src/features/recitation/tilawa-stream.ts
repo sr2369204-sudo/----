@@ -165,7 +165,9 @@ export function createTilawaStream(options: {
       }
       if (type === 'err') {
         error = typeof message.message === 'string' ? message.message : 'خطأ';
-        setStatus('المحرك وقع');
+        // The line carries the reason, short: a spike that fails on the phone
+        // has to say why, or the only way to find out is another build.
+        setStatus(`المحرك وقع: ${error.slice(0, 60)}`);
         options.onClose?.();
         return;
       }
