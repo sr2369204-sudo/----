@@ -55,3 +55,23 @@ export function estimateWordProgressFromCount(
   }
   return Math.min(decodedWordCount, wordCount);
 }
+
+/**
+ * Ends a take after the SDK reports that speech stopped and its word count has
+ * reached the selected passage. This is only a completion signal, never a
+ * judgement of whether the recitation matched the text.
+ */
+export function shouldFinishTakeAfterSpeech(
+  speechEnded: boolean,
+  settledWordCount: number,
+  expectedWordCount: number,
+): boolean {
+  return (
+    speechEnded &&
+    Number.isInteger(settledWordCount) &&
+    settledWordCount >= 0 &&
+    Number.isInteger(expectedWordCount) &&
+    expectedWordCount > 0 &&
+    settledWordCount >= expectedWordCount
+  );
+}

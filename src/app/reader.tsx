@@ -2290,6 +2290,7 @@ export default function ReaderScreen() {
           isDark={isNightTheme}
           highlights={highlights}
           hiddenAyahIds={tasmi3HiddenAyahIds}
+          tasmi3Active={tasmi3Session !== null}
           selectedElementIds={selectedElementIds}
           topicBands={topicBands}
           activeAyahId={activeAyahId}

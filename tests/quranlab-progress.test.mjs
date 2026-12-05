@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { estimateWordProgress, estimateWordProgressFromCount } from '../src/features/quranlab/feedback/progress.ts';
+import {
+  estimateWordProgress,
+  estimateWordProgressFromCount,
+  shouldFinishTakeAfterSpeech,
+} from '../src/features/quranlab/feedback/progress.ts';
 
 test('estimates the current word from settled word-boundary tokens', () => {
   const tokens = JSON.stringify([
@@ -45,4 +49,15 @@ test('counts no place before a word is heard', () => {
   assert.equal(estimateWordProgressFromCount(0, 5), null);
   assert.equal(estimateWordProgressFromCount(2, 0), null);
   assert.equal(estimateWordProgressFromCount(undefined, 5), null);
+});
+
+test('does not end a take at an ayah pause before the selected passage is complete', () => {
+  assert.equal(shouldFinishTakeAfterSpeech(true, 6, 12), false);
+  assert.equal(shouldFinishTakeAfterSpeech(false, 12, 12), false);
+});
+
+test('ends automatically after speech stops and the selected passage is reached', () => {
+  assert.equal(shouldFinishTakeAfterSpeech(true, 12, 12), true);
+  assert.equal(shouldFinishTakeAfterSpeech(true, 13, 12), true);
+  assert.equal(shouldFinishTakeAfterSpeech(true, 12, 0), false);
 });

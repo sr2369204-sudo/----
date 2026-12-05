@@ -69,6 +69,8 @@ type Props = {
   topicBands?: TopicBand[];
   /** Ayah ids whose text is hidden during memorisation recording. */
   hiddenAyahIds?: string[];
+  /** Bakes the concealment into the initial document before the WebView paints. */
+  tasmi3Active?: boolean;
   /**
    * Document id of the ayah being recited right now, drawn as its own frame so
    * the reader can follow the reciter without opening the word/ayah tools.
@@ -198,6 +200,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   selectedElementIds,
   topicBands = NO_TOPIC_BANDS,
   hiddenAyahIds = [],
+  tasmi3Active = false,
   activeAyahId,
   activeWordId = null,
   recitationFocus = false,
@@ -226,6 +229,8 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   const fontsFromFile =
     !fontFilesFailed && Platform.OS !== 'web' && fonts.fontUri !== null &&
     (fonts.basmalaFontUri !== null || page.basmalaWords === null);
+  // Reload only when memorisation starts or exits, so the concealment class is
+  // present before the WebView's first paint instead of waiting for injection.
   const html = useMemo(() => {
     const fontUrl = fontsFromFile && fonts.fontUri ? fonts.fontUri : null;
     const basmalaUrl = fontsFromFile ? fonts.basmalaFontUri : null;
@@ -240,8 +245,9 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       markerScale,
       showTajweed,
       isDark,
+      tasmi3Active,
     );
-  }, [fonts, fontsFromFile, fontSize, isDark, markerScale, page, showTajweed]);
+  }, [fonts, fontsFromFile, fontSize, isDark, markerScale, page, showTajweed, tasmi3Active]);
   // A stable source object prevents react-native-webview from reloading the
   // document on unrelated parent re-renders, which would flash and re-fit.
   const source = useMemo(
@@ -575,6 +581,7 @@ function createMushafHtml(
   markerScale: number,
   showTajweed: boolean,
   isDark: boolean,
+  tasmi3Active: boolean,
 ): string {
   const sourceLineCount = Math.max(...page.lines.map((line) => line.lineNumber), 15);
   const rowOffset =
@@ -1027,7 +1034,7 @@ body.tasmi3-hidden-page .word.tasmi3-revealed {
 }
 </style>
 </head>
-<body>
+<body class="${tasmi3Active ? 'tasmi3-hidden-page' : ''}">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">${nameArtSymbols}</svg>
 <main class="page" aria-label="صفحة المصحف">
   <header class="page-header">

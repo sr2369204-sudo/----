@@ -46,6 +46,8 @@ export type SwipePageViewerProps = {
   /** Coloured bands grouping the current page's ayahs by thematic section. */
   topicBands?: TopicBand[];
   hiddenAyahIds?: string[];
+  /** Starts each page hidden before its WebView paints during memorisation. */
+  tasmi3Active?: boolean;
   /** Document id of the ayah being recited right now, if any. */
   activeAyahId: string | null;
   /** Document id of the word being recited right now, if any. */
@@ -105,6 +107,7 @@ export function SwipePageViewer({
   selectedElementIds,
   topicBands = NO_TOPIC_BANDS,
   hiddenAyahIds = NO_HIDDEN_AYAHS,
+  tasmi3Active = false,
   activeAyahId,
   activeWordId,
   recitationFocus,
@@ -416,6 +419,7 @@ export function SwipePageViewer({
                     // Keep the memorisation mask on preloaded neighbours too,
                     // so a page is blurred before it becomes visible after a swipe.
                     hiddenAyahIds={hiddenAyahIds}
+                    tasmi3Active={tasmi3Active}
                     activeAyahId={isCurrent ? activeAyahId : null}
                     activeWordId={isCurrent ? activeWordId : null}
                     recitationFocus={isCurrent ? recitationFocus : false}
@@ -463,6 +467,7 @@ type PageSlotProps = {
   /** Coloured bands grouping the current page's ayahs by thematic section. */
   topicBands: TopicBand[];
   hiddenAyahIds: string[];
+  tasmi3Active: boolean;
   /** Document id of the ayah being recited right now, if any. */
   activeAyahId: string | null;
   /** Document id of the word being recited right now, if any. */
@@ -511,6 +516,7 @@ const PageSlot = memo(function PageSlot({
   selectedElementIds,
   topicBands,
   hiddenAyahIds,
+  tasmi3Active,
   activeAyahId,
   activeWordId,
   recitationFocus,
@@ -576,6 +582,7 @@ const PageSlot = memo(function PageSlot({
         selectedElementIds={selectedElementIds}
         topicBands={topicBands}
         hiddenAyahIds={hiddenAyahIds}
+        tasmi3Active={tasmi3Active}
         activeAyahId={activeAyahId}
         activeWordId={activeWordId}
         recitationFocus={recitationFocus}

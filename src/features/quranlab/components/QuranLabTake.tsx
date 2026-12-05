@@ -8,7 +8,11 @@ import { useTheme } from '@/hooks/use-theme';
 
 import { analyzeTake, type EngineInput } from '../feedback/engine';
 import { joinAyahUnits, joinedWordIndices, referenceWordCount } from '../feedback/multi-ayah';
-import { estimateWordProgress, estimateWordProgressFromCount } from '../feedback/progress';
+import {
+  estimateWordProgress,
+  estimateWordProgressFromCount,
+  shouldFinishTakeAfterSpeech,
+} from '../feedback/progress';
 import {
   cancelQuranLabTake,
   finishQuranLabTake,
@@ -109,10 +113,13 @@ export function QuranLabTake({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [wordResults, setWordResults] = useState<WordResult[] | null>(null);
-  const [heard, setHeard] = useState<string | null>(null);
   const [readWord, setReadWord] = useState<number | null>(null);
   const runningRef = useRef(false);
+  const finishingRef = useRef(false);
+  const speechEndedRef = useRef(false);
   const readWordRef = useRef(0);
+  const settledWordRef = useRef(0);
+  const finishTakeRef = useRef<() => void>(() => undefined);
   const onProgressRef = useRef(onProgress);
   const onRunningChangeRef = useRef(onRunningChange);
   useEffect(() => {
@@ -132,6 +139,10 @@ export function QuranLabTake({
       if (!runningRef.current) {
         return;
       }
+      const settledProgress = estimateWordProgress(chunk.tokens, chunk.settled, wordCount);
+      if (settledProgress !== null) {
+        settledWordRef.current = Math.max(settledWordRef.current, settledProgress);
+      }
       // The SDK's own word split of the whole take is the reader's place in the
       // text; the token boundaries stay a fallback for a bridge without it.
       const progress =
@@ -142,14 +153,34 @@ export function QuranLabTake({
         setReadWord(progress);
         onProgressRef.current?.(progress);
       }
+      // Speech-end only completes the take after the expected word count. This
+      // lets the learner pause between ayat without ending a multi-ayah take.
+      if (
+        shouldFinishTakeAfterSpeech(
+          chunk.isFinal || speechEndedRef.current,
+          settledWordRef.current,
+          wordCount,
+        )
+      ) {
+        finishTakeRef.current();
+      }
     });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
         setNote(event.message || event.fix || 'تعذّر الاستماع.');
-      } else if (event.type === 'ended' && runningRef.current) {
-        runningRef.current = false;
-        setRunning(false);
-        onRunningChangeRef.current?.(false);
+      } else if (event.type === 'speech_started') {
+        speechEndedRef.current = false;
+      } else if (event.type === 'speech_ended') {
+        speechEndedRef.current = true;
+        if (shouldFinishTakeAfterSpeech(true, settledWordRef.current, wordCount)) {
+          finishTakeRef.current();
+        }
+      } else if (
+        event.type === 'ended' &&
+        runningRef.current &&
+        shouldFinishTakeAfterSpeech(speechEndedRef.current, settledWordRef.current, wordCount)
+      ) {
+        finishTakeRef.current();
       }
     });
     return () => {
@@ -213,9 +244,11 @@ export function QuranLabTake({
     setBusy(true);
     setNote(null);
     setWordResults(null);
-    setHeard(null);
+    finishingRef.current = false;
+    speechEndedRef.current = false;
     setReadWord(null);
     readWordRef.current = 0;
+    settledWordRef.current = 0;
     onProgressRef.current?.(null);
     onHide();
     const started = await startQuranLabTake();
@@ -230,7 +263,20 @@ export function QuranLabTake({
     onRunningChangeRef.current?.(true);
   }
 
+  function revealForReview(): void {
+    setReadWord(null);
+    readWordRef.current = 0;
+    settledWordRef.current = 0;
+    onProgressRef.current?.(null);
+    onReveal();
+  }
+
   async function stop(): Promise<void> {
+    if (finishingRef.current) {
+      return;
+    }
+    finishingRef.current = true;
+    speechEndedRef.current = false;
     setBusy(true);
     setNote(null);
     if (range) {
@@ -240,21 +286,16 @@ export function QuranLabTake({
     runningRef.current = false;
     setRunning(false);
     onRunningChangeRef.current?.(false);
-    setReadWord(null);
-    readWordRef.current = 0;
-    onProgressRef.current?.(null);
-    onReveal();
     if (!result) {
       // A finish that never settles leaves the take open on the native side.
       cancelQuranLabTake();
+      revealForReview();
       setBusy(false);
       setNote('تعذّر إنهاء الاستماع؛ أُوقف الأخذ. أعد المحاولة.');
       return;
     }
-    // What was heard is shown whether or not the engine can run.
-    setHeard(result.text.trim() ? result.text.trim() : null);
-
     if (!range || !ayahWords) {
+      revealForReview();
       setBusy(false);
       setNote('لم يتوفر نص المقطع للمقارنة؛ لم نعرض حكمًا على التلاوة.');
       return;
@@ -264,12 +305,14 @@ export function QuranLabTake({
       ANALYSIS_TIMEOUT_MS,
     );
     if (!built) {
+      revealForReview();
       setBusy(false);
       setNote('تأخّر تجهيز مرجع المقطع؛ لم نعرض حكمًا على التلاوة.');
       return;
     }
     const { input, error } = built;
     if (!input) {
+      revealForReview();
       setBusy(false);
       setNote(error);
       return;
@@ -281,6 +324,7 @@ export function QuranLabTake({
         feedback.words.length !== ayahWords.length ||
         ayahWords.some((_, index) => !byIndex.has(index))
       ) {
+        revealForReview();
         setNote('تعذّر مطابقة نتيجة التحليل بكلمات المقطع؛ لم نعرض حكمًا.');
         return;
       }
@@ -316,12 +360,20 @@ export function QuranLabTake({
           ? `اكتمل التحليل؛ رُصدت مواضع محتملة للاختلاف في ${flaggedCount} كلمة.`
           : `اكتمل التحليل؛ لم يرصد المحرك اختلافًا في كلمات ${multiple ? 'المقطع' : 'الآية'}.`,
       );
+      revealForReview();
     } catch {
+      revealForReview();
       setNote('تعذّر تشغيل التحليل؛ لم نعرض حكمًا على التلاوة.');
     } finally {
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    finishTakeRef.current = () => {
+      void stop();
+    };
+  });
 
   async function playSample(): Promise<void> {
     setBusy(true);
@@ -368,7 +420,7 @@ export function QuranLabTake({
         </Pressable>
       </View>
       <Text style={[styles.timer, { color: running ? '#C62828' : colors.textSecondary }]}>
-        {running ? 'جارٍ الاستماع…' : 'اضغط لبدء التسميع'}
+        {busy ? 'جارٍ تجهيز التسميع…' : running ? 'جارٍ الاستماع…' : 'اضغط لبدء التسميع'}
       </Text>
 
       {multiple && (
@@ -389,7 +441,7 @@ export function QuranLabTake({
               : 'جارٍ الاستماع...'}
           </Text>
           <Text style={[styles.progressDisclaimer, { color: colors.textSecondary }]}>
-            المؤشر لموضع القراءة فقط، وليس تقييمًا للصحة أو الخطأ.
+            الكلمات تظهر مع موضع القراءة. تظهر المراجعة بعد انتهاء القراءة وسكون الصوت.
           </Text>
         </View>
       )}
@@ -438,13 +490,6 @@ export function QuranLabTake({
         </View>
       )}
 
-      {heard && !wordResults && (
-        <View style={[styles.heard, { backgroundColor: colors.backgroundSelected }]}>
-          <Text style={[styles.heardLabel, { color: colors.textSecondary }]}>ما سمعه النموذج</Text>
-          <Text style={[styles.heardText, { color: colors.text }]}>{heard}</Text>
-        </View>
-      )}
-
       {__DEV__ && (
         <Pressable
           accessibilityRole="button"
@@ -482,7 +527,6 @@ const styles = StyleSheet.create({
   timer: { fontSize: 16, fontWeight: '800', textAlign: 'center' },
   heard: { borderRadius: 12, padding: 12, gap: 6 },
   heardLabel: { fontSize: 11, fontWeight: '800', textAlign: 'right' },
-  heardText: { fontSize: 20, lineHeight: 34, textAlign: 'right' },
   liveLabel: { fontSize: 12, fontWeight: '700', textAlign: 'right' },
   progressDisclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'right' },
   results: { borderRadius: 12, padding: 12, gap: 8 },
