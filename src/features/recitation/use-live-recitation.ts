@@ -472,14 +472,19 @@ export function useLiveRecitation(): LiveRecitation {
     if (TILAWA_SPIKE && spikeEngine && spikeEngine.words > 0) {
       setNotice(`Quran Lab · ${toArabicDigits(spikeEngine.words)} كلمة · ${toArabicDigits(spikeEngine.windows)} مقطع`);
     }
-    // The page goes back to how it draws itself - no word left hidden or
-    // coloured - and the screen forgets the session entirely: the page number
-    // comes back and no count from it stays on screen.
-    marksRef.current = [];
-    setStates([]);
+    // Stopping does not take his marks away. The page finishes the take that is
+    // still open and sends its verdict right after this call, and that verdict
+    // is the one he is waiting for, so the marks stay on the page until he
+    // starts reciting again. The page itself goes back to how it draws itself
+    // when the next recitation begins.
     setSnapshot(EMPTY_SNAPSHOT);
     setRunning(false);
-    runningRef.current = false;
+    // The verdict of the last take is still on its way; the marks it carries
+    // are his, so they are accepted for a moment after the stop.
+    const stopGeneration = generationRef.current;
+    setTimeout(() => {
+      if (generationRef.current === stopGeneration) runningRef.current = false;
+    }, 4000);
     setReadout(null);
     setDiag(null);
     lastTextRef.current = '';
