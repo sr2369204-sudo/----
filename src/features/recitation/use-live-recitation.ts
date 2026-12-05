@@ -168,7 +168,11 @@ export function useLiveRecitation(): LiveRecitation {
     // really are, or the words arrive at the wrong speed and mean nothing.
     const rate = audioStreamRef.current?.sampleRate || 16000;
     sessionRef.current?.setSampleRate(rate);
-    sessionRef.current?.pushBuffer(buffer.data, 'int16');
+    // In the spike the phone's own engine is not used at all: the words come
+    // from the WebView. Feeding the session its audio as well would cut phrases
+    // for the old engine, and its half-heard transcriptions would fight the
+    // words Tilawa is painting.
+    if (!TILAWA_SPIKE) sessionRef.current?.pushBuffer(buffer.data, 'int16');
     // The same audio goes to the server as it is spoken, so words can be judged
     // while he is still reciting instead of after a phrase is cut.
     streamRef.current?.push(new Int16Array(buffer.data), rate);
