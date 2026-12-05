@@ -679,8 +679,7 @@ export default function ReaderScreen() {
     if (!tasmi3Session || tasmi3Revealed) {
       return [];
     }
-    // The learner should not see any ayah while memorisation mode is active,
-    // including pages reached by swiping beyond the selected range.
+    // أثناء التسميع نخفي كلمات المصحف في كل الصفحات ونُبقي أرقام الآيات.
     return ['*'];
   }, [tasmi3Revealed, tasmi3Session]);
 

@@ -859,15 +859,26 @@ body {
   outline: none;
 }
 .tasmi3-hidden {
-  filter: blur(9px);
+  visibility: hidden;
   user-select: none;
+  pointer-events: none;
 }
 body.tasmi3-hidden-page .word,
-body.tasmi3-hidden-page .ayah-marker,
 body.tasmi3-hidden-page .basmala-word,
-body.tasmi3-hidden-page .st-name {
-  filter: blur(9px);
+body.tasmi3-hidden-page .st-name,
+body.tasmi3-hidden-page .surah-title,
+body.tasmi3-hidden-page .opening-basmala,
+body.tasmi3-hidden-page .rub-marker,
+body.tasmi3-hidden-page .page-header,
+body.tasmi3-hidden-page .page-footer,
+body.tasmi3-hidden-page #topic-band-layer,
+body.tasmi3-hidden-page #highlight-layer,
+body.tasmi3-hidden-page #selection-layer,
+body.tasmi3-hidden-page #recitation-layer,
+body.tasmi3-hidden-page #recitation-word-layer {
+  visibility: hidden;
   user-select: none;
+  pointer-events: none;
 }
 /* The ayah selection is drawn as an overlay box, never as a class on the
    words themselves: the frame then reads as one continuous rectangle around a

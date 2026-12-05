@@ -1,0 +1,40 @@
+/** يقدّر موضع الكلمة من فواصل الكلمات المستقرة فقط، من دون تقييم النطق. */
+export function estimateWordProgress(
+  tokensJson: string,
+  settled: number,
+  wordCount: number,
+): number | null {
+  if (!Number.isInteger(settled) || settled < 1 || !Number.isInteger(wordCount) || wordCount < 1) {
+    return null;
+  }
+
+  let tokens: unknown;
+  try {
+    tokens = JSON.parse(tokensJson);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(tokens) || tokens.length === 0) {
+    return null;
+  }
+
+  const stableCount = Math.min(settled, tokens.length);
+  let wordIndex = 1;
+  for (let index = 0; index < stableCount; index += 1) {
+    const token = tokens[index];
+    if (
+      typeof token !== 'object' ||
+      token === null ||
+      !('id' in token) ||
+      typeof token.id !== 'number' ||
+      !Number.isInteger(token.id)
+    ) {
+      return null;
+    }
+    if (token.id === 1) {
+      wordIndex += 1;
+    }
+  }
+
+  return Math.min(wordIndex, wordCount);
+}

@@ -3,11 +3,14 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
+import { toArabicNumberString } from '@/features/reader/services/mushaf-page-markup';
 import { useTheme } from '@/hooks/use-theme';
 
 import { analyzeTake, type EngineInput } from '../feedback/engine';
+import { estimateWordProgress } from '../feedback/progress';
 import {
   finishQuranLabTake,
+  observeQuranLabChunks,
   observeQuranLabEvents,
   playQuranLabSample,
   quranLabCalibration,
@@ -66,12 +69,23 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [wordResults, setWordResults] = useState<WordResult[] | null>(null);
+  const [readWord, setReadWord] = useState<number | null>(null);
   const runningRef = useRef(false);
+  const wordCount = ayahWords?.length ?? 0;
   const range = scopeRange(scope);
   const singleAyah = !!range && range.from === range.to;
-  const canAnalyze = singleAyah && (ayahWords?.length ?? 0) > 0;
+  const canAnalyze = singleAyah && wordCount > 0;
 
   useEffect(() => {
+    const offChunks = observeQuranLabChunks((chunk) => {
+      if (!runningRef.current) {
+        return;
+      }
+      const progress = estimateWordProgress(chunk.tokens, chunk.settled, wordCount);
+      if (progress !== null) {
+        setReadWord((current) => Math.max(current ?? 0, progress));
+      }
+    });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
         setNote(event.message || event.fix || 'تعذّر الاستماع.');
@@ -81,9 +95,10 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
       }
     });
     return () => {
+      offChunks();
       offEvents();
     };
-  }, []);
+  }, [wordCount]);
 
   async function buildInput(
     result: QuranLabTakeResult,
@@ -133,15 +148,17 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
     setBusy(true);
     setNote(null);
     setWordResults(null);
+    setReadWord(null);
+    onHide();
     const started = await startQuranLabTake();
     setBusy(false);
     if (!started) {
+      onReveal();
       setNote('تعذّر بدء الاستماع.');
       return;
     }
     runningRef.current = true;
     setRunning(true);
-    onHide();
   }
 
   async function stop(): Promise<void> {
@@ -153,6 +170,7 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
     const result = await finishQuranLabTake();
     runningRef.current = false;
     setRunning(false);
+    setReadWord(null);
     onReveal();
     if (!result) {
       setBusy(false);
@@ -273,7 +291,12 @@ export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
       {running && (
         <View style={[styles.heard, { backgroundColor: colors.backgroundSelected }]}>
           <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
-            جارٍ الاستماع... أوقف التسجيل لعرض نتيجة الكلمات.
+            {readWord !== null && ayahWords
+              ? `متابعة تقريبية: الكلمة ${toArabicNumberString(readWord)} من ${toArabicNumberString(ayahWords.length)}`
+              : 'جارٍ الاستماع...'}
+          </Text>
+          <Text style={[styles.progressDisclaimer, { color: colors.textSecondary }]}>
+            المؤشر لموضع القراءة فقط، وليس تقييمًا للصحة أو الخطأ.
           </Text>
         </View>
       )}
@@ -359,6 +382,7 @@ const styles = StyleSheet.create({
   heard: { borderRadius: 12, padding: 12, gap: 6 },
   heardLabel: { fontSize: 11, fontWeight: '800', textAlign: 'right' },
   liveLabel: { fontSize: 12, fontWeight: '700', textAlign: 'right' },
+  progressDisclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'right' },
   results: { borderRadius: 12, padding: 12, gap: 8 },
   wordList: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 6 },
   wordChip: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 4 },
