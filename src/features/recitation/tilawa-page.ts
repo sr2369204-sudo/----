@@ -33,6 +33,7 @@ var queuedMs = 0;
 var draining = false;
 var ready = false;
 var stopped = false;
+var lastSign = Date.now();
 
 function b64ToFloat32(b64) {
   var bin = atob(b64);
@@ -72,6 +73,16 @@ async function importEngine() {
   throw lastError;
 }
 
+// A page that has gone quiet for twenty seconds is worth saying out loud: a
+// stalled network and a slow download look the same on the line otherwise.
+setInterval(function () {
+  if (ready || stopped) return;
+  if (Date.now() - lastSign > 20000) {
+    lastSign = Date.now();
+    post({ t: 'status', line: 'الشبكة بطيئة… مستني المحرك' });
+  }
+}, 5000);
+
 async function boot(opts) {
   try {
     post({ t: 'status', line: 'تحميل المحرك' });
@@ -80,6 +91,7 @@ async function boot(opts) {
     tilawa = await mod.createTilawa({
       onProgress: function (p) {
         if (p.fromCache) sawCache = true;
+        lastSign = Date.now();
         post({ t: 'progress', fraction: p.fraction, stage: p.stage });
       },
     });

@@ -52,6 +52,9 @@ export type LiveRecitation = {
   /** The Tilawa engine in its WebView, when a spike session is running. The
    * screen renders it so the engine has somewhere to run; it draws nothing. */
   spike: { stream: TilawaStream; surah: number; fromAyah: number; toAyah: number } | null;
+  /** The spike's own line: what the engine page is doing, then what it measured.
+   * It replaces the phrase-engine line, which has nothing to say here. */
+  spikeLine: string | null;
   /** A line the screen must show: why the session did not start, or why nothing
    * is being heard. Null when there is nothing to say. */
   notice: string | null;
@@ -153,6 +156,7 @@ export function useLiveRecitation(): LiveRecitation {
   const streamRef = useRef<WindowStream | null>(null);
   /** The Tilawa engine in its WebView, alive only while a spike session runs. */
   const tilawaRef = useRef<TilawaStream | null>(null);
+  const [spikeLine, setSpikeLine] = useState<string | null>(null);
   const [spike, setSpike] = useState<{
     stream: TilawaStream;
     surah: number;
@@ -352,21 +356,22 @@ export function useLiveRecitation(): LiveRecitation {
             if (!engine) return;
             const { median, worst, count } = engine.latency;
             if (count > 0) {
-              setDiag(
+              setSpikeLine(
                 `${toArabicDigits(engine.words)} كلمة · متوسط ${toArabicDigits(median)} · أسوأ ${toArabicDigits(worst)} مللي`,
               );
             }
           },
           onStatus: (line) => {
             if (generationRef.current !== generation) return;
-            setDiag(line);
+            setSpikeLine(line);
           },
           onClose: () => {
             if (generationRef.current !== generation) return;
-            setDiag('المحرك وقف');
+            setSpikeLine('المحرك وقف');
           },
         });
         tilawaRef.current = tilawa;
+        setSpikeLine('بفتح صفحة المحرك');
         const passage = anchorRef.current ?? { surahNumber: 1, fromAyah: 1, toAyah: 7 };
         setSpike({
           stream: tilawa,
@@ -395,7 +400,7 @@ export function useLiveRecitation(): LiveRecitation {
             if (!engine) return;
             const { median, worst, count } = engine.latency;
             if (count > 0) {
-              setDiag(
+              setSpikeLine(
                 `${toArabicDigits(engine.words)} كلمة · متوسط ${toArabicDigits(median)} · أسوأ ${toArabicDigits(worst)} مللي`,
               );
             }
@@ -438,6 +443,7 @@ export function useLiveRecitation(): LiveRecitation {
     tilawaRef.current?.close();
     tilawaRef.current = null;
     setSpike(null);
+    setSpikeLine(null);
     try {
       stream.stop();
     } catch {
@@ -494,6 +500,7 @@ export function useLiveRecitation(): LiveRecitation {
     starting,
     readout,
     diag,
+    spikeLine,
     model,
     start,
     stop,
