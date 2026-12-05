@@ -10,128 +10,6 @@ import type { MushafPage } from '../../quran/types';
  * the printed Mushaf assigns to it, in source order, which is what keeps the
  * margins and the per-line width identical to the printed page.
  */
-/**
- * The style the live recitation adds to the page: a word's visibility and its
- * colour, and nothing else.
- *
- * Nothing here can move the page - no font, size, weight, spacing, padding,
- * margin, border or background - so a page with every word hidden is laid out
- * exactly like a page with every word shown. Hidden means `opacity: 0`, not
- * `display: none`: each line keeps its words in place, so nothing reflows and
- * the mushaf does not jump when the first word appears.
- *
- * While the session runs:
- *   correct   fades in, in green, and stays;
- *   wrong     shakes once in red and fades back out - he sees that it was wrong
- *             without being handed the answer;
- *   uncertain nothing at all: a word we are not sure about is not accused.
- */
-export function recitationStateCss(isDark: boolean): string {
-  const matched = isDark ? '#5FD0A8' : '#0E7A57';
-  const differs = isDark ? '#FF8A80' : '#B3261E';
-  return `
-.word { transition: opacity 220ms ease, color 220ms ease; }
-body.tasmi3-listening .word { opacity: 0; }
-body.tasmi3-listening .word.recitation-ok {
-  opacity: 1;
-  color: ${matched};
-  animation: tasmi3-reveal 280ms ease-out;
-}
-body.tasmi3-listening .word.recitation-wrong {
-  color: ${differs};
-  animation: tasmi3-wrong 1200ms ease-out;
-}
-@keyframes tasmi3-reveal {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes tasmi3-wrong {
-  0% { opacity: 0; }
-  15% { opacity: 1; }
-  30% { transform: translateX(-2px); }
-  45% { transform: translateX(2px); }
-  60% { transform: translateX(-1px); }
-  75% { opacity: 1; transform: none; }
-  100% { opacity: 0; }
-}
-`;
-}
-
-/**
- * The page function that drives the words of a live recitation, as source.
- *
- * It is kept here rather than inside the page template so it can be run and
- * tested without a WebView. It only adds and removes classes on the word
- * buttons that already exist: the page's markup is never rewritten, and an
- * empty list plus a false listening flag is how every word goes back to normal.
- */
-export function recitationStatesJs(): string {
-  return `var recitationWords = null;
-var recitationApplied = new Map();
-function recitationPart(element, name) {
-  if (element.getAttribute) return element.getAttribute("data-" + name);
-  return element.dataset ? element.dataset[name] : "";
-}
-function recitationWordMap() {
-  if (recitationWords && recitationWords.size > 0) return recitationWords;
-  var map = new Map();
-  var words = document.querySelectorAll('[data-kind="word"]');
-  for (var i = 0; i < words.length; i++) {
-    var element = words[i];
-    map.set(
-      recitationPart(element, "surah") + ":" + recitationPart(element, "ayah") + ":" + recitationPart(element, "position"),
-      element,
-    );
-  }
-  recitationWords = map;
-  return map;
-}
-function recitationPaint(key, state) {
-  var element = recitationWordMap().get(key);
-  if (!element) return;
-  var want = state === "wrong" ? "recitation-wrong" : "recitation-ok";
-  var unwanted = state === "wrong" ? "recitation-ok" : "recitation-wrong";
-  if (element.classList.contains(want) && !element.classList.contains(unwanted)) return;
-  if (element.classList.contains(unwanted)) element.classList.remove(unwanted);
-  element.classList.add(want);
-}
-function setRecitationListening(listening) {
-  document.body.classList.toggle("tasmi3-listening", Boolean(listening));
-  if (!listening) {
-    recitationApplied.forEach(function (state, key) {
-      var element = recitationWordMap().get(key);
-      if (!element) return;
-      if (element.classList.contains("recitation-ok")) element.classList.remove("recitation-ok");
-      if (element.classList.contains("recitation-wrong")) element.classList.remove("recitation-wrong");
-    });
-    recitationApplied = new Map();
-    recitationWords = null;
-  }
-}
-// The app hands over the whole set on every update, several times a second.
-// Only the words whose mark differs are touched: a word that is already right
-// keeps its class, so its reveal does not play again, and the page does not
-// blink. A word that has left the set goes back to how the page draws it.
-// A word that has been painted keeps its colour. Nothing the engine sends
-// afterwards can take it away - not a shorter list, not a verdict that changed
-// its mind. Only stopping the session puts the page back.
-function setRecitationStates(entries) {
-  if (!Array.isArray(entries)) return;
-  for (var i = 0; i < entries.length; i++) {
-    var entry = entries[i];
-    var key = entry[0] + ":" + entry[1] + ":" + entry[2];
-    var state = entry[3] ? "wrong" : "ok";
-    // The first verdict is the verdict. A word painted green stays green, one
-    // painted red stays red; a later update cannot take a colour back.
-    if (recitationApplied.has(key)) continue;
-    recitationApplied.set(key, state);
-    recitationPaint(key, state);
-  }
-}
-window.setRecitationListening = setRecitationListening;
-window.setRecitationStates = setRecitationStates;`;
-}
-
 export function renderMushafLinesHtml(
   page: MushafPage,
   rowOffset = 0,
@@ -221,7 +99,7 @@ export function renderMushafLinesHtml(
       .map((word) => {
         if (word.charType === 'word') {
           const rubClass = word.textUthmani.includes('\u06de') ? ' rub-marker' : '';
-          return `<button type="button" class="word${rubClass}" data-surah="${word.surahNumber}" data-ayah="${word.ayahNumber}" id="word-${word.id}" data-kind="word" data-word-id="${word.id}" data-position="${word.position}" aria-label="${escapeHtml(word.textUthmani)}، كلمة ${word.position} من الآية ${word.ayahNumber}">${word.codeV2}</button>`;
+          return `<button type="button" class="word${rubClass}" data-surah="${word.surahNumber}" data-ayah="${word.ayahNumber}" id="word-${word.id}" data-kind="word" data-word-id="${word.id}" aria-label="${escapeHtml(word.textUthmani)}، كلمة ${word.position} من الآية ${word.ayahNumber}">${word.codeV2}</button>`;
         } else {
           const markerId = `ayah-${word.surahNumber}-${word.ayahNumber}`;
           return `<button type="button" class="ayah-marker" id="${markerId}" data-surah="${word.surahNumber}" data-ayah="${word.ayahNumber}" data-kind="ayah" aria-label="إجراءات الآية ${word.ayahNumber}">${word.codeV2}</button>`;
