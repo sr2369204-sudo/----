@@ -24,6 +24,7 @@ import { buildCorpus, type RecitationCorpus } from './corpus';
 import { createRecitationEngine, type RecitationEngine } from './engine';
 import { createWorkerEngine } from './worker-engine';
 import { createWorkerStream, type WorkerStream } from './worker-stream';
+import { createWindowStream, type WindowStream } from './window-stream';
 import { SHORT_PHRASE_POLICY } from './phrase';
 import {
   downloadModel,
@@ -137,19 +138,8 @@ export function useLiveRecitation(): LiveRecitation {
     [],
   );
 
-  /**
-   * The live socket is off.
-   *
-   * It carried his audio and never once returned a word from his phone, while
-   * the same Worker transcribes a file correctly. Until the socket is proven on
-   * his own audio, the session uses the path that is known to read him: one
-   * short phrase at a time over POST, judged by the Worker, with the on-device
-   * engine behind it. Correct first; speed is a separate job.
-   */
-  const LIVE_SOCKET = false;
-
-  /** The live socket to the Worker, open only while a session runs. */
-  const streamRef = useRef<WorkerStream | null>(null);
+  /** The window stream to the Worker, alive only while a session runs. */
+  const streamRef = useRef<WindowStream | null>(null);
   /** The native stream, so a buffer can be labelled with the rate it really has. */
   const audioStreamRef = useRef<{ sampleRate?: number } | null>(null);
 
@@ -163,14 +153,13 @@ export function useLiveRecitation(): LiveRecitation {
     // The same audio goes to the server as it is spoken, so words can be judged
     // while he is still reciting instead of after a phrase is cut.
     streamRef.current?.push(new Int16Array(buffer.data), rate);
-    bytesRef.current = streamRef.current?.sentBytes ?? 0;
     const now = Date.now();
-    if (LIVE_SOCKET && now - diagAtRef.current > 400) {
+    if (now - diagAtRef.current > 400) {
       diagAtRef.current = now;
       const stream = streamRef.current;
       const text = lastTextRef.current;
       setDiag(
-        `${stream?.live ? 'socket ✓' : 'socket ✗'} · ${Math.round(rate / 1000)}k · ${Math.round((stream?.sentBytes ?? 0) / 1024)}KB · p${stream?.chunksSent ?? 0} · ${stream?.lastChunkVoiced ?? 0}/16000 · ${stream?.headHex || '-'}${text ? ` · «${text.slice(0, 20)}»` : ''}`,
+        `${stream?.live ? 'سيرفر ✓' : 'سيرفر ✗'} · ${toArabicDigits(stream?.windows ?? 0)} نافذة · ${stream?.lastMs ?? 0} مللي${text ? ` · «${text.slice(0, 20)}»` : ''}`,
       );
     }
   }, []);
@@ -318,35 +307,29 @@ export function useLiveRecitation(): LiveRecitation {
       session.start();
       await stream.start();
 
-      if (!LIVE_SOCKET) {
-        session.setStreaming(false);
+
+        // Overlapping windows over POST: every second of new audio the last few
+        // seconds go to the Worker, which answers in a few hundred milliseconds.
+        // Phrases are not sent while the windows answer; if the server stops
+        // answering, the phrase path takes over with the engine in his hand.
+        const liveStream = createWindowStream({
+          onText: (text) => {
+            lastTextRef.current = text.trim();
+          },
+          onWords: (heard) => {
+            if (generationRef.current !== generation) return;
+            sessionRef.current?.feedWords(heard, 0);
+          },
+          onClose: () => {
+            if (generationRef.current !== generation) return;
+            sessionRef.current?.setStreaming(false);
+          },
+        });
+        streamRef.current = liveStream;
+        session.setStreaming(true);
+        setDiag(null);
         return;
-      }
-      // The socket is opened for this session only. If it does not come up, the
-      // phrase path stays exactly as it was: the on-device engine, one phrase at
-      // a time, which is the path that always works.
-      const liveStream = createWorkerStream({
-        onText: (text) => {
-          lastTextRef.current = text.trim();
-        },
-        onWords: (heard) => {
-          if (generationRef.current !== generation) return;
-          sessionRef.current?.feedWords(heard, 0);
-        },
-        onClose: () => {
-          if (generationRef.current !== generation) return;
-          sessionRef.current?.setStreaming(false);
-        },
-      });
-      streamRef.current = liveStream;
-      const streaming = await liveStream.open();
-      if (generationRef.current !== generation) {
-        liveStream.close();
-        streamRef.current = null;
-        return;
-      }
-      if (streaming) session.setStreaming(true);
-      setDiag(`socket ${streaming ? '✓' : '✗'} · 0KB`);
+      
     } catch (error) {
       // A session that could not start must leave nothing behind: no hidden
       // words, no stop button, no counts.

@@ -574,11 +574,15 @@ export function createPositionTracker(
       }
 
       if (cursor === null) {
-        // While searching, the words of consecutive phrases are kept: a short
-        // phrase alone may be too little to place, two in a row usually are not.
-        pending = pending.concat(heard).slice(-settings.pendingLimit);
-        const wordsInHand = pending.length;
-        const lock = tryLock(corpus, trigrams, pending, settings, lockWindow);
+        // A window from the socket is self-contained: it covers the last few
+        // seconds and the next window covers them again, so keeping the words of
+        // one and adding the next would stack the same words twice and place
+        // nothing. Only phrases that do not overlap are accumulated.
+        if (!isPartial) {
+          pending = pending.concat(heard).slice(-settings.pendingLimit);
+        }
+        const wordsInHand = isPartial ? heard.length : pending.length;
+        const lock = tryLock(corpus, trigrams, isPartial ? heard : pending, settings, lockWindow);
         if (!lock) {
           return update({ ...empty, status: 'searching', heard: heard.length });
         }

@@ -57,3 +57,22 @@ test('when Groq fails the Cloudflare model still answers', async () => {
     globalThis.fetch = realFetch;
   }
 });
+
+test('the invented-text guard drops filler and keeps Quran', async () => {
+  const { isInvented } = await import('../server/tasmi3-worker/index.js');
+  for (const filler of ['اشتركوا في القناة', 'موسيقى', 'الموسيقى', 'ترجمة نانسي قنقر', 'شكرا للمشاهدة']) {
+    assert.equal(isInvented(filler), true, `filler must not reach the page: ${filler}`);
+  }
+  for (const ayah of [
+    'بسم الله الرحمن الرحيم',
+    'الحمد لله رب العالمين',
+    'الرحمن الرحيم مالك يوم الدين',
+    'إياك نعبد وإياك نستعين',
+    'اهدنا الصراط المستقيم',
+    'صراط الذين أنعمت عليهم غير المغضوب عليهم ولا الضالين',
+    'قل هو الله أحد',
+    'وما أرسلناك إلا رحمة للعالمين',
+  ]) {
+    assert.equal(isInvented(ayah), false, `a verse must never be dropped: ${ayah}`);
+  }
+});

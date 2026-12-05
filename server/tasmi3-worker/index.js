@@ -32,6 +32,9 @@ const NOT_QURAN = [
   'شكرا للمشاهدة',
   'شكراً للمشاهدة',
   'subscribe',
+  'موسيقى',
+  'الموسيقى',
+  'music',
 ];
 function isInvented(text) {
   const folded = String(text || '').replace(/\s+/g, ' ').trim();
@@ -328,7 +331,7 @@ function liveSession(env, request) {
   return new Response(null, { status: 101, webSocket: client });
 }
 
-export { mulawToPcm };
+export { mulawToPcm, isInvented };
 
 export default {
   async fetch(request, env) {
