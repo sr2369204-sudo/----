@@ -20,6 +20,8 @@ export type WorkerStream = {
   open(): Promise<boolean>;
   /** True while the socket is open. */
   readonly live: boolean;
+  /** Bytes of audio actually sent on the socket. */
+  readonly sentBytes: number;
   /** Microphone samples, in the order they were heard. */
   push(samples: Int16Array, sampleRate: number): void;
   /** Ends the utterance and closes the socket. */
@@ -69,6 +71,8 @@ function words(text: string): string[] {
 
 export function createWorkerStream(options: {
   onWords: (words: string[]) => void;
+  /** The transcript exactly as the server sent it, for the readout. */
+  onText?: (text: string) => void;
   onClose?: () => void;
   url?: string;
   socket?: SocketFactory;
@@ -95,6 +99,9 @@ export function createWorkerStream(options: {
   return {
     get live() {
       return live;
+    },
+    get sentBytes() {
+      return sentSamples;
     },
     open() {
       return new Promise<boolean>((resolve) => {
@@ -135,6 +142,7 @@ export function createWorkerStream(options: {
             return;
           }
           if (message?.type !== 'text' || message.error) return;
+          options.onText?.(message.text ?? '');
           const heard = words(message.text ?? '');
           if (heard.length > 0) options.onWords(heard);
         };

@@ -42,7 +42,9 @@ export type PositionStatus =
   /** The phrase matched at the known position. */
   | 'following'
   /** The position is known but this phrase did not match it. */
-  | 'uncertain';
+  | 'uncertain'
+  /** He reached the last word of the page: there is nothing ahead to place. */
+  | 'finished';
 
 export type PositionUpdate = {
   status: PositionStatus;
@@ -369,6 +371,7 @@ function track(
   cursor: number,
   heard: string[],
   options: PositionOptions,
+  partial = false,
 ): TrackResult {
   const back = Math.min(Math.max(0, cursor), options.backtrackWords);
   const from = cursor - back;
@@ -403,11 +406,13 @@ function track(
   const span = last < 0 ? 0 : last - first + 1;
   const nearCursor =
     first >= cursor - options.backtrackWords && first <= cursor + 3;
-  const fits =
-    matched >= matchedRequired(heard.length) &&
-    span > 0 &&
-    span <= heard.length + 2 &&
-    nearCursor;
+  // A partial is a window of the last few seconds, not an utterance: it can
+  // begin and end mid-word and drop words in the middle, so the bar it has to
+  // clear is "some of this is here, and it is here in order", never "most of
+  // what I heard is here". Silence in a window is not evidence about him.
+  const fits = partial
+    ? matched >= Math.min(2, Math.max(1, heard.length - 2)) && span > 0 && span <= heard.length + 4 && nearCursor
+    : matched >= matchedRequired(heard.length) && span > 0 && span <= heard.length + 2 && nearCursor;
 
   return {
     // The page only ever moves forward: a phrase that re-reads words already
@@ -424,8 +429,11 @@ export type PositionTracker = {
   /** Where he is now, or null while searching. */
   readonly position: RecitationPosition | null;
   readonly status: PositionStatus;
-  /** Judges the words of one phrase. */
-  feed(heardWords: string[]): PositionUpdate;
+  /**
+   * Judges the words of one phrase, or one partial transcript from the socket.
+   * A partial is evidence about the last few seconds, never a whole utterance.
+   */
+  feed(heardWords: string[], options?: { partial?: boolean }): PositionUpdate;
   /** Forgets the position, as when the session starts or he stops. */
   reset(): void;
   /** The page on screen, used only to settle a tie between two places. */
@@ -457,6 +465,12 @@ export function createPositionTracker(
   let anchorKey = '';
   let misses = 0;
   let pending: string[] = [];
+
+  /** True when the cursor has reached the last word of the page on screen. */
+  function atEndOfPlace(): boolean {
+    const end = anchorRange ? anchorRange.to + 1 : corpus.words.length;
+    return cursor !== null && cursor >= end;
+  }
 
   const empty: PositionUpdate = {
     status: 'searching',
@@ -493,7 +507,8 @@ export function createPositionTracker(
     anchorRange = anchor ? anchorSlice(corpus, anchor) : null;
   },
 
-  feed(heardWords: string[]): PositionUpdate {
+  feed(heardWords: string[], options: { partial?: boolean } = {}): PositionUpdate {
+      const isPartial = options.partial === true;
       const heard = heardWords.map(normalizeWord).filter((word) => word.length > 0);
       if (heard.length === 0) {
         return update({ ...empty, status });
@@ -524,7 +539,12 @@ export function createPositionTracker(
         });
       }
 
-      const result = track(corpus, cursor, heard, settings);
+      // The first and last word of a window are where the model is least sure:
+      // a window opens and closes mid-word, and a half-heard word at the edge is
+      // not something he got wrong. They are left out of the judgement, and the
+      // next overlapping window will judge them properly.
+      const judged = isPartial && heard.length > 3 ? heard.slice(1, -1) : heard;
+      const result = track(corpus, cursor, judged, settings, isPartial);
       if (result.fits && result.score >= settings.trackThreshold) {
         cursor = result.cursor;
         misses = 0;
@@ -538,17 +558,36 @@ export function createPositionTracker(
         });
       }
 
+      // A partial transcript is a window over the last few seconds: it opens and
+      // closes mid-word, it can drop a word, and it can be wrong as a whole. It
+      // is evidence, never an utterance - so it either fits and moves him, or it
+      // says nothing at all. It never accuses him, never drags him elsewhere and
+      // never clears the place.
+      if (isPartial) {
+        return update({
+          status: 'uncertain',
+          position: positionOf(corpus, Math.min(cursor, corpus.words.length - 1)),
+          matched: 0,
+          heard: heard.length,
+          confidence: result.score,
+          marks: [],
+        });
+      }
+
       misses += 1;
       const stillHere = result.matched >= MIN_WORDS_AT_PLACE;
 
-      // Almost none of the phrase is at this place: he really did move. Try to
-      // place him again from the words of this phrase, and if that is not
-      // enough yet, say honestly that we do not know where he is. The cursor is
-      // kept, so the next phrase that fits here picks him straight back up.
+      // Almost none of the phrase is at this place: he really did move, or he
+      // reached the end of what is in front of him. Try to place him again from
+      // the words of this phrase first - a repeat at the end of the page lands
+      // back on the page - and only then decide.
       if (!stillHere) {
         const retry = heard.slice(-settings.pendingLimit);
         const lock = tryLock(corpus, trigrams, retry, settings, anchorRange);
-        if (lock) {
+        const onThisPage =
+          lock !== null &&
+          (!anchorRange || (lock.cursor >= anchorRange.from - 3 && lock.cursor <= anchorRange.to + 1));
+        if (lock && (!atEndOfPlace() || onThisPage)) {
           cursor = lock.cursor;
           misses = 0;
           pending = [];
@@ -558,6 +597,19 @@ export function createPositionTracker(
             matched: lock.matched,
             heard: heard.length,
             confidence: lock.score,
+            marks: [],
+          });
+        }
+        // The end of the page is not a lost place: there is simply nothing left
+        // in front of him to place a phrase against, and saying "searching"
+        // there tells him he is lost when he has finished.
+        if (atEndOfPlace()) {
+          return update({
+            status: 'finished',
+            position: positionOf(corpus, Math.min(cursor as number, corpus.words.length - 1)),
+            matched: result.matched,
+            heard: heard.length,
+            confidence: result.score,
             marks: [],
           });
         }

@@ -58,6 +58,12 @@ export type LiveRecitation = {
   starting: boolean;
   /** What the engine is running on, for the readout at the start of a session. */
   readout: string | null;
+  /**
+   * What the socket is doing and what the server last sent back, verbatim and
+   * short. It exists to be photographed: if the text is not Quran the server is
+   * not hearing him, and if it is Quran the page has a different problem.
+   */
+  diag: string | null;
   /** Where the model files are: ready, missing, downloading or failed. */
   model: ModelProgress | null;
   start: () => Promise<void>;
@@ -93,6 +99,10 @@ export function useLiveRecitation(): LiveRecitation {
   const [preparing, setPreparing] = useState(false);
   const [starting, setStarting] = useState(false);
   const [readout, setReadout] = useState<string | null>(null);
+  const [diag, setDiag] = useState<string | null>(null);
+  const lastTextRef = useRef('');
+  const bytesRef = useRef(0);
+  const diagAtRef = useRef(0);
   /** Set before the first await, so a second tap in the same instant does nothing. */
   const startingRef = useRef(false);
   const [model, setModel] = useState<ModelProgress | null>(null);
@@ -134,6 +144,16 @@ export function useLiveRecitation(): LiveRecitation {
     // The same audio goes to the server as it is spoken, so words can be judged
     // while he is still reciting instead of after a phrase is cut.
     streamRef.current?.push(new Int16Array(buffer.data), 16000);
+    bytesRef.current = streamRef.current?.sentBytes ?? 0;
+    const now = Date.now();
+    if (now - diagAtRef.current > 400) {
+      diagAtRef.current = now;
+      const stream = streamRef.current;
+      const text = lastTextRef.current;
+      setDiag(
+        `${stream?.live ? 'socket ✓' : 'socket ✗'} · ${Math.round((stream?.sentBytes ?? 0) / 1024)}KB${text ? ` · «${text.slice(0, 20)}»` : ''}`,
+      );
+    }
   }, []);
 
   const { stream } = useAudioStream({
@@ -273,6 +293,9 @@ export function useLiveRecitation(): LiveRecitation {
       // phrase path stays exactly as it was: the on-device engine, one phrase at
       // a time, which is the path that always works.
       const liveStream = createWorkerStream({
+        onText: (text) => {
+          lastTextRef.current = text.trim();
+        },
         onWords: (heard) => {
           if (generationRef.current !== generation) return;
           sessionRef.current?.feedWords(heard, 0);
@@ -290,6 +313,7 @@ export function useLiveRecitation(): LiveRecitation {
         return;
       }
       if (streaming) session.setStreaming(true);
+      setDiag(`socket ${streaming ? '✓' : '✗'} · 0KB`);
     } catch (error) {
       // A session that could not start must leave nothing behind: no hidden
       // words, no stop button, no counts.
@@ -329,6 +353,8 @@ export function useLiveRecitation(): LiveRecitation {
     setSnapshot(EMPTY_SNAPSHOT);
     setRunning(false);
     setReadout(null);
+    setDiag(null);
+    lastTextRef.current = '';
   }, [stream]);
 
   // A session nobody is reciting into ends itself: leaving the microphone open
@@ -358,6 +384,7 @@ export function useLiveRecitation(): LiveRecitation {
     preparing,
     starting,
     readout,
+    diag,
     model,
     start,
     stop,

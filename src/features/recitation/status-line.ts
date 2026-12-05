@@ -14,14 +14,17 @@ export function recitationStatusLine(
   preparing: boolean,
   /** What the engine is running on at the start of a session, e.g. «٤ خيوط · CPU». */
   engineInfo: string | null = null,
+  /** What the socket is doing and what the server last said, verbatim. */
+  diag: string | null = null,
 ): string {
   const line = stateLine(snapshot, preparing);
   // One readout, always in the same place: the engine at the start of a
   // session, then what the last phrase actually cost on this phone. That is how
   // a change is judged on the device, without device logs.
-  if (snapshot.transcriptions === 0 && engineInfo) return `${line} · ${engineInfo}`;
-  if (snapshot.lastRoundTripMs > 0) return `${line} · ${seconds(snapshot.lastRoundTripMs)}`;
-  return line;
+  const readout = snapshot.lastRoundTripMs > 0 ? seconds(snapshot.lastRoundTripMs) : null;
+  const setup = snapshot.transcriptions === 0 ? engineInfo : null;
+  const parts = [line, setup, readout, diag].filter((part): part is string => Boolean(part));
+  return parts.join(' · ');
 }
 
 /** The last phrase's decode time, in seconds, as he reads numbers. */
@@ -40,6 +43,7 @@ function stateLine(snapshot: RecitationSnapshot, preparing: boolean): string {
     return 'مسمعتش صوت… اقرب من المايك';
   }
   if (snapshot.working) return 'جارٍ التصحيح…';
+  if (snapshot.status === 'finished') return 'خلصت الصفحة';
   if (snapshot.status === 'following' || snapshot.status === 'uncertain') {
     // Both states know where he is, so both show the same thing: his place is
     // kept and the differences are counted, never replaced by a warning.

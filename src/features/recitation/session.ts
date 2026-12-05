@@ -86,7 +86,13 @@ export function gateVerdicts(update: PositionUpdate): PositionUpdate {
   // he is actually in: a word that did not match is a difference to show, not a
   // reason to hide the page. Only when there is no position at all is there
   // nothing to compare him against.
-  if (update.status === 'following' || update.status === 'uncertain') return update;
+  if (
+    update.status === 'following' ||
+    update.status === 'uncertain' ||
+    update.status === 'finished'
+  ) {
+    return update;
+  }
   return { ...update, matched: 0, heard: 0, marks: [] };
 }
 
@@ -222,7 +228,7 @@ export class RecitationSession {
   feedWords(heard: string[], ms = 0): void {
     if (!this.snapshot.listening || heard.length === 0) return;
     this.snapshot = { ...this.snapshot, phrases: this.snapshot.phrases + 1 };
-    this.apply({ ok: true, text: heard.join(' '), words: heard, ms });
+    this.apply({ ok: true, text: heard.join(' '), words: heard, ms }, { partial: true });
   }
 
   /** Waits for every queued phrase to be judged; used by the tests and by stop. */
@@ -275,7 +281,7 @@ export class RecitationSession {
     }
   }
 
-  private apply(result: EngineResult): void {
+  private apply(result: EngineResult, options: { partial?: boolean } = {}): void {
     if (!result.ok) {
       const reason =
         result.reason === 'no-speech'
@@ -294,7 +300,7 @@ export class RecitationSession {
       };
       return;
     }
-    const update = gateVerdicts(this.tracker.feed(result.words));
+    const update = gateVerdicts(this.tracker.feed(result.words, options));
     this.snapshot = {
       ...this.snapshot,
       transcriptions: this.snapshot.transcriptions + 1,

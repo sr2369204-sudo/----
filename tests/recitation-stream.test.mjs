@@ -17,6 +17,7 @@ const { createWorkerStream, toMulaw } = await import('../src/features/recitation
 const { RecitationSession } = await import('../src/features/recitation/session.ts');
 const { DEFAULT_PHRASE_OPTIONS } = await import('../src/features/recitation/phrase.ts');
 const { buildCorpus } = await import('../src/features/recitation/corpus.ts');
+const { createPositionTracker } = await import('../src/features/recitation/position.ts');
 const { getBundledAyahText, getSurahAyahCount } = await import('../src/features/offline-data/index.ts');
 
 function corpus() {
@@ -116,4 +117,52 @@ test('words from the socket move the position like a phrase does', () => {
   assert.equal(session.snapshot.status, 'following');
   assert.ok(session.snapshot.position, 'the place is known from streamed words');
   assert.ok(session.snapshot.transcriptions >= 1);
+});
+
+/** Puts the tracker on Al-Fatiha, the way the reader does at the start. */
+function placed() {
+  const all = corpus();
+  const tracker = createPositionTracker(all);
+  tracker.setAnchor({ surahNumber: 1, fromAyah: 1, toAyah: 7 });
+  const start = all.refs.findIndex((ref) => ref.surahNumber === 1 && ref.ayahNumber === 1);
+  const update = tracker.feed(all.words.slice(start, start + 8));
+  return { all, tracker, start, update };
+}
+
+test('a partial that opens mid-word neither moves nor penalises the cursor', () => {
+  const { all, tracker } = placed();
+  const before = tracker.position.cursor;
+  const runOfWords = all.words.slice(before, before + 6);
+  // A window that starts on the second half of a word.
+  const partial = ['ـ' + runOfWords[0].slice(1), ...runOfWords.slice(1)];
+  const update = tracker.feed(partial, { partial: true });
+  assert.ok(['following', 'uncertain'].includes(update.status));
+  assert.ok(update.position, 'the place stays known');
+  assert.ok(
+    update.position.cursor >= before,
+    'a window never drags him backwards',
+  );
+});
+
+test('a partial that omits a word does not mark a difference', () => {
+  const { all, tracker } = placed();
+  const before = tracker.position.cursor;
+  const runOfWords = all.words.slice(before, before + 6);
+  const withHole = [...runOfWords.slice(0, 2), ...runOfWords.slice(3)];
+  const update = tracker.feed(withHole, { partial: true });
+  const differences = update.marks.filter((mark) => mark.status === 'wrong');
+  assert.equal(differences.length, 0, 'a word the window did not hear is not a mistake');
+});
+
+test('three partials that fit nothing leave the place and the page intact', () => {
+  const { all, tracker } = placed();
+  const before = tracker.position.cursor;
+  const foreign = all.words.slice(500, 512); // somewhere else entirely
+  for (let round = 0; round < 3; round += 1) {
+    const update = tracker.feed(foreign, { partial: true });
+    assert.notEqual(update.status, 'searching', 'a window that fits nothing is not a lost reader');
+    assert.ok(update.position, 'the place is held');
+    assert.equal(update.marks.length, 0, 'and nothing is painted against it');
+  }
+  assert.equal(tracker.position.cursor, before, 'the cursor did not move on a window it could not use');
 });

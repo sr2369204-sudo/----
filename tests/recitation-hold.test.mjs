@@ -32,6 +32,18 @@ function run(all, surahNumber, ayahNumber, count) {
   return all.words.slice(start, start + count);
 }
 
+/** Every word of one ayah, in order. */
+function ayahWords(all, surahNumber, ayahNumber) {
+  const out = [];
+  for (let index = 0; index < all.refs.length; index += 1) {
+    const ref = all.refs[index];
+    if (ref.surahNumber === surahNumber && ref.ayahNumber === ayahNumber) {
+      out.push(all.words[index]);
+    }
+  }
+  return out;
+}
+
 test('a wrong word marks the difference and keeps the position', () => {
   const all = corpus();
   const tracker = createPositionTracker(all);
@@ -87,4 +99,61 @@ test('with no position at all there is still nothing to accuse him of', () => {
     marks: [{ surahNumber: 2, ayahNumber: 2, position: 2, status: 'wrong' }],
   });
   assert.equal(shown.marks.length, 0, 'no position means no verdicts');
+});
+
+test('finishing the last word of a page never leaves the position searching', () => {
+  const all = corpus();
+  const tracker = createPositionTracker(all);
+  // The page on screen is Al-Fatiha, first to last ayah.
+  tracker.setAnchor({ surahNumber: 1, fromAyah: 1, toAyah: 7 });
+
+  assert.equal(tracker.feed(ayahWords(all, 1, 1)).status, 'following');
+  const placed = tracker.feed(ayahWords(all, 1, 7));
+  assert.equal(placed.status, 'following');
+
+  // What arrives after the last word: not the page, and nothing ahead of it.
+  const elsewhere = ayahWords(all, 112, 1);
+  const afterEnd = gateVerdicts(tracker.feed(elsewhere));
+  assert.notEqual(afterEnd.status, 'searching', 'the end of the page is not a lost place');
+  assert.ok(afterEnd.position, 'the place he finished stays known');
+  // The cursor sits on the next word after the page, which is where he stopped.
+  assert.equal(afterEnd.position.surahNumber, 2);
+  assert.equal(afterEnd.position.ayahNumber, 1);
+});
+
+test('the end of the whole mushaf is not a lost place either', () => {
+  const all = corpus();
+  const tracker = createPositionTracker(all);
+  const lastRef = all.refs[all.refs.length - 1];
+  tracker.setAnchor({ surahNumber: lastRef.surahNumber, fromAyah: 1, toAyah: lastRef.ayahNumber });
+  // The last words of the mushaf, then something that is not there at all.
+  const placed = tracker.feed(all.words.slice(all.words.length - 8));
+  assert.equal(placed.status, 'following');
+  const after = tracker.feed(ayahWords(all, 1, 1));
+  assert.notEqual(after.status, 'searching', 'the last word of the mushaf is an end, not a loss');
+  assert.ok(after.position);
+});
+
+test('the line says he finished, in plain words', async () => {
+  const { recitationStatusLine } = await import('../src/features/recitation/status-line.ts');
+  const line = recitationStatusLine(
+    {
+      listening: true,
+      working: false,
+      phrases: 3,
+      transcriptions: 3,
+      secondsHeard: 40,
+      lastPhraseSeconds: 3,
+      lastText: '',
+      lastRoundTripMs: 1000,
+      position: { surahNumber: 1, ayahNumber: 7, position: 9, cursor: 29 },
+      status: 'finished',
+      matched: 0,
+      heard: 3,
+      differences: 3,
+      error: null,
+    },
+    false,
+  );
+  assert.match(line, /^خلصت الصفحة/);
 });
