@@ -26,6 +26,7 @@ import {
   MushafPageViewer,
   type ElementRect,
   type PageTurnDirection,
+  type Tasmi3Reveal,
   type TopicBand,
 } from './MushafPageViewer';
 
@@ -54,8 +55,8 @@ export type SwipePageViewerProps = {
   activeWordId: string | null;
   /** True while a recitation is running: only its frame is drawn. */
   recitationFocus: boolean;
-  /** Words of the ayat uncovered up to the reader's place during memorisation. */
-  tasmi3Reveal?: { ayahId: string; upTo: number }[] | null;
+  /** Memorisation progress and completed-ayah review marks shown on the page. */
+  tasmi3Reveal?: Tasmi3Reveal[] | null;
   onWordPress: (
     surahNumber: number,
     ayahNumber: number,
@@ -474,8 +475,8 @@ type PageSlotProps = {
   activeWordId: string | null;
   /** True while a recitation is running: only its frame is drawn. */
   recitationFocus: boolean;
-  /** Words of the ayat uncovered up to the reader's place during memorisation. */
-  tasmi3Reveal: { ayahId: string; upTo: number }[] | null;
+  /** Memorisation progress and completed-ayah review marks shown on the page. */
+  tasmi3Reveal: Tasmi3Reveal[] | null;
   isInteractive: boolean;
   onWordPress: (
     surahNumber: number,

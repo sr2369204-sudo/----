@@ -81,6 +81,7 @@ import {
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
 import { Tasmi3Panel } from '@/features/reader/components/Tasmi3Panel';
+import type { QuranLabWordFlag } from '@/features/quranlab/feedback/recitation-review';
 import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
 import { perfStart } from '@/features/reader/services/reader-perf';
 import {
@@ -202,6 +203,7 @@ export default function ReaderScreen() {
   const [recitationError, setRecitationError] = useState<string | null>(null);
   const [tasmi3Session, setTasmi3Session] = useState<RecitationScope | null>(null);
   const [tasmi3Revealed, setTasmi3Revealed] = useState(false);
+  const [tasmi3Feedback, setTasmi3Feedback] = useState<Record<number, QuranLabWordFlag[]>>({});
   // The word the reader has reached in the memorisation ayah, as the model
   // heard it. It is a place in the text only, never a judgement.
   const [tasmi3Word, setTasmi3Word] = useState<number | null>(null);
@@ -657,31 +659,37 @@ export default function ReaderScreen() {
     : null;
 
   // While memorisation listening runs, the words of the scope appear one by one
-  // up to the place the reader has reached: every ayah passed so far is shown
-  // whole, and the current one up to the word reached. The page stays hidden
-  // around them, and the whole scope is uncovered for the review once listening
-  // stops, so nothing is shown here that is not a place in the text.
+  // up to the place the reader has reached. Completed-word reviews are layered
+  // onto their Mushaf words and remain visible after listening.
   const tasmi3Reveal = useMemo(() => {
-    if (!quranLabAyahs || tasmi3Revealed || tasmi3Word === null) {
+    if (!quranLabAyahs) {
       return null;
     }
-    const reveals: { ayahId: string; upTo: number }[] = [];
-    let remaining = tasmi3Word;
+    const reveals: {
+      ayahId: string;
+      upTo: number;
+      flaggedWords: QuranLabWordFlag[];
+    }[] = [];
+    let remaining = tasmi3Revealed ? Number.MAX_SAFE_INTEGER : (tasmi3Word ?? 0);
     for (const ayah of quranLabAyahs.ayahs) {
-      const upTo = Math.max(0, Math.min(ayah.words.length, remaining));
-      if (upTo > 0) {
+      const upTo = tasmi3Revealed
+        ? ayah.words.length
+        : Math.max(0, Math.min(ayah.words.length, remaining));
+      const flaggedWords = tasmi3Feedback[ayah.ayahNumber] ?? [];
+      if (upTo > 0 || flaggedWords.length > 0) {
         reveals.push({
           ayahId: `ayah-${quranLabAyahs.surahNumber}-${ayah.ayahNumber}`,
           upTo,
+          flaggedWords,
         });
       }
       remaining -= ayah.words.length;
-      if (remaining <= 0) {
+      if (!tasmi3Revealed && remaining <= 0) {
         break;
       }
     }
     return reveals.length > 0 ? reveals : null;
-  }, [quranLabAyahs, tasmi3Revealed, tasmi3Word]);
+  }, [quranLabAyahs, tasmi3Feedback, tasmi3Revealed, tasmi3Word]);
 
   // The ayah the reciter is on right now. It drives the frame drawn around the
   // ayah on the page as well as the automatic page turn that keeps the reader
@@ -1475,6 +1483,7 @@ export default function ReaderScreen() {
     setTasmi3Session(selectedScope);
     setTasmi3Revealed(false);
     setTasmi3Word(null);
+    setTasmi3Feedback({});
     setScopeDialogOpen(false);
     useReaderSelectionStore.getState().clearSelection();
     // Memorisation mode hides its ayahs, so the chrome goes away with them.
@@ -2578,12 +2587,20 @@ export default function ReaderScreen() {
           ayahWords={quranLabAyahWords}
           ayahWordCounts={quranLabAyahWordCounts}
           onProgress={setTasmi3Word}
-          onHide={() => setTasmi3Revealed(false)}
+          onAyahFeedback={(ayahNumber, flags) => {
+            setTasmi3Feedback((current) => ({ ...current, [ayahNumber]: flags }));
+          }}
+          onHide={() => {
+            setTasmi3Revealed(false);
+            setTasmi3Word(null);
+            setTasmi3Feedback({});
+          }}
           onReveal={() => setTasmi3Revealed(true)}
           onExit={() => {
             setTasmi3Session(null);
             setTasmi3Revealed(false);
             setTasmi3Word(null);
+            setTasmi3Feedback({});
           }}
         />
       )}

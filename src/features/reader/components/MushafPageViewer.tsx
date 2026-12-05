@@ -7,6 +7,7 @@ import { SURAH_NAME_ART } from '@/features/reader/assets/surah-name-art';
 import { SURAH_HEADER_ART_URI } from '@/features/reader/assets/surah-header-art';
 import type { Highlight } from '@/features/annotations/types';
 import type { MushafPage } from '@/features/quran/types';
+import type { QuranLabWordFlag } from '@/features/quranlab/feedback/recitation-review';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import {
   buildHighlightElements,
@@ -40,6 +41,12 @@ export type TopicBand = {
   color: string;
   /** Document ids of the ayahs in the band, e.g. `ayah-2-10`. */
   ayahIds: string[];
+};
+
+export type Tasmi3Reveal = {
+  ayahId: string;
+  upTo: number;
+  flaggedWords?: QuranLabWordFlag[];
 };
 
 type Props = {
@@ -89,12 +96,11 @@ type Props = {
    */
   recitationFocus?: boolean;
   /**
-   * While memorisation listening runs, the words of the scope are uncovered up
-   * to the place the reader has reached in the text. The count follows the sound
-   * only — never right or wrong — and the rest of the page stays hidden around
-   * it, so the words appear one by one as they are read.
+   * Words uncovered up to the heard place, plus calibrated review marks for
+   * completed ayahs. Heard progress reveals text; only completed-take feedback
+   * marks a word for review.
    */
-  tasmi3Reveal?: { ayahId: string; upTo: number }[] | null;
+  tasmi3Reveal?: Tasmi3Reveal[] | null;
   onWordPress: (
     surahNumber: number,
     ayahNumber: number,
@@ -920,6 +926,11 @@ body.tasmi3-hidden-page #recitation-word-layer {
 body.tasmi3-hidden-page .word.tasmi3-revealed {
   visibility: visible;
 }
+.word.tasmi3-flagged {
+  border-radius: 4px;
+  background: rgba(198, 40, 40, 0.18);
+  box-shadow: inset 0 -2px 0 #c62828;
+}
 /* The ayah selection is drawn as an overlay box, never as a class on the
    words themselves: the frame then reads as one continuous rectangle around a
    whole ayah (or a run of ayahs) instead of a per-word highlight. */
@@ -1259,12 +1270,7 @@ function setTasmi3Hidden(ids) {
 }
 window.setTasmi3Hidden = setTasmi3Hidden;
 
-/**
- * Uncovers the words of the scope up to the place the reader has reached, while
- * the memorisation page hides everything else. The count is the reader's place
- * in the text as the model heard it — it says nothing about right or wrong, so
- * no judgement is shown here.
- */
+/** Reveals heard words and marks completed-take feedback on its Mushaf words. */
 let tasmi3Reveal = null;
 
 function setTasmi3Reveal(reveals) {
@@ -1272,11 +1278,19 @@ function setTasmi3Reveal(reveals) {
   document.querySelectorAll(".word.tasmi3-revealed").forEach((element) => {
     element.classList.remove("tasmi3-revealed");
   });
+  document.querySelectorAll(".word.tasmi3-flagged").forEach((element) => {
+    element.classList.remove("tasmi3-flagged");
+    const originalLabel = element.getAttribute("data-tasmi3-original-label");
+    if (originalLabel !== null) {
+      element.setAttribute("aria-label", originalLabel);
+      element.removeAttribute("data-tasmi3-original-label");
+    }
+    element.removeAttribute("title");
+  });
   if (!tasmi3Reveal) return;
   for (const reveal of tasmi3Reveal) {
     if (!reveal || typeof reveal.ayahId !== "string") continue;
     const upTo = Number.isFinite(reveal.upTo) ? Math.max(0, Math.floor(reveal.upTo)) : 0;
-    if (upTo < 1) continue;
     const parts = String(reveal.ayahId).split("-");
     if (parts.length < 3) continue;
     const words = document.querySelectorAll(
@@ -1284,6 +1298,23 @@ function setTasmi3Reveal(reveals) {
     );
     for (let index = 0; index < words.length && index < upTo; index++) {
       words[index].classList.add("tasmi3-revealed");
+    }
+    for (const flag of Array.isArray(reveal.flaggedWords) ? reveal.flaggedWords : []) {
+      if (!flag || typeof flag !== "object") continue;
+      const index = Number.isInteger(flag.index) ? flag.index : -1;
+      const element = words[index];
+      const reasons = Array.isArray(flag.reasons)
+        ? flag.reasons.filter((reason) => typeof reason === "string")
+        : [];
+      if (!element || reasons.length === 0) continue;
+      element.classList.add("tasmi3-flagged");
+      const originalLabel = element.getAttribute("aria-label") || "";
+      element.setAttribute("data-tasmi3-original-label", originalLabel);
+      element.setAttribute("title", reasons.join("، "));
+      element.setAttribute(
+        "aria-label",
+        originalLabel + "، موضع محتمل للمراجعة: " + reasons.join("، "),
+      );
     }
   }
 }

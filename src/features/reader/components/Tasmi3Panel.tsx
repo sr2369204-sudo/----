@@ -35,6 +35,7 @@ import {
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
 import { QuranLabTake } from '@/features/quranlab/components/QuranLabTake';
+import type { QuranLabWordFlag } from '@/features/quranlab/feedback/recitation-review';
 import { cancelQuranLabTake, quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -51,12 +52,23 @@ type Props = {
   ayahWordCounts: number[] | null;
   /** Reports the word the reader has reached, so the page uncovers it live. */
   onProgress?: (word: number | null) => void;
+  onAyahFeedback?: (ayahNumber: number, flags: QuranLabWordFlag[]) => void;
   onHide: () => void;
   onReveal: () => void;
   onExit: () => void;
 };
 
-export function Tasmi3Panel({ visible, scope, ayahWords, ayahWordCounts, onProgress, onHide, onReveal, onExit }: Props) {
+export function Tasmi3Panel({
+  visible,
+  scope,
+  ayahWords,
+  ayahWordCounts,
+  onProgress,
+  onAyahFeedback,
+  onHide,
+  onReveal,
+  onExit,
+}: Props) {
   const colors = useTheme();
   const insets = useSafeAreaInsets();
   const database = useSQLiteContext();
@@ -285,6 +297,13 @@ export function Tasmi3Panel({ visible, scope, ayahWords, ayahWordCounts, onProgr
     onExit();
   }
 
+  function handleTakeRunningChange(isRunning: boolean): void {
+    setTakeRunning(isRunning);
+    if (isRunning) {
+      setExpanded(false);
+    }
+  }
+
   if (!visible) {
     return null;
   }
@@ -321,7 +340,7 @@ export function Tasmi3Panel({ visible, scope, ayahWords, ayahWordCounts, onProgr
             <Ionicons name="eye-off-outline" size={20} color={colors.primary} />
             <Text style={[styles.noticeText, { color: colors.text }]}>
               {quranLabAvailable()
-                ? 'الآيات مخفية. اقرأ كل آية ثم توقّف عند نهايتها؛ يستمع التطبيق آية آية، ويعرض الكلمات ومواضع المراجعة، ثم ينتقل إلى الآية التالية تلقائيًا.'
+                ? 'الآيات مخفية. اقرأ كل آية ثم توقّف عند نهايتها؛ تظهر مواضع المراجعة بعلامة حمراء على كلمات المصحف. التحليل آلي وقد يخطئ ولا يغني عن معلّم متقن.'
                 : 'الآيات مخفية. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.'}
             </Text>
           </View>
@@ -444,7 +463,8 @@ export function Tasmi3Panel({ visible, scope, ayahWords, ayahWordCounts, onProgr
               onHide={onHide}
               onReveal={onReveal}
               onProgress={onProgress}
-              onRunningChange={setTakeRunning}
+              onAyahFeedback={onAyahFeedback}
+              onRunningChange={handleTakeRunningChange}
             />
           )}
           <Pressable

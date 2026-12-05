@@ -10,6 +10,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 import { analyzeTake, type EngineInput, type FeedbackResult } from '../feedback/engine';
 import { referenceWordCount } from '../feedback/multi-ayah';
+import type { QuranLabWordFlag } from '../feedback/recitation-review';
 import {
   cancelQuranLabTake,
   finishQuranLabTake,
@@ -39,12 +40,8 @@ type Props = {
   onProgress?: (word: number | null) => void;
   /** Reports whether listening is running, so the floating control can follow. */
   onRunningChange?: (running: boolean) => void;
-};
-
-type WordResult = {
-  text: string;
-  flagged: boolean;
-  reasons: string[];
+  /** Publishes one ayah's review so the reader can mark its words in the Mushaf. */
+  onAyahFeedback?: (ayahNumber: number, flags: QuranLabWordFlag[]) => void;
 };
 
 type Phase = 'idle' | 'listening' | 'analyzing';
@@ -111,11 +108,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /**
- * The model listens to one ayah at a time: each ayah is opened, recited, and
- * ended on its own, then the calibrated engine reads that take's heads and marks
- * the ayah's words before the next ayah is opened — no manual stop, and one
- * small analysis per ayah. The engine reads a take as one ayah from its start to
- * its stop (its docs' "Limits"), which is exactly one take here.
+ * The model listens to one ayah at a time. As soon as a take ends, the next
+ * microphone take opens; the calibrated engine then analyzes the closed take
+ * in parallel and sends marks back to that ayah. The engine reads a take as one
+ * ayah from its start to its stop (its docs' "Limits"), which is exactly one
+ * take here.
  */
 export function QuranLabTake({
   scope,
@@ -125,30 +122,35 @@ export function QuranLabTake({
   onReveal,
   onProgress,
   onRunningChange,
+  onAyahFeedback,
 }: Props) {
   const colors = useTheme();
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
   const [currentAyah, setCurrentAyah] = useState(0);
-  const [completedAyat, setCompletedAyat] = useState(0);
   const [heardWords, setHeardWords] = useState(0);
+  const [analysisCount, setAnalysisCount] = useState(0);
   const [note, setNote] = useState<string | null>(null);
-  const [wordResults, setWordResults] = useState<WordResult[] | null>(null);
 
   const runningRef = useRef(false);
   const phaseRef = useRef<Phase>('idle');
   const indexRef = useRef(0);
+  const runIdRef = useRef(0);
   const busyRef = useRef(false);
   const heardWordsRef = useRef(0);
+  const pendingAnalysesRef = useRef(0);
+  const takesFinishedRef = useRef(false);
+  const analysisErrorsRef = useRef(false);
   const graceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reasonsRef = useRef<Map<number, Set<string>>>(new Map());
   const completeAyahRef = useRef<() => void>(() => undefined);
   const onProgressRef = useRef(onProgress);
   const onRunningChangeRef = useRef(onRunningChange);
+  const onAyahFeedbackRef = useRef(onAyahFeedback);
   useEffect(() => {
     onProgressRef.current = onProgress;
     onRunningChangeRef.current = onRunningChange;
+    onAyahFeedbackRef.current = onAyahFeedback;
   });
 
   const range = scopeRange(scope);
@@ -279,23 +281,12 @@ export function QuranLabTake({
     };
   }
 
-  function publishResults(): void {
-    if (!ayahWords) {
-      return;
-    }
-    const results = ayahWords.map((text, index) => {
-      const reasons = [...(reasonsRef.current.get(index) ?? [])];
-      return { text, flagged: reasons.length > 0, reasons };
-    });
-    setWordResults(results);
-  }
-
   function applyFeedback(feedback: FeedbackResult, ayah: AyahSlice): void {
-    const addReason = (localIndex: number, reason: string) => {
-      const globalIndex = ayah.start + localIndex;
-      const reasons = reasonsRef.current.get(globalIndex) ?? new Set<string>();
+    const reasonsByWord = new Map<number, Set<string>>();
+    const addReason = (index: number, reason: string) => {
+      const reasons = reasonsByWord.get(index) ?? new Set<string>();
       reasons.add(reason);
-      reasonsRef.current.set(globalIndex, reasons);
+      reasonsByWord.set(index, reasons);
     };
     for (const word of feedback.words) {
       if (word.flagged.strict) {
@@ -308,7 +299,11 @@ export function QuranLabTake({
         addReason(site.word, classLabel(siteClass));
       }
     }
-    publishResults();
+    const flags: QuranLabWordFlag[] = [...reasonsByWord].map(([index, reasons]) => ({
+      index,
+      reasons: [...reasons],
+    }));
+    onAyahFeedbackRef.current?.(ayah.number, flags);
   }
 
   function setRunningState(value: boolean): void {
@@ -329,14 +324,19 @@ export function QuranLabTake({
     }
   }
 
-  function summary(): string {
-    const flagged = [...reasonsRef.current.values()].filter((reasons) => reasons.size > 0).length;
-    return flagged > 0
-      ? `اكتمل التسميع؛ رُصدت مواضع محتملة للاختلاف في ${toArabicNumberString(flagged)} كلمة.`
-      : `اكتمل التسميع؛ لم يرصد المحرك اختلافًا في ${multiple ? 'كلمات المقطع' : 'كلمات الآية'}.`;
+  function finishWhenAnalyzed(): void {
+    if (!takesFinishedRef.current || pendingAnalysesRef.current > 0) {
+      return;
+    }
+    finishLoop(
+      analysisErrorsRef.current
+        ? 'اكتمل التسميع؛ تعذّر تحليل بعض الآيات. راجع الكلمات التي ظهرت عليها علامة في المصحف.'
+        : 'اكتمل التسميع. راجع الكلمات المعلّمة في المصحف إن وُجدت.',
+    );
   }
 
   async function beginTake(): Promise<void> {
+    const runId = runIdRef.current;
     if (!runningRef.current) {
       return;
     }
@@ -345,10 +345,50 @@ export function QuranLabTake({
     heardWordsRef.current = 0;
     setHeardWords(0);
     const started = await startQuranLabTake();
+    if (runId !== runIdRef.current || !runningRef.current) {
+      return;
+    }
     if (!started) {
       finishLoop(
         'تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.',
       );
+    }
+  }
+
+  async function analyzeFinishedAyah(
+    result: QuranLabTakeResult,
+    surah: number,
+    ayah: AyahSlice,
+    runId: number,
+  ): Promise<void> {
+    try {
+      const built = await withTimeout(buildInput(result, surah, ayah), ANALYSIS_TIMEOUT_MS);
+      if (runId !== runIdRef.current) {
+        return;
+      }
+      if (!built?.input) {
+        analysisErrorsRef.current = true;
+        setNote(built?.error ?? 'تعذّر تجهيز مرجع الآية؛ لم نعرض حكمًا على التلاوة.');
+        return;
+      }
+      const feedback = analyzeTake(built.input);
+      if (feedback.words.length !== ayah.words.length) {
+        analysisErrorsRef.current = true;
+        setNote('تعذّر مطابقة نتيجة التحليل بكلمات الآية؛ لم نعرض حكمًا.');
+        return;
+      }
+      applyFeedback(feedback, ayah);
+    } catch {
+      if (runId === runIdRef.current) {
+        analysisErrorsRef.current = true;
+        setNote('تعذّر تشغيل التحليل؛ لم نعرض حكمًا على التلاوة.');
+      }
+    } finally {
+      if (runId === runIdRef.current) {
+        pendingAnalysesRef.current = Math.max(0, pendingAnalysesRef.current - 1);
+        setAnalysisCount(pendingAnalysesRef.current);
+        finishWhenAnalyzed();
+      }
     }
   }
 
@@ -366,6 +406,7 @@ export function QuranLabTake({
       return;
     }
     busyRef.current = true;
+    const runId = runIdRef.current;
     clearGrace();
     phaseRef.current = 'analyzing';
     setPhase('analyzing');
@@ -375,41 +416,37 @@ export function QuranLabTake({
 
     const result = await withTimeout(finishQuranLabTake(), ANALYSIS_TIMEOUT_MS);
     if (!result) {
-      finishLoop('تعذّر إنهاء الاستماع؛ أُوقف الأخذ. أعد المحاولة.');
+      if (runId === runIdRef.current && runningRef.current) {
+        finishLoop('تعذّر إنهاء الاستماع؛ أُوقف الأخذ. أعد المحاولة.');
+      }
       return;
     }
-    const built = await withTimeout(buildInput(result, range.surah, ayah), ANALYSIS_TIMEOUT_MS);
-    busyRef.current = false;
-    if (!runningRef.current) {
+    if (runId !== runIdRef.current) {
       return;
     }
-    if (!built || !built.input) {
-      finishLoop(built?.error ?? 'تعذّر تجهيز مرجع الآية؛ لم نعرض حكمًا على التلاوة.');
-      return;
-    }
-    let feedback: FeedbackResult;
-    try {
-      feedback = analyzeTake(built.input);
-    } catch {
-      finishLoop('تعذّر تشغيل التحليل؛ لم نعرض حكمًا على التلاوة.');
-      return;
-    }
-    if (feedback.words.length !== ayah.words.length) {
-      finishLoop('تعذّر مطابقة نتيجة التحليل بكلمات الآية؛ لم نعرض حكمًا.');
-      return;
-    }
-    applyFeedback(feedback, ayah);
-    setCompletedAyat(indexRef.current + 1);
-    // Uncover the scope up to the end of the ayah just read.
+
+    pendingAnalysesRef.current += 1;
+    setAnalysisCount(pendingAnalysesRef.current);
     onProgressRef.current?.(ayah.end);
 
-    indexRef.current += 1;
-    if (indexRef.current >= ayahs.length) {
-      finishLoop(summary());
-      return;
+    const nextIndex = indexRef.current + 1;
+    if (runningRef.current && nextIndex < ayahs.length) {
+      indexRef.current = nextIndex;
+      setCurrentAyah(nextIndex);
+      busyRef.current = false;
+      // Open the next microphone take before doing the previous ayah's analysis.
+      void beginTake();
+    } else if (runningRef.current) {
+      takesFinishedRef.current = true;
+      busyRef.current = false;
+      phaseRef.current = 'analyzing';
+      setPhase('analyzing');
+      setRunningState(false);
+    } else {
+      busyRef.current = false;
     }
-    setCurrentAyah(indexRef.current);
-    await beginTake();
+
+    void analyzeFinishedAyah(result, range.surah, ayah, runId);
   }
 
   useEffect(() => {
@@ -429,13 +466,14 @@ export function QuranLabTake({
     }
     setBusy(true);
     setNote(null);
-    setWordResults(null);
+    runIdRef.current += 1;
     setHeardWords(0);
-    setCompletedAyat(0);
-    reasonsRef.current = new Map();
+    setAnalysisCount(0);
+    pendingAnalysesRef.current = 0;
+    takesFinishedRef.current = false;
+    analysisErrorsRef.current = false;
     indexRef.current = 0;
     setCurrentAyah(0);
-    onHide();
     let granted = false;
     try {
       const permission = await requestRecordingPermissionsAsync();
@@ -448,6 +486,7 @@ export function QuranLabTake({
       setNote('لم يتم منح إذن الميكروفون. اسمح به من إعدادات التطبيق ثم أعد المحاولة.');
       return;
     }
+    onHide();
     busyRef.current = false;
     setBusy(false);
     setRunningState(true);
@@ -459,13 +498,12 @@ export function QuranLabTake({
       // The open take is the SDK's to close; the loop stops after this ayah.
       cancelQuranLabTake();
     }
-    finishLoop('أُوقف التسميع. راجع الكلمات المعلّمة أدناه.');
+    finishLoop('أُوقف التسميع. نتائج الآيات المكتملة ظاهرة على الكلمات في المصحف.');
   }
 
   async function playSample(): Promise<void> {
     setBusy(true);
     setNote(null);
-    setWordResults(null);
     const result = await playQuranLabSample();
     setBusy(false);
     if (!result) {
@@ -501,7 +539,7 @@ export function QuranLabTake({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={running ? 'إيقاف التسميع' : 'بدء التسميع'}
-          disabled={busy || (!running && !canAnalyze)}
+          disabled={busy || phase === 'analyzing' || (!running && !canAnalyze)}
           onPress={() => void (running ? stop() : start())}
           style={({ pressed }) => [
             styles.takeButton,
@@ -522,8 +560,8 @@ export function QuranLabTake({
 
       {multiple && (
         <Text style={[styles.note, { color: colors.textSecondary }]}>
-          اقرأ كل آية ثم توقّف عند نهايتها؛ يعرضها التطبيق ويعرض مواضع المراجعة قبل أن ينتقل إلى
-          الآية التالية تلقائيًا.
+          اقرأ كل آية ثم توقّف عند نهايتها؛ يبدأ الاستماع للآية التالية بينما تظهر مراجعة السابقة
+          على كلماتها في المصحف.
         </Text>
       )}
       {!ayahWords?.length && (
@@ -540,8 +578,13 @@ export function QuranLabTake({
               : 'جارٍ الاستماع...'}
           </Text>
           <Text style={[styles.progressDisclaimer, { color: colors.textSecondary }]}>
-            اقرأ الآية كاملة ثم توقّف؛ يظهر تصحيحها قبل الاستماع للآية التالية.
+            اقرأ الآية كاملة ثم توقّف؛ علامات المراجعة تظهر على الكلمات داخل المصحف.
           </Text>
+          {analysisCount > 0 && (
+            <Text style={[styles.progressDisclaimer, { color: colors.textSecondary }]}>
+              جارٍ تحليل {toArabicNumberString(analysisCount)} آية بالتوازي مع الاستماع.
+            </Text>
+          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="أنهيت هذه الآية"
@@ -556,60 +599,6 @@ export function QuranLabTake({
               أنهيت هذه الآية
             </Text>
           </Pressable>
-        </View>
-      )}
-
-      {wordResults && ayahs && completedAyat > 0 && (
-        <View style={[styles.results, { backgroundColor: colors.backgroundSelected }]}>
-          <Text style={[styles.heardLabel, { color: colors.textSecondary }]}>
-            المراجعة آية بآية
-          </Text>
-          {ayahs.slice(0, completedAyat).map((ayah) => (
-            <View key={ayah.number} style={styles.ayahBlock}>
-              <Text style={[styles.ayahHeading, { color: colors.textSecondary }]}>
-                {multiple ? `الآية ${toArabicNumberString(ayah.number)}` : 'نتيجة الآية'}
-              </Text>
-              <View style={styles.wordList}>
-                {ayah.words.map((text, localIndex) => {
-                  const result = wordResults[ayah.start + localIndex];
-                  const flagged = result?.flagged ?? false;
-                  return (
-                    <View
-                      key={`${ayah.number}-${localIndex}`}
-                      style={[
-                        styles.wordChip,
-                        {
-                          backgroundColor: flagged ? '#6C3030' : '#145A43',
-                          borderColor: flagged ? '#D68787' : '#44B78A',
-                        },
-                      ]}>
-                      <Text style={[styles.wordText, { color: '#FFFFFF' }]}>{text}</Text>
-                    </View>
-                  );
-                })}
-              </View>
-              <View style={styles.flagList}>
-                {ayah.words.flatMap((text, localIndex) => {
-                  const result = wordResults[ayah.start + localIndex];
-                  return result?.flagged
-                    ? [
-                        <Text
-                          key={`${ayah.number}-${localIndex}-reason`}
-                          style={[styles.flagText, { color: colors.text }]}>
-                          {text}: {result.reasons.join('، ')}
-                        </Text>,
-                      ]
-                    : [];
-                })}
-              </View>
-            </View>
-          ))}
-          <Text style={[styles.legend, { color: colors.textSecondary }]}>
-            الأخضر: لم يرصد المحرك اختلافًا. الأحمر: موضع محتمل يحتاج مراجعة.
-          </Text>
-          <Text style={[styles.disclaimer, { color: colors.textSecondary }]}>
-            التحليل الآلي قد يخطئ؛ الكلمات الخضراء ليست ضمانًا للصحة، ولا يغني عن معلّم متقن.
-          </Text>
         </View>
       )}
 
@@ -649,21 +638,10 @@ const styles = StyleSheet.create({
   takeButton: { width: 78, height: 78, borderRadius: 39, alignItems: 'center', justifyContent: 'center' },
   timer: { fontSize: 16, fontWeight: '800', textAlign: 'center' },
   heard: { borderRadius: 12, padding: 12, gap: 6 },
-  heardLabel: { fontSize: 11, fontWeight: '800', textAlign: 'right' },
   liveLabel: { fontSize: 12, fontWeight: '700', textAlign: 'right' },
   progressDisclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'right' },
   completeButton: { minHeight: 34, marginTop: 4, borderRadius: 10, borderWidth: 1, flexDirection: 'row-reverse', gap: 6, alignItems: 'center', justifyContent: 'center' },
   completeLabel: { fontSize: 11, fontWeight: '700' },
-  results: { borderRadius: 12, padding: 12, gap: 10 },
-  ayahBlock: { gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(128,128,128,0.28)', paddingTop: 8 },
-  ayahHeading: { fontSize: 11, fontWeight: '800', textAlign: 'right' },
-  wordList: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 6 },
-  wordChip: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 4 },
-  wordText: { fontSize: 18, lineHeight: 30, textAlign: 'right' },
-  flagList: { gap: 4 },
-  flagText: { fontSize: 13, lineHeight: 22, textAlign: 'right' },
-  legend: { fontSize: 11, lineHeight: 18, textAlign: 'right' },
-  disclaimer: { marginTop: 4, fontSize: 11, lineHeight: 18, textAlign: 'right' },
   sampleButton: { minHeight: 36, borderRadius: 10, borderWidth: 1, flexDirection: 'row-reverse', gap: 6, alignItems: 'center', justifyContent: 'center' },
   sampleLabel: { fontSize: 11, fontWeight: '700' },
   note: { fontSize: 12, lineHeight: 20, textAlign: 'center' },
