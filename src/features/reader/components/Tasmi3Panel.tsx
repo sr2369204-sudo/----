@@ -35,7 +35,7 @@ import {
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
 import { QuranLabTake } from '@/features/quranlab/components/QuranLabTake';
-import type { QuranLabWordFlag } from '@/features/quranlab/feedback/recitation-review';
+import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import { cancelQuranLabTake, quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -52,7 +52,7 @@ type Props = {
   ayahWordCounts: number[] | null;
   /** Reports the word the reader has reached, so the page uncovers it live. */
   onProgress?: (word: number | null) => void;
-  onAyahFeedback?: (ayahNumber: number, flags: QuranLabWordFlag[]) => void;
+  onAyahFeedback?: (ayahNumber: number, reviews: QuranLabWordReview[]) => void;
   onHide: () => void;
   onReveal: () => void;
   onExit: () => void;
@@ -347,7 +347,7 @@ export function Tasmi3Panel({
             <Ionicons name="eye-off-outline" size={20} color={colors.primary} />
             <Text style={[styles.noticeText, { color: colors.text }]}>
               {quranLabAvailable()
-                ? 'الآيات مخفية. اقرأ كل آية ثم توقّف عند نهايتها؛ تظهر مواضع المراجعة بعلامة حمراء على كلمات المصحف. التحليل آلي وقد يخطئ ولا يغني عن معلّم متقن.'
+                ? 'الآيات مخفية. الأخضر: لم يرصد المحرك اختلافًا محتملًا، والأحمر: موضع للمراجعة. التحليل آلي وقد يخطئ ولا يؤكد صحة القراءة.'
                 : 'الآيات مخفية. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.'}
             </Text>
           </View>

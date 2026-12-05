@@ -10,7 +10,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 import { analyzeTake, type EngineInput, type FeedbackResult } from '../feedback/engine';
 import { referenceWordCount } from '../feedback/multi-ayah';
-import type { QuranLabWordFlag } from '../feedback/recitation-review';
+import type { QuranLabWordReview } from '../feedback/recitation-review';
 import {
   cancelQuranLabTake,
   finishQuranLabTake,
@@ -41,7 +41,7 @@ type Props = {
   /** Reports whether listening is running, so the floating control can follow. */
   onRunningChange?: (running: boolean, stop?: () => void) => void;
   /** Publishes one ayah's review so the reader can mark its words in the Mushaf. */
-  onAyahFeedback?: (ayahNumber: number, flags: QuranLabWordFlag[]) => void;
+  onAyahFeedback?: (ayahNumber: number, reviews: QuranLabWordReview[]) => void;
 };
 
 type Phase = 'idle' | 'listening' | 'analyzing';
@@ -299,11 +299,15 @@ export function QuranLabTake({
         addReason(site.word, classLabel(siteClass));
       }
     }
-    const flags: QuranLabWordFlag[] = [...reasonsByWord].map(([index, reasons]) => ({
-      index,
-      reasons: [...reasons],
-    }));
-    onAyahFeedbackRef.current?.(ayah.number, flags);
+    const reviews: QuranLabWordReview[] = ayah.words.map((_, index) => {
+      const reasons = reasonsByWord.get(index) ?? new Set<string>();
+      return {
+        index,
+        flagged: reasons.size > 0,
+        reasons: [...reasons],
+      };
+    });
+    onAyahFeedbackRef.current?.(ayah.number, reviews);
   }
 
   function setRunningState(value: boolean): void {

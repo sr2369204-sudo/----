@@ -7,7 +7,7 @@ import { SURAH_NAME_ART } from '@/features/reader/assets/surah-name-art';
 import { SURAH_HEADER_ART_URI } from '@/features/reader/assets/surah-header-art';
 import type { Highlight } from '@/features/annotations/types';
 import type { MushafPage } from '@/features/quran/types';
-import type { QuranLabWordFlag } from '@/features/quranlab/feedback/recitation-review';
+import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import {
   buildHighlightElements,
@@ -46,7 +46,7 @@ export type TopicBand = {
 export type Tasmi3Reveal = {
   ayahId: string;
   upTo: number;
-  flaggedWords?: QuranLabWordFlag[];
+  wordReviews?: QuranLabWordReview[];
 };
 
 type Props = {
@@ -926,6 +926,11 @@ body.tasmi3-hidden-page #recitation-word-layer {
 body.tasmi3-hidden-page .word.tasmi3-revealed {
   visibility: visible;
 }
+.word.tasmi3-reviewed {
+  border-radius: 4px;
+  background: rgba(38, 139, 85, 0.2);
+  box-shadow: inset 0 -2px 0 #16865e;
+}
 .word.tasmi3-flagged {
   border-radius: 4px;
   background: rgba(198, 40, 40, 0.18);
@@ -1278,8 +1283,9 @@ function setTasmi3Reveal(reveals) {
   document.querySelectorAll(".word.tasmi3-revealed").forEach((element) => {
     element.classList.remove("tasmi3-revealed");
   });
-  document.querySelectorAll(".word.tasmi3-flagged").forEach((element) => {
+  document.querySelectorAll(".word.tasmi3-flagged, .word.tasmi3-reviewed").forEach((element) => {
     element.classList.remove("tasmi3-flagged");
+    element.classList.remove("tasmi3-reviewed");
     const originalLabel = element.getAttribute("data-tasmi3-original-label");
     if (originalLabel !== null) {
       element.setAttribute("aria-label", originalLabel);
@@ -1299,21 +1305,24 @@ function setTasmi3Reveal(reveals) {
     for (let index = 0; index < words.length && index < upTo; index++) {
       words[index].classList.add("tasmi3-revealed");
     }
-    for (const flag of Array.isArray(reveal.flaggedWords) ? reveal.flaggedWords : []) {
-      if (!flag || typeof flag !== "object") continue;
-      const index = Number.isInteger(flag.index) ? flag.index : -1;
+    for (const review of Array.isArray(reveal.wordReviews) ? reveal.wordReviews : []) {
+      if (!review || typeof review !== "object" || typeof review.flagged !== "boolean") continue;
+      const index = Number.isInteger(review.index) ? review.index : -1;
       const element = words[index];
-      const reasons = Array.isArray(flag.reasons)
-        ? flag.reasons.filter((reason) => typeof reason === "string")
+      const reasons = Array.isArray(review.reasons)
+        ? review.reasons.filter((reason) => typeof reason === "string")
         : [];
-      if (!element || reasons.length === 0) continue;
-      element.classList.add("tasmi3-flagged");
+      if (!element) continue;
+      const status = review.flagged
+        ? "موضع محتمل للمراجعة" + (reasons.length ? ": " + reasons.join("، ") : "")
+        : "لم يرصد المحرك اختلافًا محتملًا";
+      element.classList.add(review.flagged ? "tasmi3-flagged" : "tasmi3-reviewed");
       const originalLabel = element.getAttribute("aria-label") || "";
       element.setAttribute("data-tasmi3-original-label", originalLabel);
-      element.setAttribute("title", reasons.join("، "));
+      element.setAttribute("title", status);
       element.setAttribute(
         "aria-label",
-        originalLabel + "، موضع محتمل للمراجعة: " + reasons.join("، "),
+        originalLabel + "، " + status,
       );
     }
   }

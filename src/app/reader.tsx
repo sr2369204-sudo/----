@@ -81,7 +81,7 @@ import {
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
 import { Tasmi3Panel } from '@/features/reader/components/Tasmi3Panel';
-import type { QuranLabWordFlag } from '@/features/quranlab/feedback/recitation-review';
+import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
 import { perfStart } from '@/features/reader/services/reader-perf';
 import {
@@ -203,7 +203,7 @@ export default function ReaderScreen() {
   const [recitationError, setRecitationError] = useState<string | null>(null);
   const [tasmi3Session, setTasmi3Session] = useState<RecitationScope | null>(null);
   const [tasmi3Revealed, setTasmi3Revealed] = useState(false);
-  const [tasmi3Feedback, setTasmi3Feedback] = useState<Record<number, QuranLabWordFlag[]>>({});
+  const [tasmi3Feedback, setTasmi3Feedback] = useState<Record<number, QuranLabWordReview[]>>({});
   // The word the reader has reached in the memorisation ayah, as the model
   // heard it. It is a place in the text only, never a judgement.
   const [tasmi3Word, setTasmi3Word] = useState<number | null>(null);
@@ -668,19 +668,19 @@ export default function ReaderScreen() {
     const reveals: {
       ayahId: string;
       upTo: number;
-      flaggedWords: QuranLabWordFlag[];
+      wordReviews: QuranLabWordReview[];
     }[] = [];
     let remaining = tasmi3Revealed ? Number.MAX_SAFE_INTEGER : (tasmi3Word ?? 0);
     for (const ayah of quranLabAyahs.ayahs) {
       const upTo = tasmi3Revealed
         ? ayah.words.length
         : Math.max(0, Math.min(ayah.words.length, remaining));
-      const flaggedWords = tasmi3Feedback[ayah.ayahNumber] ?? [];
-      if (upTo > 0 || flaggedWords.length > 0) {
+      const wordReviews = tasmi3Feedback[ayah.ayahNumber] ?? [];
+      if (upTo > 0 || wordReviews.length > 0) {
         reveals.push({
           ayahId: `ayah-${quranLabAyahs.surahNumber}-${ayah.ayahNumber}`,
           upTo,
-          flaggedWords,
+          wordReviews,
         });
       }
       remaining -= ayah.words.length;
@@ -2587,8 +2587,8 @@ export default function ReaderScreen() {
           ayahWords={quranLabAyahWords}
           ayahWordCounts={quranLabAyahWordCounts}
           onProgress={setTasmi3Word}
-          onAyahFeedback={(ayahNumber, flags) => {
-            setTasmi3Feedback((current) => ({ ...current, [ayahNumber]: flags }));
+          onAyahFeedback={(ayahNumber, reviews) => {
+            setTasmi3Feedback((current) => ({ ...current, [ayahNumber]: reviews }));
           }}
           onHide={() => {
             setTasmi3Revealed(false);
