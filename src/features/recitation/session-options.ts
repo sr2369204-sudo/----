@@ -8,10 +8,14 @@
 export type EngineRuntime = {
   /** Threads the session was created with, as requested and as reported back. */
   threads: number;
-  /** The provider the session was created on: nnapi when it was accepted. */
-  provider: 'nnapi' | 'cpu';
+  /** Where the model ran: nnapi or cpu on the phone, worker when it is off-device. */
+  provider: 'nnapi' | 'cpu' | 'worker';
   /** Cores the device reported, or the 4-core assumption when it reported none. */
   cores: number;
+  /** Phrases the server answered, when the model is off-device. */
+  served?: number;
+  /** Phrases the phone had to take back, when the server did not answer. */
+  fellBack?: number;
 };
 
 /**

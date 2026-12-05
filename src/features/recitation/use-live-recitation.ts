@@ -22,6 +22,7 @@ import { getBundledAyahText, getSurahAyahCount } from '@/features/offline-data';
 
 import { buildCorpus, type RecitationCorpus } from './corpus';
 import { createRecitationEngine, type RecitationEngine } from './engine';
+import { createWorkerEngine } from './worker-engine';
 import {
   downloadModel,
   loadModelFromDisk,
@@ -109,13 +110,18 @@ export function useLiveRecitation(): LiveRecitation {
   const lastPhraseAtRef = useRef(0);
   const phrasesSeenRef = useRef(0);
 
+  // The model runs on the Worker, with the engine in his hand behind it: no
+  // connection, a refused request or a timeout falls back to the phone, and a
+  // session never dies because the network did.
   const engine: RecitationEngine = useMemo(
     () =>
-      createRecitationEngine(async () => {
-        const assets = await loadModelFromDisk();
-        if (!assets) throw new Error('model missing');
-        return assets;
-      }),
+      createWorkerEngine(
+        createRecitationEngine(async () => {
+          const assets = await loadModelFromDisk();
+          if (!assets) throw new Error('model missing');
+          return assets;
+        }),
+      ),
     [],
   );
 
@@ -222,7 +228,9 @@ export function useLiveRecitation(): LiveRecitation {
       const runtime = engine.runtime;
       setReadout(
         runtime
-          ? `${toArabicDigits(runtime.threads)} خيوط · ${runtime.provider === 'nnapi' ? 'NNAPI' : 'CPU'}`
+          ? runtime.provider === 'worker'
+            ? 'سيرفر'
+            : `${toArabicDigits(runtime.threads)} خيوط · ${runtime.provider === 'nnapi' ? 'NNAPI' : 'CPU'}`
           : null,
       );
       // The model load can take a moment; a stop or a second start meanwhile
