@@ -611,6 +611,22 @@ export default function ReaderScreen() {
   );
 
   const page = pageQuery.data?.page;
+  const quranLabSingleAyah =
+    tasmi3Session?.type === 'ayah'
+      ? { surahNumber: tasmi3Session.surahNumber, ayahNumber: tasmi3Session.ayahNumber }
+      : tasmi3Session?.type === 'ayahRange' &&
+          tasmi3Session.fromAyah === tasmi3Session.toAyah
+        ? { surahNumber: tasmi3Session.surahNumber, ayahNumber: tasmi3Session.fromAyah }
+        : null;
+  const quranLabAyahWords = quranLabSingleAyah
+    ? page?.ayahs
+        .find(
+          (ayah) =>
+            ayah.surahNumber === quranLabSingleAyah.surahNumber &&
+            ayah.ayahNumber === quranLabSingleAyah.ayahNumber,
+        )
+        ?.words.map((word) => word.textUthmani) ?? null
+    : null;
 
   // The ayah the reciter is on right now. It drives the frame drawn around the
   // ayah on the page as well as the automatic page turn that keeps the reader
@@ -2502,6 +2518,7 @@ export default function ReaderScreen() {
         <Tasmi3Panel
           visible
           scope={tasmi3Session}
+          ayahWords={quranLabAyahWords}
           onHide={() => setTasmi3Revealed(false)}
           onReveal={() => setTasmi3Revealed(true)}
           onExit={() => {

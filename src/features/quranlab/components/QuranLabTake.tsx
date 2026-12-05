@@ -5,10 +5,9 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
 import { useTheme } from '@/hooks/use-theme';
 
-import { analyzeTake, flaggedSites, type EngineInput, type FeedbackFlag } from '../feedback/engine';
+import { analyzeTake, type EngineInput } from '../feedback/engine';
 import {
   finishQuranLabTake,
-  observeQuranLabChunks,
   observeQuranLabEvents,
   playQuranLabSample,
   quranLabCalibration,
@@ -20,8 +19,15 @@ import {
 
 type Props = {
   scope: RecitationScope;
+  ayahWords: string[] | null;
   onHide: () => void;
   onReveal: () => void;
+};
+
+type WordResult = {
+  text: string;
+  flagged: boolean;
+  reasons: string[];
 };
 
 /** The known ayah range of a scope, when the reader picked one. */
@@ -37,12 +43,12 @@ function scopeRange(scope: RecitationScope): { surah: number; from: number; to: 
 
 /** What was heard against what the ayah has, in the screen's own words. */
 const CLASS_LABELS: Record<string, string> = {
-  vowel_sub: 'حركة في غير موضعها',
+  vowel_sub: 'حركة مختلفة محتملة',
   vowel_del: 'حركة ناقصة',
   vowel_ins: 'حركة زائدة',
-  short_to_long: 'مد قصير مُطوَّل',
-  long_to_short: 'مد طويل مقصور',
-  cons_sub: 'حرف في غير موضعه',
+  short_to_long: 'مد قصير أطول من المتوقع',
+  long_to_short: 'مد طويل أقصر من المتوقع',
+  cons_sub: 'حرف مختلف محتمل',
   cons_del: 'حرف ناقص',
 };
 
@@ -51,27 +57,21 @@ function classLabel(siteClass: string): string {
 }
 
 /**
- * One take through Qurans Lab's own listener: `model.listen()` starts it,
- * `chunk.decoded.text` shows what was heard while it runs, and after the take
- * ends the app's own feedback engine reads the whole take. Nothing here judges
- * the recitation while it runs: that is the engine's work, on the whole take.
+ * The model listens to one ayah; after the take, the calibrated engine reads
+ * the whole-take heads and marks the corresponding Quran words.
  */
-export function QuranLabTake({ scope, onHide, onReveal }: Props) {
+export function QuranLabTake({ scope, ayahWords, onHide, onReveal }: Props) {
   const colors = useTheme();
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [heard, setHeard] = useState('');
-  const [settled, setSettled] = useState(0);
   const [note, setNote] = useState<string | null>(null);
-  const [flags, setFlags] = useState<FeedbackFlag[] | null>(null);
-  const [names, setNames] = useState<string[]>([]);
+  const [wordResults, setWordResults] = useState<WordResult[] | null>(null);
   const runningRef = useRef(false);
+  const range = scopeRange(scope);
+  const singleAyah = !!range && range.from === range.to;
+  const canAnalyze = singleAyah && (ayahWords?.length ?? 0) > 0;
 
   useEffect(() => {
-    const offChunks = observeQuranLabChunks((chunk) => {
-      setHeard(chunk.text);
-      setSettled(chunk.settled);
-    });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
         setNote(event.message || event.fix || 'تعذّر الاستماع.');
@@ -81,43 +81,58 @@ export function QuranLabTake({ scope, onHide, onReveal }: Props) {
       }
     });
     return () => {
-      offChunks();
       offEvents();
     };
   }, []);
 
-  /**
-   * The engine's input, assembled from the take: the whole take's heads, the
-   * loaded calibration, the ayah's expected units, and, where the project has
-   * them, the lengthening and geminate tables (left out until built).
-   */
-  async function buildInput(result: QuranLabTakeResult, surah: number, ayah: number): Promise<EngineInput | null> {
+  async function buildInput(
+    result: QuranLabTakeResult,
+    surah: number,
+    ayah: number,
+  ): Promise<{ input: EngineInput | null; error: string | null }> {
+    const requiredHeads = ['log_probs', 'inter1_log_probs', 'timing_log_probs'];
+    if (requiredHeads.some((name) => !result.heads[name])) {
+      return { input: null, error: 'بيانات التحليل الصوتي غير مكتملة؛ لم نعرض حكمًا على التلاوة.' };
+    }
     const calibration = await quranLabCalibration();
     if (!calibration) {
-      return null;
+      return { input: null, error: 'معايرة النموذج غير متاحة؛ لم نعرض حكمًا على التلاوة.' };
     }
     const units = await quranLabReferenceUnits(surah, ayah);
-    if (!units) {
-      return null;
+    if (!units?.length) {
+      return { input: null, error: 'مرجع الآية غير متاح؛ لم نعرض حكمًا على التلاوة.' };
+    }
+    const referenceWordCount = units.filter((unit) => unit === 1).length + 1;
+    if (!ayahWords || ayahWords.length !== referenceWordCount) {
+      return { input: null, error: 'تعذّر مطابقة كلمات الآية بمرجع النموذج؛ لم نعرض حكمًا.' };
     }
     return {
-      heads: result.heads,
-      calibrationJson: calibration.json,
-      context: calibration.defaultContext,
-      units,
-      lengthening: [],
-      geminate: [],
-      preset: 'strict',
-      optIn: [],
+      input: {
+        heads: result.heads,
+        calibrationJson: calibration.json,
+        context: calibration.defaultContext,
+        units,
+        lengthening: [],
+        geminate: [],
+        preset: 'strict',
+        optIn: [],
+      },
+      error: null,
     };
   }
 
   async function start(): Promise<void> {
+    if (!canAnalyze) {
+      setNote(
+        singleAyah
+          ? 'نص الآية غير متاح للمقارنة الآن.'
+          : 'اختر آية واحدة لبدء الاستماع والتحليل.',
+      );
+      return;
+    }
     setBusy(true);
     setNote(null);
-    setFlags(null);
-    setHeard('');
-    setSettled(0);
+    setWordResults(null);
     const started = await startQuranLabTake();
     setBusy(false);
     if (!started) {
@@ -132,59 +147,89 @@ export function QuranLabTake({ scope, onHide, onReveal }: Props) {
   async function stop(): Promise<void> {
     setBusy(true);
     setNote(null);
-    const range = scopeRange(scope);
-    // One ayah search per take: report the known range before the take ends.
     if (range) {
       reportQuranLabRecited(range.surah, range.from, range.to);
     }
     const result = await finishQuranLabTake();
     runningRef.current = false;
     setRunning(false);
-    setBusy(false);
     onReveal();
     if (!result) {
+      setBusy(false);
       setNote('تعذّر إنهاء الاستماع.');
       return;
     }
-    setHeard(result.text);
-    setSettled(result.settled);
-    setNames(result.heads.log_probs?.classNames ?? []);
 
-    // The engine reads one ayah, start to stop. A wider scope is shown as heard.
-    if (!range || range.from !== range.to) {
-      setNote(range ? 'التحليل يغطي آية واحدة؛ نطاق أوسع يُعرض كما سُمع.' : null);
+    if (!range || range.from !== range.to || !ayahWords) {
+      setBusy(false);
+      setNote('لم تتوفر آية واحدة ونصّها للمقارنة؛ لم نعرض حكمًا على التلاوة.');
       return;
     }
-    const input = await buildInput(result, range.surah, range.from);
+    const { input, error } = await buildInput(result, range.surah, range.from);
     if (!input) {
-      setNote('لا يوجد معايرة للنموذج؛ يُعرض ما سُمع فقط.');
+      setBusy(false);
+      setNote(error);
       return;
     }
     try {
       const feedback = analyzeTake(input);
-      setFlags(flaggedSites(feedback, 'strict'));
+      const byIndex = new Map(feedback.words.map((word) => [word.index, word]));
+      if (
+        feedback.words.length !== ayahWords.length ||
+        ayahWords.some((_, index) => !byIndex.has(index))
+      ) {
+        setNote('تعذّر مطابقة نتيجة التحليل بكلمات الآية؛ لم نعرض حكمًا.');
+        return;
+      }
+
+      const reasonsByWord = new Map<number, Set<string>>();
+      const addReason = (index: number, reason: string) => {
+        const reasons = reasonsByWord.get(index) ?? new Set<string>();
+        reasons.add(reason);
+        reasonsByWord.set(index, reasons);
+      };
+      for (const word of feedback.words) {
+        if (word.flagged.strict) {
+          addReason(word.index, 'احتمال اختلاف في الكلمة');
+        }
+      }
+      for (const site of feedback.sites) {
+        const siteClass = site.flaggedSiteClass.strict;
+        if (siteClass) {
+          addReason(site.word, classLabel(siteClass));
+        }
+      }
+
+      const results = ayahWords.map((text, index) => {
+        const reasons = [...(reasonsByWord.get(index) ?? [])];
+        return { text, flagged: reasons.length > 0, reasons };
+      });
+      setWordResults(results);
+      const flaggedCount = results.filter((word) => word.flagged).length;
+      setNote(
+        flaggedCount > 0
+          ? `اكتمل التحليل؛ رُصدت مواضع محتملة للاختلاف في ${flaggedCount} كلمة.`
+          : 'اكتمل التحليل؛ لم يرصد المحرك اختلافًا في كلمات الآية.',
+      );
     } catch {
-      setNote('تعذّر تشغيل التحليل؛ يُعرض ما سُمع فقط.');
+      setNote('تعذّر تشغيل التحليل؛ لم نعرض حكمًا على التلاوة.');
+    } finally {
+      setBusy(false);
     }
   }
 
   async function playSample(): Promise<void> {
     setBusy(true);
     setNote(null);
-    setFlags(null);
+    setWordResults(null);
     const result = await playQuranLabSample();
     setBusy(false);
     if (!result) {
       setNote('تعذّر تشغيل المقطع النموذجي.');
       return;
     }
-    setHeard(result.text);
-    setSettled(0);
-    setNames(result.heads.log_probs?.classNames ?? []);
+    setNote('انتهى المقطع التجريبي؛ لا يُستخدم لتقييم الآية التي تقرؤها.');
   }
-
-  const settledText = heard;
-  const tokenName = (id: number): string => names[id] ?? String(id);
 
   return (
     <View style={[styles.section, { borderColor: colors.border }]}>
@@ -197,7 +242,7 @@ export function QuranLabTake({ scope, onHide, onReveal }: Props) {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={running ? 'إيقاف الاستماع' : 'بدء الاستماع والتحليل'}
-        disabled={busy}
+        disabled={busy || (!running && !canAnalyze)}
         onPress={() => void (running ? stop() : start())}
         style={({ pressed }) => [
           styles.takeButton,
@@ -215,35 +260,64 @@ export function QuranLabTake({ scope, onHide, onReveal }: Props) {
         </Text>
       </Pressable>
 
-      {heard.length > 0 && (
+      {!singleAyah && (
+        <Text style={[styles.note, { color: colors.textSecondary }]}>
+          للمقارنة، اختر آية واحدة واقرأها من بدايتها إلى نهايتها.
+        </Text>
+      )}
+      {singleAyah && !ayahWords?.length && (
+        <Text style={[styles.note, { color: colors.textSecondary }]}>
+          نص الآية غير متاح حاليًا، لذلك لن يبدأ التحليل.
+        </Text>
+      )}
+      {running && (
         <View style={[styles.heard, { backgroundColor: colors.backgroundSelected }]}>
-          <Text style={[styles.heardLabel, { color: colors.textSecondary }]}>
-            {running ? 'ما سُمِع حتى الآن' : 'ما سُمِع'}
+          <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
+            جارٍ الاستماع... أوقف التسجيل لعرض نتيجة الكلمات.
           </Text>
-          <Text style={[styles.heardText, { color: colors.text }]}>{settledText}</Text>
-          {running && heard.length > settled && (
-            <Text style={[styles.changing, { color: colors.textSecondary }]}>
-              ما بعد أول {settled} حرفًا لا يزال قابلًا للتغيّر
-            </Text>
-          )}
         </View>
       )}
 
-      {flags && flags.length > 0 && (
-        <View style={[styles.flags, { backgroundColor: colors.backgroundSelected }]}>
+      {wordResults && (
+        <View style={[styles.results, { backgroundColor: colors.backgroundSelected }]}>
           <Text style={[styles.heardLabel, { color: colors.textSecondary }]}>
-            مواضع يُرجّح أنها خالفت ما في الآية
+            كلمات الآية حسب نتيجة التحليل
           </Text>
-          {flags.slice(0, 6).map((flag) => (
-            <Text key={`${flag.index}-${flag.siteClass}`} style={[styles.flagText, { color: colors.text }]}>
-              • {classLabel(flag.siteClass)} عند الموضع {flag.index}
-              {flag.alternative.length > 0
-                ? ` — سُمع ${flag.alternative.map((id) => tokenName(id)).join(' ')}`
-                : ''}
-            </Text>
-          ))}
+          <View style={styles.wordList}>
+            {wordResults.map((word, index) => (
+              <View
+                key={`${index}-${word.text}`}
+                style={[
+                  styles.wordChip,
+                  {
+                    backgroundColor: word.flagged ? '#6C3030' : '#145A43',
+                    borderColor: word.flagged ? '#D68787' : '#44B78A',
+                  },
+                ]}>
+                <Text style={[styles.wordText, { color: '#FFFFFF' }]}>{word.text}</Text>
+              </View>
+            ))}
+          </View>
+          {wordResults.some((word) => word.flagged) && (
+            <View style={styles.flagList}>
+              {wordResults.flatMap((word, index) =>
+                word.flagged
+                  ? [
+                      <Text
+                        key={`${index}-reason`}
+                        style={[styles.flagText, { color: colors.text }]}>
+                        {word.text}: {word.reasons.join('، ')}
+                      </Text>,
+                    ]
+                  : [],
+              )}
+            </View>
+          )}
+          <Text style={[styles.legend, { color: colors.textSecondary }]}>
+            الأخضر: لم يرصد المحرك اختلافًا. الأحمر: موضع محتمل يحتاج مراجعة.
+          </Text>
           <Text style={[styles.disclaimer, { color: colors.textSecondary }]}>
-            التحليل التلقائي للتجويد قد يخطئ، ولا يغني عن معلّم متقن.
+            التحليل الآلي قد يخطئ؛ الكلمات الخضراء ليست ضمانًا للصحة، ولا يغني عن معلّم متقن.
           </Text>
         </View>
       )}
@@ -284,10 +358,14 @@ const styles = StyleSheet.create({
   takeLabel: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   heard: { borderRadius: 12, padding: 12, gap: 6 },
   heardLabel: { fontSize: 11, fontWeight: '800', textAlign: 'right' },
-  heardText: { fontSize: 18, lineHeight: 30, textAlign: 'right' },
-  changing: { fontSize: 11, textAlign: 'right' },
-  flags: { borderRadius: 12, padding: 12, gap: 6 },
+  liveLabel: { fontSize: 12, fontWeight: '700', textAlign: 'right' },
+  results: { borderRadius: 12, padding: 12, gap: 8 },
+  wordList: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 6 },
+  wordChip: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 4 },
+  wordText: { fontSize: 18, lineHeight: 30, textAlign: 'right' },
+  flagList: { gap: 4 },
   flagText: { fontSize: 13, lineHeight: 22, textAlign: 'right' },
+  legend: { fontSize: 11, lineHeight: 18, textAlign: 'right' },
   disclaimer: { marginTop: 4, fontSize: 11, lineHeight: 18, textAlign: 'right' },
   sampleButton: { minHeight: 36, borderRadius: 10, borderWidth: 1, flexDirection: 'row-reverse', gap: 6, alignItems: 'center', justifyContent: 'center' },
   sampleLabel: { fontSize: 11, fontWeight: '700' },

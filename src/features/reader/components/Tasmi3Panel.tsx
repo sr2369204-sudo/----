@@ -47,12 +47,13 @@ const RECENT_RECORDINGS_LIMIT = 3;
 type Props = {
   visible: boolean;
   scope: RecitationScope;
+  ayahWords: string[] | null;
   onHide: () => void;
   onReveal: () => void;
   onExit: () => void;
 };
 
-export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props) {
+export function Tasmi3Panel({ visible, scope, ayahWords, onHide, onReveal, onExit }: Props) {
   const colors = useTheme();
   const insets = useSafeAreaInsets();
   const database = useSQLiteContext();
@@ -415,7 +416,7 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
             </View>
           )}
           {quranLabAvailable() && (
-            <QuranLabTake scope={scope} onHide={onHide} onReveal={onReveal} />
+            <QuranLabTake scope={scope} ayahWords={ayahWords} onHide={onHide} onReveal={onReveal} />
           )}
           <Pressable
             accessibilityRole="button"
