@@ -91,6 +91,7 @@ export function Tasmi3Panel({
   // True while Quran Lab is listening, so the floating control shows the same
   // stop state as the panel's own button.
   const [takeRunning, setTakeRunning] = useState(false);
+  const stopTakeRef = useRef<(() => void) | null>(null);
   const [pan] = useState(() => new Animated.ValueXY());
   const panOffset = useRef({ x: 0, y: 0 });
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
@@ -297,8 +298,9 @@ export function Tasmi3Panel({
     onExit();
   }
 
-  function handleTakeRunningChange(isRunning: boolean): void {
+  function handleTakeRunningChange(isRunning: boolean, stop?: () => void): void {
     setTakeRunning(isRunning);
+    stopTakeRef.current = stop ?? null;
     if (isRunning) {
       setExpanded(false);
     }
@@ -484,7 +486,44 @@ export function Tasmi3Panel({
           </Pressable>
           {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       </View>
-      {!expanded && currentRecording ? (
+      {isListening ? (
+        <View style={styles.liveControls}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إيقاف التسميع"
+            onPress={() => {
+              if (quranLabAvailable()) {
+                stopTakeRef.current?.();
+              } else {
+                void stopRecording();
+              }
+            }}
+            style={({ pressed }) => [
+              styles.liveStopButton,
+              { backgroundColor: '#C62828', borderColor: colors.accent },
+              pressed && styles.pressed,
+            ]}>
+            <Ionicons name="stop" size={22} color="#FFFFFF" />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={expanded ? 'تصغير أدوات التسميع' : 'فتح أدوات التسميع'}
+            onPress={toggleTasmi3Button}
+            style={({ pressed }) => [
+              styles.floatingButton,
+              styles.floatingButtonCompact,
+              { backgroundColor: colors.primary, borderColor: colors.accent },
+              pressed && styles.pressed,
+            ]}>
+            <Ionicons
+              name={expanded ? 'chevron-down' : 'chevron-up'}
+              size={22}
+              color={colors.onPrimary}
+            />
+            <View style={styles.recordingDot} />
+          </Pressable>
+        </View>
+      ) : !expanded && currentRecording ? (
         <View
           style={[
             styles.collapsedBar,
@@ -546,7 +585,7 @@ export function Tasmi3Panel({
             pressed && styles.pressed,
           ]}>
           <Ionicons
-            name={isListening ? 'stop' : expanded ? 'chevron-down' : 'mic'}
+            name={expanded ? 'chevron-down' : 'chevron-up'}
             size={22}
             color={colors.onPrimary}
           />
@@ -596,6 +635,8 @@ function computeBounds(
 
 const styles = StyleSheet.create({
   root: { position: 'absolute', right: 18, alignItems: 'flex-end', zIndex: 30, gap: 10 },
+  liveControls: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10 },
+  liveStopButton: { width: 58, height: 58, borderRadius: 29, borderWidth: 2, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.28, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 9 },
   panel: { width: 300, borderWidth: 1, borderRadius: 22, padding: 18, gap: 14, shadowColor: '#000', shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 10 },
   hiddenPanel: { display: 'none' },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },

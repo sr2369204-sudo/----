@@ -39,7 +39,7 @@ type Props = {
    */
   onProgress?: (word: number | null) => void;
   /** Reports whether listening is running, so the floating control can follow. */
-  onRunningChange?: (running: boolean) => void;
+  onRunningChange?: (running: boolean, stop?: () => void) => void;
   /** Publishes one ayah's review so the reader can mark its words in the Mushaf. */
   onAyahFeedback?: (ayahNumber: number, flags: QuranLabWordFlag[]) => void;
 };
@@ -309,7 +309,7 @@ export function QuranLabTake({
   function setRunningState(value: boolean): void {
     runningRef.current = value;
     setRunning(value);
-    onRunningChangeRef.current?.(value);
+    onRunningChangeRef.current?.(value, value ? stop : undefined);
   }
 
   function finishLoop(message?: string): void {
