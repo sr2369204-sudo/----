@@ -322,8 +322,13 @@ export function Tasmi3Panel({
         styles.root,
         { bottom: insets.bottom + 24, transform: pan.getTranslateTransform() },
       ]}>
-      {expanded && (
-        <View style={[styles.panel, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View
+        pointerEvents={expanded ? 'auto' : 'none'}
+        style={[
+          styles.panel,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+          !expanded && styles.hiddenPanel,
+        ]}>
           <View style={styles.header}>
             <View style={styles.headerText}>
               <Text style={[styles.title, { color: colors.text }]}>التسميع</Text>
@@ -478,8 +483,7 @@ export function Tasmi3Panel({
             </Text>
           </Pressable>
           {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-        </View>
-      )}
+      </View>
       {!expanded && currentRecording ? (
         <View
           style={[
@@ -593,6 +597,7 @@ function computeBounds(
 const styles = StyleSheet.create({
   root: { position: 'absolute', right: 18, alignItems: 'flex-end', zIndex: 30, gap: 10 },
   panel: { width: 300, borderWidth: 1, borderRadius: 22, padding: 18, gap: 14, shadowColor: '#000', shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 10 },
+  hiddenPanel: { display: 'none' },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   headerText: { flex: 1 },
   headerIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
