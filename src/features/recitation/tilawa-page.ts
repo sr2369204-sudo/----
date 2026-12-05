@@ -76,8 +76,10 @@ async function boot(opts) {
   try {
     post({ t: 'status', line: 'تحميل المحرك' });
     var mod = await importEngine();
+    var sawCache = false;
     tilawa = await mod.createTilawa({
       onProgress: function (p) {
+        if (p.fromCache) sawCache = true;
         post({ t: 'progress', fraction: p.fraction, stage: p.stage });
       },
     });
@@ -103,7 +105,9 @@ async function boot(opts) {
       }
     });
     ready = true;
-    post({ t: 'ready' });
+    // Whether the model came off the phone's cache or had to be fetched: the
+    // difference between a one-time download and a download every session.
+    post({ t: 'ready', cached: sawCache });
     void drain();
   } catch (err) {
     post({ t: 'err', message: String((err && err.message) || err) });

@@ -160,7 +160,7 @@ export function createTilawaStream(options: {
       }
       if (type === 'ready') {
         live = true;
-        setStatus('المحرك جاهز');
+        setStatus(message.cached === true ? 'المحرك جاهز · من الكاش' : 'المحرك جاهز · نزّل');
         return;
       }
       if (type === 'err') {
