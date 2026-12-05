@@ -22,6 +22,17 @@ export type WorkerStream = {
   readonly live: boolean;
   /** Bytes of audio actually sent on the socket. */
   readonly sentBytes: number;
+  /**
+   * Bytes of the last chunk that were not 0xFF, the value mu-law gives silence.
+   *
+   * A socket can carry a hundred kilobytes a second of pure silence and look
+   * perfectly healthy: the rate is right, the bytes flow, and the model answers
+   * with nothing. This is the number that tells the two apart.
+   */
+  readonly lastChunkVoiced: number;
+  /** How many chunks have been sent, and the first eight bytes as hex. */
+  readonly chunksSent: number;
+  readonly headHex: string;
   /** Microphone samples, in the order they were heard. */
   push(samples: Int16Array, sampleRate: number): void;
   /** Ends the utterance and closes the socket. */
@@ -95,11 +106,23 @@ export function createWorkerStream(options: {
    * plays back three times too slow and transcribes as nothing.
    */
   let started = false;
+  let lastChunkVoiced = 0;
+  let chunksSent = 0;
+  let headHex = '';
 
   const flush = () => {
     if (!socket || !live) return;
     const chunk = toMulaw(Int16Array.from(pending));
     pending = [];
+    chunksSent += 1;
+    let voiced = 0;
+    for (let index = 0; index < chunk.length; index += 1) {
+      if (chunk[index] !== 0xff) voiced += 1;
+    }
+    lastChunkVoiced = voiced;
+    if (!headHex && chunk.length > 0) {
+      headHex = Array.from(chunk.subarray(0, 8), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    }
     sentSamples += chunk.length;
     socket.send(chunk.buffer as ArrayBuffer);
   };
@@ -110,6 +133,15 @@ export function createWorkerStream(options: {
     },
     get sentBytes() {
       return sentSamples;
+    },
+    get lastChunkVoiced() {
+      return lastChunkVoiced;
+    },
+    get chunksSent() {
+      return chunksSent;
+    },
+    get headHex() {
+      return headHex;
     },
     open() {
       return new Promise<boolean>((resolve) => {

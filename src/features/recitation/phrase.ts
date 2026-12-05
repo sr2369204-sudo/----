@@ -69,6 +69,20 @@ export const DEFAULT_PHRASE_OPTIONS: PhraseCutterOptions = {
   peakOverRoom: 2.5,
 };
 
+/**
+ * The phrase policy for the path the app ships: short phrases over POST.
+ *
+ * Two seconds is the longest phrase the Worker is asked to judge, and a quarter
+ * second of silence closes one. The verdict therefore lands while he is still on
+ * the same ayah instead of after a whole breath, and the page paints soon after
+ * he speaks.
+ */
+export const SHORT_PHRASE_POLICY: Partial<PhraseCutterOptions> = {
+  maxPhraseMs: 2000,
+  silenceMs: 250,
+  minSpeechMs: 500,
+};
+
 export type Phrase = {
   /** Mono 16-bit samples of the phrase. */
   samples: Int16Array;
