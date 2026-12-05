@@ -49,6 +49,7 @@ export function QuranLabWebView({
       <WebView
         ref={ref}
         source={{ uri: QURANLAB_PAGE }}
+        cacheEnabled={false}
         originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled
