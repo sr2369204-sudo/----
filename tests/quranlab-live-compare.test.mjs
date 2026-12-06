@@ -12,6 +12,7 @@ import {
   heardWords,
   isWordJudged,
   isWordConfirmed,
+  wordLetters,
   isWordWrong,
   lettersOfText,
   mapWords,
@@ -559,4 +560,18 @@ test('his case 2: الرحيم where الرحمن was expected is red', () => {
 test('his case 3: العزيز الحكيم where the basmala words were expected is red', () => {
   const a = say([3, 13, 25, 24, 27, 19, 12, 29, 12, 7, 23, 29, 25]);
   assert.equal(verdict(a, 2), 'red');
+});
+
+test('the tap card detail carries the letters, what was heard in order, and the match count', () => {
+  const a = say([3, 13, 25, 24, 27, 11, 7, 29, 25, 11, 7, 29, 25]);
+  const detail = JSON.parse(wordLetters(a, 2).detail);
+  assert.equal(detail.n, 4);
+  assert.deepEqual(detail.e, ['ر', 'ح', 'م', 'ن']);
+  // ر and ح matched, ي was an extra sound heard before م, then م matched.
+  assert.deepEqual(detail.h.map((item) => item[1]), [1, 1, 3, 1]);
+  assert.equal(detail.m, 2);
+  const none = say([3, 13, 25, 24, 27, 19, 12, 29, 12]);
+  const d2 = JSON.parse(wordLetters(none, 2).detail);
+  assert.deepEqual(d2.h.map((item) => item[1]), [2, 2, 2, 2]);
+  assert.equal(d2.m, 0);
 });

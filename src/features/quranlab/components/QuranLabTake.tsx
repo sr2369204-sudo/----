@@ -452,6 +452,7 @@ export function QuranLabTake({
         heard: letters?.heard,
         expectedCount: letters?.expectedCount,
         heardCount: letters?.heardCount,
+        detail: letters?.detail,
       });
       perAyah.set(slice.ayahNumber, list);
     }

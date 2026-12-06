@@ -15,4 +15,6 @@ export type QuranLabWordReview = {
   /** How many sounds the word has, and how many of them the model spent on it. */
   expectedCount?: number;
   heardCount?: number;
+  /** JSON for the tap card: the word's letters and what was heard for them, in order. */
+  detail?: string;
 };

@@ -997,6 +997,42 @@ body.tasmi3-hidden-page .word.tasmi3-revealed {
 #tasmi3-word-pop .tasmi3-pop-value { color: #f1ecdd; font-weight: 700; }
 #tasmi3-word-pop .tasmi3-pop-row.heard .tasmi3-pop-value { color: #e8c9a8; }
 #tasmi3-word-pop .tasmi3-pop-row.count .tasmi3-pop-value { color: #d8cfa8; font-weight: 500; }
+#tasmi3-word-pop .tasmi3-pop-word {
+  font-size: 34px;
+  line-height: 1.4;
+  text-align: center;
+  color: #f6e7b0;
+}
+#tasmi3-word-pop .tasmi3-pop-boxes {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  direction: rtl;
+}
+#tasmi3-word-pop .tasmi3-pop-box {
+  min-width: 40px;
+  height: 44px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+}
+#tasmi3-word-pop .tasmi3-pop-box.exp { border: 1px solid rgba(212, 175, 55, 0.55); color: #f1ecdd; background: rgba(212, 175, 55, 0.08); }
+#tasmi3-word-pop .tasmi3-pop-box.ok { border: 1px solid #2fa06e; color: #bff0d6; background: rgba(47, 160, 110, 0.22); }
+#tasmi3-word-pop .tasmi3-pop-box.no { border: 1px solid #d65a5a; color: #ffc9c9; background: rgba(198, 40, 40, 0.22); }
+#tasmi3-word-pop .tasmi3-pop-issue {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(198, 40, 40, 0.15);
+  color: #ffd6d6;
+  font-size: 14px;
+  line-height: 1.7;
+}
 #tasmi3-word-pop .tasmi3-pop-close {
   align-self: flex-start;
   padding: 6px 14px;
@@ -1380,6 +1416,7 @@ function setTasmi3Reveal(reveals) {
     element.removeAttribute("data-tasmi3-heard");
     element.removeAttribute("data-tasmi3-expected-count");
     element.removeAttribute("data-tasmi3-heard-count");
+    element.removeAttribute("data-tasmi3-detail");
   });
   hideTasmi3WordPop();
   if (!tasmi3Reveal) return;
@@ -1423,6 +1460,9 @@ function setTasmi3Reveal(reveals) {
         }
         if (Number.isInteger(review.heardCount)) {
           element.setAttribute("data-tasmi3-heard-count", String(review.heardCount));
+        }
+        if (typeof review.detail === "string") {
+          element.setAttribute("data-tasmi3-detail", review.detail);
         }
       }
       element.setAttribute(
@@ -1471,6 +1511,79 @@ function howMuchWasHeard(heardCount, expectedCount) {
   return "سمع " + lettersWord(heardCount, true) + " من " + lettersWord(expectedCount, false);
 }
 
+/**
+ * The detailed card for a red word: the correct word, its letters, what the
+ * model heard for them in order (green where it matched, red where it did not),
+ * and one line that says only what was heard in place of what. It claims no
+ * cause: the model compares consonant sounds, so a missing or shifted sound is
+ * reported as what was heard, never as why. Returns false when the detail is
+ * not usable, so the plain card shows instead.
+ */
+function fillTasmi3Detail(pop, expected, raw) {
+  let data = null;
+  try {
+    data = JSON.parse(raw);
+  } catch (error) {
+    return false;
+  }
+  if (!data || !Array.isArray(data.e) || !Array.isArray(data.h) || !data.n) return false;
+  const add = (tag, className, text) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = text;
+    pop.appendChild(node);
+    return node;
+  };
+  const boxes = (items, classOf) => {
+    const wrap = document.createElement("div");
+    wrap.className = "tasmi3-pop-boxes";
+    for (const item of items) {
+      const box = document.createElement("span");
+      box.className = "tasmi3-pop-box " + classOf(item);
+      box.textContent = Array.isArray(item) ? item[0] : item;
+      wrap.appendChild(box);
+    }
+    pop.appendChild(wrap);
+  };
+  add("div", "tasmi3-pop-label", "الصواب");
+  add("div", "tasmi3-pop-word", expected);
+  add("div", "tasmi3-pop-label", "حروف المطابقة");
+  boxes(data.e, () => "exp");
+  add("div", "tasmi3-pop-label", "ما سمعه التطبيق");
+  boxes(data.h, (item) => (item[1] === 1 ? "ok" : "no"));
+  let matchedKinds = 0;
+  let substitutions = [];
+  let extras = [];
+  for (const item of data.h) {
+    if (item[1] === 1) matchedKinds += 1;
+    else if (item[1] === 2) substitutions.push(item);
+    else extras.push(item);
+  }
+  const percent = Math.round((data.m * 100) / data.n);
+  const parts = ["تطابق " + arabicNumber(data.m) + " من " + lettersWord(data.n, false) + " (" + arabicNumber(percent) + "٪)."];
+  for (const item of substitutions) {
+    parts.push("سُمع «" + item[0] + "» مكان «" + item[2] + "».");
+  }
+  for (const item of extras) {
+    parts.push("سُمع «" + item[0] + "» زائدًا قبل «" + item[2] + "».");
+  }
+  const missing = data.n - matchedKinds - substitutions.length;
+  if (missing > 0) {
+    parts.push(missing === 1 ? "ولم يُسمع حرف واحد." : "ولم يُسمع " + arabicNumber(missing) + " من الحروف.");
+  }
+  add("div", "tasmi3-pop-issue", parts.join(" "));
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "tasmi3-pop-close";
+  close.textContent = "إغلاق";
+  close.addEventListener("click", (event) => {
+    event.stopPropagation();
+    hideTasmi3WordPop();
+  });
+  pop.appendChild(close);
+  return true;
+}
+
 function hideTasmi3WordPop() {
   const pop = document.getElementById("tasmi3-word-pop");
   if (pop) pop.hidden = true;
@@ -1498,6 +1611,11 @@ function showTasmi3WordPop(element) {
   const heardCount = Number(element.getAttribute("data-tasmi3-heard-count") || heard.length || 0);
   const expectedCount = Number(element.getAttribute("data-tasmi3-expected-count") || 0);
   pop.textContent = "";
+  const detailRaw = element.getAttribute("data-tasmi3-detail");
+  if (detailRaw && fillTasmi3Detail(pop, expected, detailRaw)) {
+    pop.hidden = false;
+    return;
+  }
   const row = (label, value, kind) => {
     const line = document.createElement("div");
     line.className = "tasmi3-pop-row " + kind;

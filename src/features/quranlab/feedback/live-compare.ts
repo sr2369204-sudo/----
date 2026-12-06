@@ -304,6 +304,8 @@ export type Aligner = {
   doubted: number[];
   /** Extra sounds heard inside the word that the text does not have (a nasal is not counted). */
   extra: number[];
+  /** Every sound heard inside a word, in order: [sound, kind, expected sound]. Kind 1 matched, 2 a different sound, 3 an extra one. */
+  seq: [number, number, number][][];
   /** The `path` index each ayah of the scope starts at. */
   boundaries: Set<number>;
   /** The next expected sound to line up. */
@@ -375,6 +377,7 @@ export function createAligner(units: number[], ayahWordCounts?: number[]): Align
     heardOf: words.map(() => []),
     doubted: new Array(words.length).fill(0),
     extra: new Array(words.length).fill(0),
+    seq: words.map(() => []),
     boundaries,
     ei: 0,
     reached: 0,
@@ -393,6 +396,7 @@ export function resetAligner(aligner: Aligner): void {
   for (const list of aligner.heardOf) list.length = 0;
   aligner.doubted.fill(0);
   aligner.extra.fill(0);
+  for (const list of aligner.seq) list.length = 0;
   aligner.ei = 0;
   aligner.reached = 0;
   aligner.lastMatched = -1;
@@ -492,6 +496,7 @@ export function feedAligner(
       note(aligner.word[aligner.ei], true);
       aligner.consumed[aligner.word[aligner.ei]] += 1;
       aligner.heardOf[aligner.word[aligner.ei]].push(sound);
+      aligner.seq[aligner.word[aligner.ei]].push([sound, 1, path[aligner.ei]]);
       aligner.ei += 1;
       i += 1;
       continue;
@@ -523,6 +528,7 @@ export function feedAligner(
       for (let k = 0; k < extra; k += 1) {
         if (heard[i + k] !== NOON && aligner.consumed[aligner.word[aligner.ei]] > 0) {
           aligner.extra[aligner.word[aligner.ei]] += 1;
+          aligner.seq[aligner.word[aligner.ei]].push([heard[i + k], 3, path[aligner.ei]]);
         }
       }
       i += extra;
@@ -568,6 +574,7 @@ export function feedAligner(
     note(aligner.word[aligner.ei], false);
     aligner.consumed[aligner.word[aligner.ei]] += 1;
     aligner.heardOf[aligner.word[aligner.ei]].push(sound);
+    aligner.seq[aligner.word[aligner.ei]].push([sound, 2, path[aligner.ei]]);
     aligner.ei += 1;
     i += 1;
     aligner.reached = reachedAt(aligner, aligner.ei);
@@ -759,6 +766,8 @@ export function wordLetters(aligner: Aligner, word: number): {
   expectedCount: number;
   /** How many sounds of it the model actually spent on it. */
   heardCount: number;
+  /** JSON for the tap card: expected letters, what was heard in order, and the match count. */
+  detail: string;
 } {
   const end = aligner.wordEnd[word] ?? 0;
   const start = word > 0 ? (aligner.wordEnd[word - 1] ?? 0) : 0;
@@ -766,11 +775,23 @@ export function wordLetters(aligner: Aligner, word: number): {
     ids.map((id) => TOKEN_LETTERS[id] ?? '').join('');
   const expectedIds = aligner.path.slice(start, end);
   const heardIds = aligner.heardOf[word] ?? [];
+  const matched = matchedLetters(aligner, word);
+  const detail = JSON.stringify({
+    e: expectedIds.map((id) => TOKEN_LETTERS[id] ?? ''),
+    h: (aligner.seq[word] ?? []).map(([sound, kind, want]) => [
+      TOKEN_LETTERS[sound] ?? '',
+      kind,
+      TOKEN_LETTERS[want] ?? '',
+    ]),
+    m: matched,
+    n: expectedIds.length,
+  });
   return {
     expected: letters(expectedIds),
     heard: letters(heardIds),
     expectedCount: expectedIds.length,
     heardCount: heardIds.length,
+    detail,
   };
 }
 
