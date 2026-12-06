@@ -187,6 +187,17 @@ function* ctcForward(head: EngineHead, S: number[]): Steps<number> {
   const V = head.values;
   const L = S.length;
   const NS = 2 * L + 1;
+  // The class each state emits (0 = blank, S[k] for the k-th unit) and whether
+  // the two-frame jump is open into it (its unit differs from the one before).
+  // Both depend on S alone, so they are built once per call instead of being
+  // read and compared in every frame of every state.
+  const emitClass = new Int32Array(NS);
+  const jumpOpen = new Uint8Array(NS);
+  for (let s = 1; s < NS; s += 2) {
+    const k = (s - 1) >> 1;
+    emitClass[s] = S[k];
+    if (k > 0 && S[k] !== S[k - 1]) jumpOpen[s] = 1;
+  }
   let prev = new Float64Array(NS).fill(NEG);
   let cur = new Float64Array(NS);
   prev[0] = V[0];
@@ -194,16 +205,27 @@ function* ctcForward(head: EngineHead, S: number[]): Steps<number> {
   for (let t = 1; t < F; t++) {
     if ((t & YIELD_MASK_SLOW) === 0) yield;
     const base = t * C;
-    for (let s = 0; s < NS; s++) {
+    cur[0] = prev[0] + V[base];
+    for (let s = 1; s < NS; s++) {
+      // logaddexp inlined: same arithmetic as the helper, without the call.
       let v = prev[s];
-      if (s > 0) v = logaddexp(v, prev[s - 1]);
-      if (s >= 2 && (s & 1) === 1) {
-        const right = S[(s - 1) >> 1];
-        const left = S[((s - 1) >> 1) - 1];
-        if (right !== left) v = logaddexp(v, prev[s - 2]);
+      const p1 = prev[s - 1];
+      if (v === NEG) {
+        v = p1;
+      } else if (p1 !== NEG) {
+        const m = v > p1 ? v : p1;
+        v = m + Math.log(Math.exp(v - m) + Math.exp(p1 - m));
       }
-      const e = (s & 1) === 0 ? V[base] : V[base + S[(s - 1) >> 1]];
-      cur[s] = v + e;
+      if (jumpOpen[s] === 1) {
+        const p2 = prev[s - 2];
+        if (v === NEG) {
+          v = p2;
+        } else if (p2 !== NEG) {
+          const m = v > p2 ? v : p2;
+          v = m + Math.log(Math.exp(v - m) + Math.exp(p2 - m));
+        }
+      }
+      cur[s] = v + V[base + emitClass[s]];
     }
     const tmp = prev;
     prev = cur;
@@ -367,8 +389,27 @@ type Steps<T> = Generator<void, T, void>;
 const YIELD_MASK_SLOW = 31;
 const YIELD_MASK_FAST = 255;
 
-/** Time slice before the async driver gives the event loop a turn. */
-const SLICE_MS = 8;
+/**
+ * Time budget of one slice before the async driver gives the event loop a turn.
+ * Long enough that the yields themselves stay a small share of the work (each
+ * one costs a frame on a phone), short enough that a tap or a repaint waits at
+ * most about one frame and a half.
+ */
+const SLICE_MS = 45;
+
+/**
+ * The cheapest way to hand control back on this runtime: `setImmediate` where
+ * it exists (React Native and Node both have it), one macrotask otherwise.
+ */
+const yieldToLoop = (): Promise<void> =>
+  new Promise<void>((resolve) => {
+    const immediate = (globalThis as { setImmediate?: (cb: () => void) => unknown }).setImmediate;
+    if (typeof immediate === 'function') {
+      immediate(resolve);
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
 
 const nowMs = (): number =>
   typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -409,7 +450,7 @@ export async function analyzeTakeAsync(
       return next.value;
     }
     if (nowMs() - sliceStart >= sliceMs) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      await yieldToLoop();
       if (options.shouldCancel?.()) {
         steps.return(undefined as never);
         return null;

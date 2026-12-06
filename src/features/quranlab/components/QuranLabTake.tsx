@@ -10,6 +10,13 @@ import { useTheme } from '@/hooks/use-theme';
 
 import { analyzeTakeAsync, type EngineInput, type FeedbackResult } from '../feedback/engine';
 import { referenceWordCount } from '../feedback/multi-ayah';
+import {
+  compareWords,
+  expectedWords,
+  heardWords as wordsFromTokens,
+  liveReviews,
+  type LiveToken,
+} from '../feedback/live-compare';
 import type { QuranLabWordReview } from '../feedback/recitation-review';
 import { createSerialQueue, createSessionGate, yieldToUi } from '../feedback/scheduling';
 import {
@@ -153,6 +160,12 @@ export function QuranLabTake({
   const heardWordsRef = useRef(0);
   const pendingAnalysesRef = useRef(0);
   const finishWhenAnalyzedRef = useRef<() => void>(() => undefined);
+  // The live word check: the expected words of the ayah being recited, the
+  // settled tokens of its take, and how many heard words were compared already.
+  const expectedRef = useRef<number[][] | null>(null);
+  const tokensRef = useRef<LiveToken[] | null>(null);
+  const settledRef = useRef(0);
+  const liveWordsRef = useRef(0);
   const takesFinishedRef = useRef(false);
   const analysisErrorsRef = useRef(false);
   const graceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -195,6 +208,10 @@ export function QuranLabTake({
 
   const canAnalyze = !!range && !!ayahs && ayahs.length > 0 && wordCount > 0;
   const current = ayahs && ayahs[currentAyah] ? ayahs[currentAyah] : null;
+  // The handlers below run outside the render, so they read the slices from a
+  // ref rather than from the render they were created in.
+  const ayahsRef = useRef<AyahSlice[] | null>(ayahs);
+  ayahsRef.current = ayahs;
 
   const clearGrace = useCallback(() => {
     if (graceRef.current !== null) {
@@ -225,6 +242,38 @@ export function QuranLabTake({
         heardWordsRef.current = heard;
         setHeardWords(heard);
       }
+      // The live check: the words the model has settled, against the expected
+      // words of this ayah. One pass over a handful of words, no model work, so
+      // the mark shows while he is still reciting.
+      const expected = expectedRef.current;
+      if (!expected || typeof chunk.tokens !== 'string' || chunk.tokens.length === 0) {
+        return;
+      }
+      let tokens: LiveToken[] | null = null;
+      try {
+        const parsed = JSON.parse(chunk.tokens);
+        tokens = Array.isArray(parsed) ? (parsed as LiveToken[]) : null;
+      } catch {
+        tokens = null;
+      }
+      if (!tokens) {
+        return;
+      }
+      tokensRef.current = tokens;
+      settledRef.current = Number.isInteger(chunk.settled) ? chunk.settled : 0;
+      const heardSoFar = wordsFromTokens(tokens, settledRef.current, false);
+      if (!heardSoFar || heardSoFar.length <= liveWordsRef.current) {
+        return;
+      }
+      liveWordsRef.current = heardSoFar.length;
+      const ayahNow = ayahsRef.current ? ayahsRef.current[indexRef.current] : null;
+      if (!ayahNow) {
+        return;
+      }
+      onAyahFeedbackRef.current?.(
+        ayahNow.number,
+        liveReviews(ayahNow.words.length, compareWords(expected, heardSoFar, false)),
+      );
     });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
@@ -389,6 +438,26 @@ export function QuranLabTake({
     }
     phaseRef.current = 'listening';
     setPhase('listening');
+    // The expected words of this ayah, for the live check. Fetched in the
+    // background; until they arrive the live check does not run at all.
+    const ayahNow = ayahsRef.current ? ayahsRef.current[indexRef.current] : null;
+    const indexNow = indexRef.current;
+    expectedRef.current = null;
+    tokensRef.current = null;
+    settledRef.current = 0;
+    liveWordsRef.current = 0;
+    if (ayahNow && range) {
+      const surah = range.surah;
+      const ayahNumber = ayahNow.number;
+      void quranLabReferenceUnits(surah, ayahNumber)
+        .then((units) => {
+          if (runId !== runIdRef.current || indexRef.current !== indexNow || !units?.length) {
+            return;
+          }
+          expectedRef.current = expectedWords(units);
+        })
+        .catch(() => undefined);
+    }
   }
 
   async function analyzeFinishedAyah(
@@ -452,6 +521,16 @@ export function QuranLabTake({
     clearGrace();
     // This take stops speaking to the screen now; its late events are ignored.
     gateRef.current.close();
+    // The ayah ended: whatever was never heard is missing now.
+    if (expectedRef.current && tokensRef.current) {
+      const finalWords = wordsFromTokens(tokensRef.current, settledRef.current, true);
+      if (finalWords) {
+        onAyahFeedbackRef.current?.(
+          ayah.number,
+          liveReviews(ayah.words.length, compareWords(expectedRef.current, finalWords, true)),
+        );
+      }
+    }
     phaseRef.current = 'analyzing';
     setPhase('analyzing');
 
@@ -624,27 +703,13 @@ export function QuranLabTake({
               : 'جارٍ الاستماع...'}
           </Text>
           <Text style={[styles.progressDisclaimer, { color: colors.textSecondary }]}>
-            اقرأ الآية كاملة ثم توقّف؛ علامات المراجعة تظهر على الكلمات داخل المصحف.
+            اقرأ؛ عند توقفك تنتقل الآية التالية تلقائيًا، والكلمة الخاطئة تُعلَّم أثناء القراءة.
           </Text>
           {analysisCount > 0 && (
             <Text style={[styles.progressDisclaimer, { color: colors.textSecondary }]}>
               جارٍ تحليل {toArabicNumberString(analysisCount)} آية بالتوازي مع الاستماع.
             </Text>
           )}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="أنهيت هذه الآية"
-            onPress={() => completeAyahRef.current()}
-            style={({ pressed }) => [
-              styles.completeButton,
-              { borderColor: colors.border },
-              pressed && styles.pressed,
-            ]}>
-            <Ionicons name="checkmark-circle-outline" size={16} color={colors.textSecondary} />
-            <Text style={[styles.completeLabel, { color: colors.textSecondary }]}>
-              أنهيت هذه الآية
-            </Text>
-          </Pressable>
         </View>
       )}
 

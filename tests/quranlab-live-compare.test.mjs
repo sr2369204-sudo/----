@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  compareWords,
+  consonants,
+  expectedWords,
+  heardWords,
+  liveReviews,
+} from '../src/features/quranlab/feedback/live-compare.ts';
+
+// Token ids: 1 = word bar, 2..29 = consonants, 31..36 = vowels.
+const BAR = 1;
+const BA = 3;
+const TA = 4;
+const JEEM = 6;
+const SEEN = 13;
+const MEEM = 25;
+const A = 31;
+const I = 32;
+const U = 33;
+
+const tokensOf = (units) => units.map((id) => ({ id }));
+const wordsOf = (unitsList) => unitsList.map((u) => [...u]);
+
+test('correct recitation stays unmarked', () => {
+  const expected = wordsOf([
+    [BA, A],
+    [TA, I],
+    [SEEN, U],
+  ]);
+  const heard = heardWords(
+    tokensOf([BA, A, BAR, TA, I, BAR, SEEN, U, BAR]),
+    9,
+  );
+  assert.deepEqual(compareWords(expected, heard), []);
+});
+
+test('a different vowel never marks a word', () => {
+  const expected = wordsOf([
+    [BA, A],
+    [TA, I],
+  ]);
+  const heard = heardWords(tokensOf([BA, U, BAR, TA, A, BAR]), 6);
+  assert.deepEqual(compareWords(expected, heard), []);
+});
+
+test('a substituted consonant is marked once the next word lines up', () => {
+  const expected = wordsOf([
+    [BA, A],
+    [TA, I],
+    [SEEN, U],
+  ]);
+  const heard = heardWords(tokensOf([BA, A, BAR, JEEM, I, BAR, SEEN, U, BAR]), 9);
+  const marks = compareWords(expected, heard);
+  assert.deepEqual(marks, [{ index: 1, kind: 'sub' }]);
+});
+
+test('a skipped word is marked as missing', () => {
+  const expected = wordsOf([
+    [BA, A],
+    [TA, I],
+    [SEEN, U],
+  ]);
+  const heard = heardWords(tokensOf([BA, A, BAR, SEEN, U, BAR]), 6);
+  assert.deepEqual(compareWords(expected, heard), [{ index: 1, kind: 'missing' }]);
+});
+
+test('a word still being heard is not looked at', () => {
+  const expected = wordsOf([
+    [BA, A],
+    [TA, I],
+  ]);
+  // The second word has no bar after it yet, so it is not settled as a word.
+  const heard = heardWords(tokensOf([BA, A, BAR, TA, I]), 5);
+  assert.equal(heard.length, 1);
+  assert.deepEqual(compareWords(expected, heard), []);
+});
+
+test('two ayat read joined are not marked', () => {
+  const expected = wordsOf([
+    [BA, A],
+    [TA, I],
+  ]);
+  const heard = heardWords(tokensOf([BA, A, TA, I, BAR]), 5);
+  assert.deepEqual(compareWords(expected, heard), []);
+});
+
+test('one word split in two by the model is not marked', () => {
+  const expected = wordsOf([[SEEN, U, MEEM]]);
+  const heard = heardWords(tokensOf([SEEN, U, BAR, MEEM, BAR]), 5);
+  assert.deepEqual(compareWords(expected, heard), []);
+});
+
+test('an alignment that never recovers marks nothing more than the first word', () => {
+  const expected = wordsOf([
+    [BA, A],
+    [TA, I],
+    [SEEN, U],
+  ]);
+  const heard = heardWords(tokensOf([JEEM, A, BAR, MEEM, I, BAR, BA, U, BAR]), 9);
+  const marks = compareWords(expected, heard);
+  assert.ok(marks.length <= 1, `too many marks: ${JSON.stringify(marks)}`);
+});
+
+test('at the end of the ayah, words never heard are missing', () => {
+  const expected = wordsOf([
+    [BA, A],
+    [TA, I],
+    [SEEN, U],
+  ]);
+  const heard = heardWords(tokensOf([BA, A, BAR]), 3, true);
+  assert.deepEqual(compareWords(expected, heard, true), [
+    { index: 1, kind: 'missing' },
+    { index: 2, kind: 'missing' },
+  ]);
+});
+
+test('the reviews paint exactly the marked words', () => {
+  const reviews = liveReviews(3, [{ index: 1, kind: 'sub' }]);
+  assert.deepEqual(
+    reviews.map((r) => r.flagged),
+    [false, true, false],
+  );
+  assert.equal(reviews[1].reasons.length, 1);
+});
+
+test('the expected words come from the reference, split at the bars', () => {
+  const words = expectedWords([BA, A, BAR, TA, I]);
+  assert.deepEqual(words, [
+    [BA, A],
+    [TA, I],
+  ]);
+  assert.deepEqual(consonants([BA, A, TA]), [BA, TA]);
+});
