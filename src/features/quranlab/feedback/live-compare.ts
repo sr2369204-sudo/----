@@ -204,6 +204,14 @@ const RESYNC = 8;
 const BOUNDARY = 6;
 /** How many sounds before the scope he may say without moving the place. */
 const LEAD = 40;
+/** How many words in a row must be wrong before the place is doubted. */
+const RUN = 3;
+/** How many upcoming sounds are compared when looking for a better place. */
+const SPAN = 10;
+/** How far ahead that better place may be. */
+const LOOK = 24;
+/** How much better it must line up before the place moves. */
+const GAIN = 2;
 
 function normalise(id: number): number {
   return id === NASAL ? NOON : id;
@@ -268,6 +276,8 @@ export type Aligner = {
   heard: number;
   /** Whether the start of the take has been placed (0 undecided, 1 decided). */
   lead: number;
+  /** How many times the place was moved to a better position. */
+  resyncs: number;
 };
 
 /** The path of the whole scope, with the word of every expected sound. */
@@ -324,6 +334,7 @@ export function createAligner(units: number[], ayahWordCounts?: number[]): Align
     lastMatched: -1,
     heard: 0,
     lead: 0,
+    resyncs: 0,
   };
 }
 
@@ -336,6 +347,7 @@ export function resetAligner(aligner: Aligner): void {
   aligner.lastMatched = -1;
   aligner.heard = 0;
   aligner.lead = 0;
+  aligner.resyncs = 0;
 }
 
 /**
@@ -412,6 +424,8 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
     if (skipped > 0) {
       for (let d = 0; d < skipped; d += 1) note(aligner.word[aligner.ei + d], false);
       aligner.ei += skipped;
+      aligner.reached = reachedAt(aligner, aligner.ei);
+      tryResync(aligner, heard, i);
       continue;
     }
     // Sounds the text does not have here: dropped, never a mark of their own.
@@ -447,11 +461,65 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
     note(aligner.word[aligner.ei], false);
     aligner.ei += 1;
     i += 1;
+    aligner.reached = reachedAt(aligner, aligner.ei);
+    tryResync(aligner, heard, i);
   }
   aligner.heard = aligner.ei >= path.length ? heard.length : i;
-  while (aligner.reached < aligner.wordEnd.length && aligner.wordEnd[aligner.reached] <= aligner.ei) {
-    aligner.reached += 1;
+  aligner.reached = reachedAt(aligner, aligner.ei);
+}
+
+/** How many words lie behind a place in the path. */
+function reachedAt(aligner: Aligner, ei: number): number {
+  let reached = 0;
+  while (reached < aligner.wordEnd.length && aligner.wordEnd[reached] <= ei) reached += 1;
+  return reached;
+}
+
+/** How many of the next sounds line up from a place in the path. */
+function scoreAt(aligner: Aligner, at: number, heard: number[], from: number): number {
+  let score = 0;
+  for (let k = 0; k < SPAN && from + k < heard.length && at + k < aligner.path.length; k += 1) {
+    if (aligner.path[at + k] === heard[from + k]) score += 1;
   }
+  return score;
+}
+
+/**
+ * One lost place must not redden the rest of the page. When several words in a
+ * row come back wrong, the place is doubted: a short window ahead is searched
+ * for the position where the coming sounds line up best, and the place moves
+ * there once, forward only. The words of the doubtful run go back to plain ink
+ * rather than being called wrong, and if nothing lines up better the place
+ * simply stays where it is.
+ */
+function tryResync(aligner: Aligner, heard: number[], from: number): boolean {
+  const run: number[] = [];
+  for (let w = aligner.reached - 1; w >= 0 && run.length < RUN; w -= 1) {
+    if (!isWordWrong(aligner, w)) break;
+    run.push(w);
+  }
+  if (run.length < RUN) return false;
+  const base = scoreAt(aligner, aligner.ei, heard, from);
+  let best = base;
+  let bestAt = 0;
+  for (let c = 1; c <= LOOK && aligner.ei + c < aligner.path.length; c += 1) {
+    const score = scoreAt(aligner, aligner.ei + c, heard, from);
+    if (score > best) {
+      best = score;
+      bestAt = c;
+    }
+  }
+  if (bestAt > 0 && best >= 2 && best >= base + GAIN) {
+    aligner.ei += bestAt;
+    aligner.resyncs += 1;
+    aligner.reached = reachedAt(aligner, aligner.ei);
+    for (const word of run) aligner.diff[word] = 0;
+    return true;
+  }
+  // Nothing lines up better: the place is not doubted any more, but a run this
+  // long is not his recitation either, so those words keep the page's own ink.
+  for (const word of run) aligner.diff[word] = 0;
+  return false;
 }
 
 /** Whether anything of a word was heard at all, so it can carry a colour. */

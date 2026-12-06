@@ -10,6 +10,7 @@ import {
   feedAligner,
   heardPath,
   heardWords,
+  isWordWrong,
   wordReviewsFor,
   liveReviews,
   resetAligner,
@@ -263,4 +264,37 @@ test('what he says before the scope never shifts the place', () => {
   feedAligner(aligner, [2, 27, 24, 7, 25, 11, 7, 25, 26, 11, 7, 25, BA, TA]);
   assert.equal(aligner.reached, 2);
   assert.deepEqual(alignerMarks(aligner), []);
+});
+
+// -- A lost place must not redden the rest of the page
+
+const EIGHT = [
+  BA, A, BAR, TA, I, BAR, SEEN, U, BAR, MEEM, A, BAR,
+  JEEM, I, BAR, 7, A, BAR, 9, I, BAR, 11, A, BAR,
+];
+
+test('a word the place was slow for never reddens the words after it', () => {
+  const aligner = createAligner(EIGHT);
+  feedAligner(aligner, [BA, TA, MEEM, JEEM, 7, 9, 11]);
+  const marks = alignerMarks(aligner);
+  assert.equal(marks.length, 1);
+  assert.equal(marks[0].index, 2);
+  // Every word after the lost one is lined up again and stays clean.
+  for (const w of [3, 4, 5, 6, 7]) assert.equal(isWordWrong(aligner, w), false);
+});
+
+test('a single wrong word still shows red, and only that word', () => {
+  const aligner = createAligner(EIGHT);
+  feedAligner(aligner, [BA, TA, SEEN, JEEM, JEEM, 7, 9, 11]);
+  const marks = alignerMarks(aligner);
+  assert.equal(marks.length, 1);
+  assert.equal(marks[0].index, 3);
+});
+
+test('the place never moves backwards when it re-syncs', () => {
+  const aligner = createAligner(EIGHT);
+  feedAligner(aligner, [BA, TA, SEEN]);
+  const before = aligner.ei;
+  feedAligner(aligner, [BA, TA, SEEN, MEEM, JEEM, 7, 9, 11]);
+  assert.equal(aligner.ei >= before, true);
 });

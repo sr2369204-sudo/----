@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
@@ -106,6 +106,7 @@ export function QuranLabTake({
   const [settledCount, setSettledCount] = useState(0);
   const [soundCount, setSoundCount] = useState(0);
   const [refReady, setRefReady] = useState(false);
+  const [heardText, setHeardText] = useState('');
   const [note, setNote] = useState<string | null>(null);
   const [modelPct, setModelPct] = useState<number | null>(null);
 
@@ -261,6 +262,10 @@ export function QuranLabTake({
         return;
       }
       tokensRef.current = tokens;
+      // What the model itself says it heard, as it hears it.
+      if (typeof chunk.text === 'string' && chunk.text !== '') {
+        setHeardText(chunk.text);
+      }
       settledRef.current = Number.isInteger(chunk.settled) ? chunk.settled : 0;
       setSettledCount(settledRef.current);
       // The settled sounds, consonants only: what the comparison reads. The
@@ -337,6 +342,7 @@ export function QuranLabTake({
     setHeardCount(0);
     setMarkedCount(0);
     setSoundCount(0);
+    setHeardText('');
     const units = refUnitsRef.current;
     if (units) {
       alignerRef.current = createAligner(units, refCountsRef.current ?? undefined);
@@ -483,6 +489,20 @@ export function QuranLabTake({
             ثبّت النموذج {toArabicNumberString(settledCount)} صوتًا، منها{' '}
             {toArabicNumberString(soundCount)} حرفًا.
           </Text>
+          <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
+            ما سمعه النظام منك حتى الآن:
+          </Text>
+          <ScrollView
+            style={[styles.heardBox, { borderColor: colors.border }]}
+            contentContainerStyle={styles.heardInner}
+            nestedScrollEnabled>
+            <Text
+              selectable
+              style={[styles.heardText, { color: colors.text }]}
+              accessibilityLabel="ما سمعه النظام منك حتى الآن">
+              {heardText || 'لم يسمع شيئًا بعد.'}
+            </Text>
+          </ScrollView>
           {markedCount > 0 && (
             <Text style={[styles.liveLabel, { color: '#C62828' }]}>
               {toArabicNumberString(markedCount)} كلمة بحاجة إلى مراجعة.
@@ -513,6 +533,14 @@ const styles = StyleSheet.create({
   timer: { fontSize: 12, textAlign: 'center' },
   live: { borderRadius: 12, padding: 12, gap: 6 },
   liveLabel: { fontSize: 12, lineHeight: 20, textAlign: 'right' },
+  heardBox: {
+    maxHeight: 96,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+  },
+  heardInner: { paddingVertical: 6 },
+  heardText: { fontSize: 13, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' },
   note: { fontSize: 12, lineHeight: 20, textAlign: 'center' },
   disclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'center' },
 });
