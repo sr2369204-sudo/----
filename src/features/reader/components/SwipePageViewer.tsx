@@ -37,6 +37,8 @@ export type SwipePageViewerProps = {
   /** Two pages back and two ahead, mounted quietly once the nearer pages are painted. */
   prev2Page?: CachedMushafPage | null;
   next2Page?: CachedMushafPage | null;
+  /** Sideways: the page fills the slot and scrolls instead of fitting whole. */
+  scrollPage?: boolean;
   fontSize: number;
   markerScale?: number;
   showTajweed: boolean;
@@ -103,7 +105,10 @@ const WINDOW_RADIUS = 2;
 const PAGE_ASPECT = 0.63;
 
 /** The gold frame around one page, centred in a slot of this size. */
-function pageFrameSize(slotWidth: number, slotHeight: number) {
+function pageFrameSize(slotWidth: number, slotHeight: number, scrollPage: boolean) {
+  if (scrollPage) {
+    return { width: Math.max(0, slotWidth), height: Math.max(0, slotHeight) };
+  }
   const innerHeight = Math.max(0, slotHeight - MUSHAF_FRAME_INSET_Y * 2);
   const innerWidth = Math.max(0, slotWidth - MUSHAF_FRAME_INSET_X * 2);
   const pageWidth = Math.min(innerWidth, Math.round(innerHeight * PAGE_ASPECT));
@@ -120,6 +125,7 @@ export function SwipePageViewer({
   prev2Page = null,
   next2Page = null,
   fontSize,
+  scrollPage = false,
   markerScale = 1,
   showTajweed,
   isDark,
@@ -430,6 +436,7 @@ export function SwipePageViewer({
                     rowIndex={rowIndex}
                     pull={pull}
                     fontSize={fontSize}
+                    scrollPage={scrollPage}
                     markerScale={markerScale}
                     showTajweed={showTajweed}
                     isDark={isDark}
@@ -477,6 +484,7 @@ type PageSlotProps = {
   width: number;
   rowIndex: SharedValue<number>;
   pull: SharedValue<number>;
+  scrollPage: boolean;
   fontSize: number;
   markerScale: number;
   showTajweed: boolean;
@@ -529,6 +537,7 @@ const PageSlot = memo(function PageSlot({
   rowIndex,
   pull,
   fontSize,
+  scrollPage,
   markerScale,
   showTajweed,
   isDark,
@@ -587,7 +596,7 @@ const PageSlot = memo(function PageSlot({
       previous.width === next.width && previous.height === next.height ? previous : next,
     );
   }, []);
-  const frame = pageFrameSize(slotSize.width || width, slotSize.height);
+  const frame = pageFrameSize(slotSize.width || width, slotSize.height, scrollPage);
 
   return (
     <Animated.View
@@ -601,6 +610,7 @@ const PageSlot = memo(function PageSlot({
         page={data.page}
         fonts={data}
         fontSize={fontSize}
+        scrollPage={scrollPage}
         markerScale={markerScale}
         showTajweed={showTajweed}
         isDark={isDark}

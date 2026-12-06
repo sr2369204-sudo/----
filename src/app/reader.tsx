@@ -2297,6 +2297,7 @@ export default function ReaderScreen() {
           prev2Page={prev2PageQuery.data ?? null}
           next2Page={next2PageQuery.data ?? null}
           fontSize={MUSHAF_FONT_SIZE}
+          scrollPage={isLandscape}
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
           showTajweed={showTajweed}
           isDark={isNightTheme}
@@ -2316,26 +2317,6 @@ export default function ReaderScreen() {
           onInteractionError={setInteractionError}
           loadingColor={colors.primary}
         />
-      ) : null}
-
-      {/* Sideways, most of the screen is margin. Tapping it does what tapping
-          the page does: shows or hides the reader chrome. */}
-      {isLandscape ? (
-        <View style={styles.sideTapRow} pointerEvents="box-none">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="إظهار أو إخفاء شريط الأدوات"
-            style={styles.sideTap}
-            onPress={handleBackgroundPress}
-          />
-          <View style={styles.sideTapGap} pointerEvents="none" />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="إظهار أو إخفاء شريط الأدوات"
-            style={styles.sideTap}
-            onPress={handleBackgroundPress}
-          />
-        </View>
       ) : null}
 
       {/* Turns the thematic-section colours back off. It floats over the page —
@@ -3284,21 +3265,6 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.95 }],
   },
   /** Floating chip that clears the thematic-section colours from the page. */
-  sideTapRow: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    flexDirection: 'row',
-    zIndex: 5,
-  },
-  sideTap: {
-    flex: 32,
-  },
-  sideTapGap: {
-    flex: 36,
-  },
   topicDismiss: {
     position: 'absolute',
     right: 18,
