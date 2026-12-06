@@ -1,58 +1,73 @@
 import { Ionicons } from '@expo/vector-icons';
-import { requestRecordingPermissionsAsync } from 'expo-audio';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  Vibration,
+} from 'react-native';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
 import { toArabicNumberString } from '@/features/reader/services/mushaf-page-markup';
 import { useTheme } from '@/hooks/use-theme';
 
-import { analyzeTake, type EngineInput, type FeedbackResult } from '../feedback/engine';
-import { referenceWordCount } from '../feedback/multi-ayah';
+import {
+  createAligner,
+  expectedWords,
+  feedAligner,
+  isWordJudged,
+  isWordWrong,
+  lettersOfText,
+  lettersOfUnits,
+  mapWords,
+  heardPath,
+  wordLetters,
+  heardWords,
+  wordReviewsFor,
+  type Aligner,
+  type LiveToken,
+} from '../feedback/live-compare';
 import type { QuranLabWordReview } from '../feedback/recitation-review';
+import { useTasmi3DevStore } from '../state/tasmi3-dev-store';
+import { joinAyahUnits } from '../feedback/multi-ayah';
+import { createSessionGate } from '../feedback/scheduling';
 import {
   cancelQuranLabTake,
   finishQuranLabTake,
   observeQuranLabChunks,
   observeQuranLabEvents,
-  playQuranLabSample,
-  quranLabCalibration,
+  prefetchQuranLabModel,
   quranLabReferenceUnits,
   reportQuranLabRecited,
   startQuranLabTake,
-  type QuranLabTakeResult,
 } from '../services/quranlab-native';
 
 type Props = {
   scope: RecitationScope;
-  /** The words of every ayah in the scope, in order, joined into one list. */
+  /** The words of the scope, in order, one flat list across its ayat. */
   ayahWords: string[] | null;
   /** How many words each ayah of the scope has, in order. */
   ayahWordCounts: number[] | null;
+  /** Clears the previous take's marks before a new one starts. */
   onHide: () => void;
   onReveal: () => void;
-  /**
-   * Reports how much of the scope is ready to be uncovered: the number of words
-   * from the start of the scope up to the end of the ayah just finished. It is a
-   * place in the text, never a judgement.
-   */
+  /** How far the recitation has reached, in words of the flat list. */
   onProgress?: (word: number | null) => void;
-  /** Reports whether listening is running, so the floating control can follow. */
+  /** Reports whether the take is running, so the floating control can follow. */
   onRunningChange?: (running: boolean, stop?: () => void) => void;
-  /** Publishes one ayah's review so the reader can mark its words in the Mushaf. */
+  /** Publishes one ayah's word reviews so the reader can paint its words. */
   onAyahFeedback?: (ayahNumber: number, reviews: QuranLabWordReview[]) => void;
+  /** Silences both tones; the switch that sets it sits in the tasmi3 sheet. */
+  muted?: boolean;
 };
 
-type Phase = 'idle' | 'listening' | 'analyzing';
-
-/** One ayah of the scope, with its place among the scope's words. */
-type AyahSlice = {
-  number: number;
-  words: string[];
-  start: number;
-  end: number;
-};
+type Phase = 'idle' | 'starting' | 'listening';
 
 /** The known ayah range of a scope, when the reader picked one. */
 function scopeRange(scope: RecitationScope): { surah: number; from: number; to: number } | null {
@@ -65,31 +80,37 @@ function scopeRange(scope: RecitationScope): { surah: number; from: number; to: 
   return null;
 }
 
-/** What was heard against what the ayah has, in the screen's own words. */
-const CLASS_LABELS: Record<string, string> = {
-  vowel_sub: 'حركة مختلفة محتملة',
-  vowel_del: 'حركة ناقصة',
-  vowel_ins: 'حركة زائدة',
-  short_to_long: 'مد قصير أطول من المتوقع',
-  long_to_short: 'مد طويل أقصر من المتوقع',
-  cons_sub: 'حرف مختلف محتمل',
-  cons_del: 'حرف ناقص',
-};
-
-function classLabel(siteClass: string): string {
-  return CLASS_LABELS[siteClass] ?? siteClass;
-}
-
-/** An analysis step that never settles must not leave the screen loading forever. */
-const ANALYSIS_TIMEOUT_MS = 20000;
+/** How long a take may take to open before the screen stops waiting. */
+const START_TIMEOUT_MS = 20000;
 
 /**
- * The silence that has to hold after the SDK reports the reader stopped before
- * the ayah is taken as finished. It is counted on top of the SDK's own silence
- * window, so a pause to think inside an ayah is cancelled by the recitation that
- * follows and never ends the ayah.
+ * How long a silence ends the wait for the newest sound. The last sound of what
+ * he said is held back for the sound after it, and a silence means there is no
+ * next sound, so the word he just finished is revealed instead of staying
+ * hidden until he says another one.
  */
-const AYAH_END_GRACE_MS = 1500;
+const SETTLE_AFTER_SILENCE_MS = 1100;
+
+/**
+ * The opening tone of a take. It is played and finished *before* the microphone
+ * opens: on the build of 01a24b0a it played as the take opened the mic and the
+ * recorder lost capture, so nothing reached the model.
+ *
+ * A word that needs a look is signalled with a short vibration instead of a
+ * sound, because a vibration never enters the microphone stream: it can fire the
+ * moment the word is flagged, while he is still reciting, which a tone could not
+ * do without its own sound landing in the model's stream.
+ */
+const START_TONE = require('../../../../assets/sounds/tasmi3-start.wav');
+/** How long the opening tone runs, so the take can wait it out before the mic. */
+const START_TONE_MS = 260;
+/** One short, quiet buzz for a word to look at. */
+const WRONG_BUZZ_MS = 35;
+/**
+ * How long to wait before buzzing again. Several words can be flagged in one
+ * pass, and three buzzes in a row read as an alarm rather than as "look here".
+ */
+const BUZZ_GAP_MS = 700;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise<T | null>((resolve) => {
@@ -108,11 +129,52 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /**
- * The model listens to one ayah at a time. As soon as a take ends, the next
- * microphone take opens; the calibrated engine then analyzes the closed take
- * in parallel and sends marks back to that ayah. The engine reads a take as one
- * ayah from its start to its stop (its docs' "Limits"), which is exactly one
- * take here.
+ * The diagnostic block stays in the build but off the screen: he will not copy
+ * it, so it is a fallback for the next take that needs it, one flag away.
+ */
+const SHOW_DIAGNOSTIC = false;
+
+/**
+ * One compact readout of a take, small enough to read in a screenshot and to
+ * copy by hand: the page's word list and the reference's, the word boundaries
+ * the model sent, and where every verdict landed. It carries no audio and it
+ * leaves the device only when the reader copies it.
+ */
+function diagnosticLines(input: {
+  pageCounts: number[] | null;
+  refCounts: number[] | null;
+  map: number[] | null;
+  heard: number[][];
+  expected: string[] | null;
+  pageLetters: string[] | null;
+  judged: { index: number; page: number; wrong: boolean }[];
+  settled: number;
+  tokens: number;
+}): string {
+  const sum = (values: number[] | null): number =>
+    values ? values.reduce((total, value) => total + value, 0) : 0;
+  const list = (values: number[] | null): string =>
+    values && values.length > 0 ? values.join(',') : '?';
+  const shifted = input.map ? input.map.some((value, index) => value !== index) : false;
+  const lines = [
+    `p${sum(input.pageCounts)}[${list(input.pageCounts)}] r${sum(input.refCounts)}[${list(input.refCounts)}] m${shifted ? (input.map?.join(',') ?? '?') : '='}`,
+    `h${input.heard.length}:${input.heard.map((word) => lettersOfUnits(word)).join('|')}`,
+    `v:${input.judged.map((word) => `${word.index}${word.wrong ? '-' : '+'}${word.page}`).join(' ')}`,
+    `n:${input.settled}/${input.tokens}`,
+  ];
+  if (input.expected && input.pageLetters) {
+    lines.push(`rL:${input.expected.join('|')}`, `pL:${input.pageLetters.join('|')}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * One continuous take for the whole scope.
+ *
+ * There are no ayah steps and no silences: he presses start, recites the page in
+ * his own flow, and the words of the page are painted as the model settles them
+ * — green where the word matches, red where it is different or was skipped. Only
+ * the stop button ends the take. The heavy engine is not run here at all.
  */
 export function QuranLabTake({
   scope,
@@ -123,27 +185,24 @@ export function QuranLabTake({
   onProgress,
   onRunningChange,
   onAyahFeedback,
+  muted = false,
 }: Props) {
   const colors = useTheme();
-  const [running, setRunning] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
-  const [currentAyah, setCurrentAyah] = useState(0);
-  const [heardWords, setHeardWords] = useState(0);
-  const [analysisCount, setAnalysisCount] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [heardCount, setHeardCount] = useState(0);
+  const [markedCount, setMarkedCount] = useState(0);
+  const [settledCount, setSettledCount] = useState(0);
+  const [soundCount, setSoundCount] = useState(0);
+  const [refReady, setRefReady] = useState(false);
+  const [heardText, setHeardText] = useState('');
   const [note, setNote] = useState<string | null>(null);
+  const [modelPct, setModelPct] = useState<number | null>(null);
+  const [diag, setDiag] = useState('');
 
-  const runningRef = useRef(false);
   const phaseRef = useRef<Phase>('idle');
-  const indexRef = useRef(0);
+  const gateRef = useRef(createSessionGate());
   const runIdRef = useRef(0);
-  const busyRef = useRef(false);
-  const heardWordsRef = useRef(0);
-  const pendingAnalysesRef = useRef(0);
-  const takesFinishedRef = useRef(false);
-  const analysisErrorsRef = useRef(false);
-  const graceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const completeAyahRef = useRef<() => void>(() => undefined);
   const onProgressRef = useRef(onProgress);
   const onRunningChangeRef = useRef(onRunningChange);
   const onAyahFeedbackRef = useRef(onAyahFeedback);
@@ -155,63 +214,340 @@ export function QuranLabTake({
 
   const range = scopeRange(scope);
   const wordCount = ayahWords?.length ?? 0;
-  const multiple = !!range && range.from !== range.to;
 
-  // The scope's words, split into the words of each ayah in turn.
-  const ayahs = useMemo<AyahSlice[] | null>(() => {
-    if (!range || !ayahWords || !ayahWordCounts) {
+  // The scope's words, split per ayah, so a flat index can be painted on the
+  // right ayah of the page.
+  const slices = useMemo(() => {
+    if (!ayahWordCounts || ayahWordCounts.length === 0) {
       return null;
     }
-    if (ayahWordCounts.length !== range.to - range.from + 1) {
-      return null;
-    }
-    const slices: AyahSlice[] = [];
-    let cursor = 0;
-    for (let i = 0; i < ayahWordCounts.length; i += 1) {
-      const count = ayahWordCounts[i];
-      slices.push({
-        number: range.from + i,
-        words: ayahWords.slice(cursor, cursor + count),
-        start: cursor,
-        end: cursor + count,
-      });
-      cursor += count;
-    }
-    return slices;
-  }, [range, ayahWords, ayahWordCounts]);
+    // The ayah number of a slice is the ayah it is on the page, not its place in
+    // the scope: a scope that opens at 41:30 is ayat 30 to 34, and a review
+    // filed under 1 never reaches the page.
+    const first = range?.from ?? 1;
+    let start = 0;
+    return ayahWordCounts.map((count, index) => {
+      const slice = { ayahNumber: first + index, start, count };
+      start += count;
+      return slice;
+    });
+  }, [ayahWordCounts, range]);
 
-  const canAnalyze = !!range && !!ayahs && ayahs.length > 0 && wordCount > 0;
-  const current = ayahs && ayahs[currentAyah] ? ayahs[currentAyah] : null;
+  // The expected units of the whole scope, and the aligner built from them.
+  const refUnitsRef = useRef<number[] | null>(null);
+  const refCountsRef = useRef<number[] | null>(null);
+  const refAyahsRef = useRef<number[][] | null>(null);
+  /** The page word of every reference word of the scope. */
+  const pageMapRef = useRef<number[] | null>(null);
+  const alignerRef = useRef<Aligner | null>(null);
+  const tokensRef = useRef<LiveToken[] | null>(null);
+  const settledRef = useRef(0);
+  const heardWordsRef = useRef(0);
+  const progressRef = useRef(0);
+  const stallRef = useRef(0);
+  const lastSettledRef = useRef(-1);
+  /** The sounds heard so far, so a silence can settle the newest one. */
+  const soundsRef = useRef<number[]>([]);
+  /** Settles the newest sound after a silence, so the last word still appears. */
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const clearGrace = useCallback(() => {
-    if (graceRef.current !== null) {
-      clearTimeout(graceRef.current);
-      graceRef.current = null;
-    }
+  const canAnalyze = !!range && wordCount > 0 && !!slices;
+
+  // The model is fetched while he is choosing the scope, so the first start
+  // does not wait for it.
+  useEffect(() => {
+    let live = true;
+    void prefetchQuranLabModel((done, total) => {
+      if (!live || !Number.isFinite(done) || !Number.isFinite(total) || total <= 0) {
+        return;
+      }
+      setModelPct(Math.min(100, Math.round((done / total) * 100)));
+    }).catch(() => undefined);
+    return () => {
+      live = false;
+    };
   }, []);
 
-  // The reader stopped: finish the ayah only if the silence holds. A pause to
-  // think ends here and the recitation that follows cancels it.
-  const scheduleAyahEnd = useCallback(() => {
-    clearGrace();
-    graceRef.current = setTimeout(() => {
-      graceRef.current = null;
-      completeAyahRef.current();
-    }, AYAH_END_GRACE_MS);
-  }, [clearGrace]);
+  // The reference words of the whole scope, fetched in the background: every
+  // ayah of the range, in order, joined into one flat list. The load belongs to
+  // the scope, not to a take: starting a take must not cancel it.
+  const refGenRef = useRef(0);
+  useEffect(() => {
+    refUnitsRef.current = null;
+    alignerRef.current = null;
+    if (!range) {
+      return;
+    }
+    const surah = range.surah;
+    const from = range.from;
+    const to = range.to;
+    refGenRef.current += 1;
+    const gen = refGenRef.current;
+    const load = async () => {
+      const counts: number[] = [];
+      const perAyah: number[][] = [];
+      for (let ayah = from; ayah <= to; ayah += 1) {
+        const units = await quranLabReferenceUnits(surah, ayah);
+        if (gen !== refGenRef.current) {
+          return;
+        }
+        if (ayah === from) {
+          setRefReady(false);
+        }
+        if (!units?.length) {
+          return;
+        }
+        // The reference carries the word boundary between words, so the words
+        // of the scope come from it and never from the heard stream.
+        perAyah.push(units);
+        counts.push(expectedWords(units).length);
+      }
+      if (gen !== refGenRef.current) {
+        return;
+      }
+      // One word bar where one ayah ends and the next begins: without it the
+      // last word of an ayah and the first word of the next are read as one
+      // word, and every word after that boundary is a place out.
+      const joined = joinAyahUnits(perAyah);
+      refUnitsRef.current = joined;
+      refCountsRef.current = counts;
+      refAyahsRef.current = perAyah;
+      alignerRef.current = createAligner(joined, counts);
+      setRefReady(alignerRef.current !== null);
+    };
+    void load().catch(() => undefined);
+    return () => {
+      refGenRef.current += 1;
+    };
+  }, [range?.surah, range?.from, range?.to]);
+
+  // The page's words and the reference's words are not always the same list: a
+  // pause mark or a sajdah sign counts as a word on the page. Every reference
+  // word is given the page word it belongs to, so a mark never lands on its
+  // neighbour.
+  useEffect(() => {
+    const perAyah = refAyahsRef.current;
+    const counts = refCountsRef.current;
+    if (!perAyah || !counts || !ayahWords || !ayahWordCounts) {
+      pageMapRef.current = null;
+      return;
+    }
+    const flat: number[] = [];
+    let pageStart = 0;
+    for (let a = 0; a < perAyah.length; a += 1) {
+      const pageCount = ayahWordCounts[a] ?? 0;
+      const pageWords = ayahWords.slice(pageStart, pageStart + pageCount).map(lettersOfText);
+      const expected = expectedWords(perAyah[a]).map(lettersOfUnits);
+      const mapped = mapWords(expected, pageWords);
+      for (const index of mapped) flat.push(index < 0 ? -1 : pageStart + index);
+      pageStart += pageCount;
+    }
+    pageMapRef.current = flat.length > 0 ? flat : null;
+  }, [ayahWords, ayahWordCounts, refReady]);
+
+  /**
+   * Moves the page on to the word he has reached, and only ever forward. If the
+   * place has not moved for a while the page still moves on by one word, so a
+   * take can never leave it blank.
+   */
+  function advance(aligner: Aligner): void {
+    const map = pageMapRef.current;
+    const reached = aligner.reached;
+    const lastWord = reached - 1;
+    const pageLast = map && lastWord >= 0 && lastWord < map.length ? map[lastWord] : lastWord;
+    let next = Math.min(pageLast + 1, wordCount);
+    if (next <= progressRef.current && stallRef.current >= 6) {
+      next = Math.min(progressRef.current + 1, wordCount);
+      stallRef.current = 0;
+    }
+    if (next > progressRef.current) {
+      progressRef.current = next;
+      onProgressRef.current?.(next);
+    }
+  }
+
+  /**
+   * The newest settled sound is held back during the take, because a sound is
+   * decided with the sound after it. A silence means there is no sound after it:
+   * it is settled now, so the last word he said appears instead of waiting for
+   * a next word that may never come.
+   */
+  function settle(): void {
+    const aligner = alignerRef.current;
+    const sounds = soundsRef.current;
+    if (!aligner || !sounds || sounds.length === 0) return;
+    feedAligner(aligner, sounds, aligner.heard, true);
+    publish(aligner);
+    advance(aligner);
+  }
+
+  /** Settles after this long without a new sound. */
+  function armSettle(): void {
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      if (phaseRef.current !== 'listening') return;
+      settle();
+    }, SETTLE_AFTER_SILENCE_MS);
+  }
+
+  /** Paints the flat marks on the ayat they belong to. */
+  function publish(aligner: Aligner): void {
+    const current = slices;
+    if (!current) {
+      return;
+    }
+    const map = pageMapRef.current;
+    const perAyah = new Map<number, QuranLabWordReview[]>();
+    let flagged = 0;
+    for (let word = 0; word < aligner.reached; word += 1) {
+      if (!isWordJudged(aligner, word)) continue;
+      const pageWord = map && word < map.length ? map[word] : word;
+      if (pageWord < 0) continue;
+      const slice = current.find((s) => pageWord >= s.start && pageWord < s.start + s.count);
+      if (!slice) continue;
+      const wrong = isWordWrong(aligner, word);
+      if (wrong) {
+        flagged += 1;
+        // A word that needs a look is felt, not heard: a vibration never reaches
+        // the microphone, so it can fire now, while he is still reciting.
+        if (!buzzedRef.current.has(word)) {
+          buzzedRef.current.add(word);
+          const now = Date.now();
+          if (!mutedRef.current && now - lastBuzzRef.current >= BUZZ_GAP_MS) {
+            lastBuzzRef.current = now;
+            try {
+              Vibration.vibrate(WRONG_BUZZ_MS);
+            } catch {
+              // A buzz that fails is not a reason to lose the take.
+            }
+          }
+        }
+      }
+      const list = perAyah.get(slice.ayahNumber) ?? [];
+      const letters = wrong ? wordLetters(aligner, word) : null;
+      // Green is a claim about a word he said, so it is only given to a word the
+      // model actually heard and matched. A word the place walked over, or one
+      // it had to doubt, is left plain: the take says nothing about it.
+      const heardIt = (aligner.consumed[word] ?? 0) > 0 && (aligner.doubted[word] ?? 0) === 0;
+      const state = wrong ? 'wrong' : heardIt ? 'ok' : 'plain';
+      list.push({
+        index: pageWord - slice.start,
+        flagged: wrong,
+        state,
+        reasons: wrong
+          ? [aligner.hits[word] === 0 ? 'لم تُسمع هذه الكلمة' : 'كلمة مختلفة عمّا هو متوقع']
+          : [],
+        expected: letters?.expected,
+        heard: letters?.heard,
+        expectedCount: letters?.expectedCount,
+        heardCount: letters?.heardCount,
+      });
+      perAyah.set(slice.ayahNumber, list);
+    }
+    for (const [ayahNumber, reviews] of perAyah) {
+      onAyahFeedbackRef.current?.(ayahNumber, reviews);
+    }
+    setMarkedCount(flagged);
+  }
 
   useEffect(() => {
     const offChunks = observeQuranLabChunks((chunk) => {
-      if (phaseRef.current !== 'listening') {
+      if (phaseRef.current !== 'listening' || !gateRef.current.isLive()) {
         return;
       }
-      // The SDK's own word split of the take so far is how much of the ayah was
-      // heard; it only decides that something was recited, never a judgement.
-      const heard = Number.isInteger(chunk.wordCount) ? chunk.wordCount : 0;
-      if (heard > heardWordsRef.current) {
-        heardWordsRef.current = heard;
-        setHeardWords(heard);
+      // Parsing the token list is the only cost here, so it is done only when
+      // the take has moved on. The settled token count is the field every build
+      // of the native module sends; `wordCount` only exists in newer ones, so it
+      // can never be the key here.
+      const settledNow = Number.isInteger(chunk.settled)
+        ? chunk.settled
+        : typeof chunk.tokens === 'string'
+          ? chunk.tokens.length
+          : -1;
+      if (settledNow === lastSettledRef.current) {
+        return;
       }
+      lastSettledRef.current = settledNow;
+      let tokens: LiveToken[] | null = null;
+      try {
+        const parsed = typeof chunk.tokens === 'string' ? JSON.parse(chunk.tokens) : null;
+        tokens = Array.isArray(parsed) ? (parsed as LiveToken[]) : null;
+      } catch {
+        tokens = null;
+      }
+      if (!tokens) {
+        return;
+      }
+      tokensRef.current = tokens;
+      // What the model itself says it heard, as it hears it.
+      if (typeof chunk.text === 'string' && chunk.text !== '') {
+        setHeardText(chunk.text);
+      }
+      settledRef.current = Number.isInteger(chunk.settled) ? chunk.settled : 0;
+      setSettledCount(settledRef.current);
+      // The settled sounds, consonants only: what the comparison reads. The
+      // decoded stream has no word boundary in it, so words come from the
+      // reference and the sounds are lined up against it.
+      const sounds = heardPath(tokens, settledRef.current);
+      if (!sounds) {
+        return;
+      }
+      setSoundCount(sounds.length);
+      soundsRef.current = sounds;
+      const aligner = alignerRef.current;
+      if (!aligner) {
+        return;
+      }
+      // The sounds only ever grow, so a shorter list than what is already lined
+      // up carries nothing new: the place never moves back.
+      // The newest settled sound is left for the next chunk: every decision in
+      // the aligner looks one sound ahead, and a sound decided with nothing
+      // after it is decided blind.
+      feedAligner(aligner, sounds, aligner.heard, false);
+      const reached = aligner.reached;
+      if (reached > heardWordsRef.current) {
+        heardWordsRef.current = reached;
+        setHeardCount(reached);
+        stallRef.current = 0;
+      } else {
+        stallRef.current += 1;
+      }
+      publish(aligner);
+      // The diagnostic readout: what the two word lists are, where the model
+      // put its word boundaries, and where each verdict landed. Nothing here
+      // leaves the phone by itself.
+      const heardWordList = heardWords(tokens, settledRef.current, false) ?? [];
+      const pageMap = pageMapRef.current;
+      const judged: { index: number; page: number; wrong: boolean }[] = [];
+      for (let word = 0; word < aligner.reached; word += 1) {
+        if (!isWordJudged(aligner, word)) continue;
+        judged.push({
+          index: word,
+          page: pageMap && word < pageMap.length ? pageMap[word] : word,
+          wrong: isWordWrong(aligner, word),
+        });
+      }
+      const firstRef = refAyahsRef.current?.[0] ?? null;
+      const firstPageCount = ayahWordCounts?.[0] ?? 0;
+      setDiag(
+        diagnosticLines({
+          pageCounts: ayahWordCounts ?? null,
+          refCounts: refCountsRef.current,
+          map: pageMap,
+          heard: heardWordList,
+          expected: firstRef ? expectedWords(firstRef).map(lettersOfUnits) : null,
+          pageLetters: ayahWords ? ayahWords.slice(0, firstPageCount).map(lettersOfText) : null,
+          judged,
+          settled: settledRef.current,
+          tokens: tokens.length,
+        }),
+      );
+      advance(aligner);
+      // The newest sound is waiting for the one after it. If he stops talking,
+      // there is no next sound, so the wait is ended by a silence instead: the
+      // last word he said must appear without him having to say another one.
+      armSettle();
     });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
@@ -222,262 +558,108 @@ export function QuranLabTake({
         setNote(message);
         return;
       }
-      if (phaseRef.current !== 'listening') {
-        return;
-      }
-      if (event.type === 'speech_started') {
-        // The reader resumed: any pending end of the ayah is cancelled.
-        clearGrace();
-      } else if (event.type === 'speech_ended') {
-        if (heardWordsRef.current >= 1) {
-          scheduleAyahEnd();
+      if (event.type === 'ended' && phaseRef.current === 'listening') {
+        // The SDK closed the take by itself. Nothing restarts silently.
+        if (settleTimerRef.current) {
+          clearTimeout(settleTimerRef.current);
+          settleTimerRef.current = null;
         }
-      } else if (event.type === 'ended') {
-        completeAyahRef.current();
+        settle();
+        gateRef.current.close();
+        phaseRef.current = 'idle';
+        setPhase('idle');
+        onRunningChangeRef.current?.(false);
+        onReveal();
+        setNote('انتهى الاستماع من جانب النموذج. اضغط للبدء من جديد.');
       }
     });
     return () => {
       offChunks();
       offEvents();
-      clearGrace();
     };
-  }, [clearGrace, scheduleAyahEnd]);
+  }, [wordCount]);
 
-  async function buildInput(
-    result: QuranLabTakeResult,
-    surah: number,
-    ayah: AyahSlice,
-  ): Promise<{ input: EngineInput | null; error: string | null }> {
-    const requiredHeads = ['log_probs', 'inter1_log_probs', 'timing_log_probs'];
-    if (requiredHeads.some((name) => !result.heads[name])) {
-      return { input: null, error: 'بيانات التحليل الصوتي غير مكتملة؛ لم نعرض حكمًا على التلاوة.' };
-    }
-    const calibration = await quranLabCalibration();
-    if (!calibration) {
-      return { input: null, error: 'معايرة النموذج غير متاحة؛ لم نعرض حكمًا على التلاوة.' };
-    }
-    const units = await quranLabReferenceUnits(surah, ayah.number);
-    if (!units?.length) {
-      return { input: null, error: 'مرجع الآية غير متاح؛ لم نعرض حكمًا على التلاوة.' };
-    }
-    if (ayahWords && ayahWords.length !== wordCount) {
-      return { input: null, error: 'تعذّر مطابقة كلمات المقطع بمرجع النموذج؛ لم نعرض حكمًا.' };
-    }
-    if (referenceWordCount(units) !== ayah.words.length) {
-      return { input: null, error: 'تعذّر مطابقة كلمات الآية بمرجع النموذج؛ لم نعرض حكمًا.' };
-    }
-    return {
-      input: {
-        heads: result.heads,
-        calibrationJson: calibration.json,
-        context: calibration.defaultContext,
-        units,
-        lengthening: [],
-        geminate: [],
-        preset: 'strict',
-        optIn: [],
-      },
-      error: null,
-    };
-  }
-
-  function applyFeedback(feedback: FeedbackResult, ayah: AyahSlice): void {
-    const reasonsByWord = new Map<number, Set<string>>();
-    const addReason = (index: number, reason: string) => {
-      const reasons = reasonsByWord.get(index) ?? new Set<string>();
-      reasons.add(reason);
-      reasonsByWord.set(index, reasons);
-    };
-    for (const word of feedback.words) {
-      if (word.flagged.strict) {
-        addReason(word.index, 'احتمال اختلاف في الكلمة');
-      }
-    }
-    for (const site of feedback.sites) {
-      const siteClass = site.flaggedSiteClass.strict;
-      if (siteClass) {
-        addReason(site.word, classLabel(siteClass));
-      }
-    }
-    const reviews: QuranLabWordReview[] = ayah.words.map((_, index) => {
-      const reasons = reasonsByWord.get(index) ?? new Set<string>();
-      return {
-        index,
-        flagged: reasons.size > 0,
-        reasons: [...reasons],
-      };
-    });
-    onAyahFeedbackRef.current?.(ayah.number, reviews);
-  }
-
-  function setRunningState(value: boolean): void {
-    runningRef.current = value;
-    setRunning(value);
-    onRunningChangeRef.current?.(value, value ? stop : undefined);
-  }
-
-  function finishLoop(message?: string): void {
-    clearGrace();
-    busyRef.current = false;
-    phaseRef.current = 'idle';
-    setPhase('idle');
-    setRunningState(false);
-    onReveal();
-    if (message) {
-      setNote(message);
-    }
-  }
-
-  function finishWhenAnalyzed(): void {
-    if (!takesFinishedRef.current || pendingAnalysesRef.current > 0) {
-      return;
-    }
-    finishLoop(
-      analysisErrorsRef.current
-        ? 'اكتمل التسميع؛ تعذّر تحليل بعض الآيات. راجع الكلمات التي ظهرت عليها علامة في المصحف.'
-        : 'اكتمل التسميع. راجع الكلمات المعلّمة في المصحف إن وُجدت.',
-    );
-  }
-
-  async function beginTake(): Promise<void> {
-    const runId = runIdRef.current;
-    if (!runningRef.current) {
-      return;
-    }
-    phaseRef.current = 'listening';
-    setPhase('listening');
-    heardWordsRef.current = 0;
-    setHeardWords(0);
-    const started = await startQuranLabTake();
-    if (runId !== runIdRef.current || !runningRef.current) {
-      return;
-    }
-    if (!started) {
-      finishLoop(
-        'تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.',
-      );
-    }
-  }
-
-  async function analyzeFinishedAyah(
-    result: QuranLabTakeResult,
-    surah: number,
-    ayah: AyahSlice,
-    runId: number,
-  ): Promise<void> {
-    try {
-      const built = await withTimeout(buildInput(result, surah, ayah), ANALYSIS_TIMEOUT_MS);
-      if (runId !== runIdRef.current) {
-        return;
-      }
-      if (!built?.input) {
-        analysisErrorsRef.current = true;
-        setNote(built?.error ?? 'تعذّر تجهيز مرجع الآية؛ لم نعرض حكمًا على التلاوة.');
-        return;
-      }
-      const feedback = analyzeTake(built.input);
-      if (feedback.words.length !== ayah.words.length) {
-        analysisErrorsRef.current = true;
-        setNote('تعذّر مطابقة نتيجة التحليل بكلمات الآية؛ لم نعرض حكمًا.');
-        return;
-      }
-      applyFeedback(feedback, ayah);
-    } catch {
-      if (runId === runIdRef.current) {
-        analysisErrorsRef.current = true;
-        setNote('تعذّر تشغيل التحليل؛ لم نعرض حكمًا على التلاوة.');
-      }
-    } finally {
-      if (runId === runIdRef.current) {
-        pendingAnalysesRef.current = Math.max(0, pendingAnalysesRef.current - 1);
-        setAnalysisCount(pendingAnalysesRef.current);
-        finishWhenAnalyzed();
-      }
-    }
-  }
-
-  async function completeAyah(): Promise<void> {
-    if (phaseRef.current !== 'listening' || busyRef.current) {
-      return;
-    }
-    if (!ayahs || !range) {
-      finishLoop();
-      return;
-    }
-    const ayah = ayahs[indexRef.current];
-    if (!ayah) {
-      finishLoop();
-      return;
-    }
-    busyRef.current = true;
-    const runId = runIdRef.current;
-    clearGrace();
-    phaseRef.current = 'analyzing';
-    setPhase('analyzing');
-
-    // The take knows the ayah it recited, so the one search reports it.
-    reportQuranLabRecited(range.surah, ayah.number, ayah.number);
-
-    const result = await withTimeout(finishQuranLabTake(), ANALYSIS_TIMEOUT_MS);
-    if (!result) {
-      if (runId === runIdRef.current && runningRef.current) {
-        finishLoop('تعذّر إنهاء الاستماع؛ أُوقف الأخذ. أعد المحاولة.');
-      }
-      return;
-    }
-    if (runId !== runIdRef.current) {
-      return;
-    }
-
-    pendingAnalysesRef.current += 1;
-    setAnalysisCount(pendingAnalysesRef.current);
-    onProgressRef.current?.(ayah.end);
-
-    const nextIndex = indexRef.current + 1;
-    if (runningRef.current && nextIndex < ayahs.length) {
-      indexRef.current = nextIndex;
-      setCurrentAyah(nextIndex);
-      busyRef.current = false;
-      // Open the next microphone take before doing the previous ayah's analysis.
-      void beginTake();
-    } else if (runningRef.current) {
-      takesFinishedRef.current = true;
-      busyRef.current = false;
-      phaseRef.current = 'analyzing';
-      setPhase('analyzing');
-      setRunningState(false);
-    } else {
-      busyRef.current = false;
-    }
-
-    void analyzeFinishedAyah(result, range.surah, ayah, runId);
-  }
-
+  // The diagnostic box is for a developer, not for a reader: it is off until it
+  // is turned on in the settings screen.
+  const showDiagnostics = useTasmi3DevStore((state) => state.diagnostics) === true;
+  // A quiet halo behind the stop button, so a running take reads as running at a
+  // glance without a line of text saying so.
+  const pulse = useRef(new Animated.Value(0)).current;
+  const listening = phase === 'listening';
   useEffect(() => {
-    completeAyahRef.current = () => {
-      void completeAyah();
-    };
-  });
+    if (!listening) {
+      pulse.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 1500, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 0, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [listening, pulse]);
+
+  const startTone = useAudioPlayer(START_TONE);
+  const mutedRef = useRef(muted);
+  // The words already buzzed for, so a word that stays flagged never buzzes
+  // twice and only a newly flagged word is felt.
+  const buzzedRef = useRef<Set<number>>(new Set());
+  const lastBuzzRef = useRef(0);
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  /** One short tone. A tone is a courtesy: it must never break a take. */
+  function playTone(player: typeof startTone): void {
+    if (mutedRef.current) return;
+    try {
+      void player.seekTo(0);
+      player.play();
+    } catch {
+      // A tone that fails is not a reason to lose the take.
+    }
+  }
 
   async function start(): Promise<void> {
-    if (!canAnalyze || !ayahs || !range) {
+    if (!canAnalyze) {
       setNote(
         range
           ? 'نص المقطع غير متاح للمقارنة الآن.'
-          : 'اختر آية أو مقطعًا من الآيات لبدء الاستماع والتحليل.',
+          : 'اختر آية أو مقطعًا من الآيات لبدء الاستماع.',
       );
       return;
     }
     setBusy(true);
     setNote(null);
+    setDiag('');
     runIdRef.current += 1;
-    setHeardWords(0);
-    setAnalysisCount(0);
-    pendingAnalysesRef.current = 0;
-    takesFinishedRef.current = false;
-    analysisErrorsRef.current = false;
-    indexRef.current = 0;
-    setCurrentAyah(0);
+    const runId = runIdRef.current;
+    heardWordsRef.current = 0;
+    buzzedRef.current.clear();
+    lastBuzzRef.current = 0;
+    progressRef.current = 0;
+    stallRef.current = 0;
+    lastSettledRef.current = -1;
+    tokensRef.current = null;
+    soundsRef.current = [];
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    settledRef.current = 0;
+    setHeardCount(0);
+    setMarkedCount(0);
+    setSoundCount(0);
+    setHeardText('');
+    const units = refUnitsRef.current;
+    if (units) {
+      alignerRef.current = createAligner(units, refCountsRef.current ?? undefined);
+      setRefReady(alignerRef.current !== null);
+    } else {
+      alignerRef.current = null;
+    }
     let granted = false;
     try {
       const permission = await requestRecordingPermissionsAsync();
@@ -490,139 +672,216 @@ export function QuranLabTake({
       setNote('لم يتم منح إذن الميكروفون. اسمح به من إعدادات التطبيق ثم أعد المحاولة.');
       return;
     }
+    if (runId !== runIdRef.current) {
+      return;
+    }
+    // The start tone goes first and is waited out, and only then is the session
+    // handed back to recording and the microphone opened. A tone that is still
+    // playing when capture starts takes the session from the recorder.
+    if (!mutedRef.current) {
+      playTone(startTone);
+      await new Promise<void>((resolve) => setTimeout(resolve, START_TONE_MS));
+    }
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(
+      () => undefined,
+    );
+    if (runId !== runIdRef.current) {
+      return;
+    }
+    // A tasmi3 take hides the page: a word appears only once the place has
+    // passed it, then it is tinted green or red.
     onHide();
-    busyRef.current = false;
+    phaseRef.current = 'starting';
+    setPhase('starting');
+    const sessionId = gateRef.current.begin();
+    const started = await withTimeout(startQuranLabTake(), START_TIMEOUT_MS);
+    if (runId !== runIdRef.current) {
+      return;
+    }
     setBusy(false);
-    setRunningState(true);
-    await beginTake();
+    if (started === null) {
+      cancelQuranLabTake();
+    }
+    if (!started || !gateRef.current.open(sessionId)) {
+      gateRef.current.close();
+      phaseRef.current = 'idle';
+      setPhase('idle');
+      onRunningChangeRef.current?.(false);
+      setNote('تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.');
+      return;
+    }
+    phaseRef.current = 'listening';
+    setPhase('listening');
+    onRunningChangeRef.current?.(true, stop);
   }
 
   function stop(): void {
-    if (phaseRef.current === 'listening') {
-      // The open take is the SDK's to close; the loop stops after this ayah.
-      cancelQuranLabTake();
-    }
-    finishLoop('أُوقف التسميع. نتائج الآيات المكتملة ظاهرة على الكلمات في المصحف.');
-  }
-
-  async function playSample(): Promise<void> {
-    setBusy(true);
-    setNote(null);
-    const result = await playQuranLabSample();
-    setBusy(false);
-    if (!result) {
-      setNote('تعذّر تشغيل المقطع النموذجي.');
+    if (phaseRef.current === 'idle') {
       return;
     }
-    setNote('انتهى المقطع التجريبي؛ لا يُستخدم لتقييم الآية التي تقرؤها.');
+    gateRef.current.close();
+    phaseRef.current = 'idle';
+    setPhase('idle');
+    onRunningChangeRef.current?.(false);
+    // The take is over: everything the model settled is lined up, and every
+    // word he never reached is marked now.
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    const aligner = alignerRef.current;
+    const tokens = tokensRef.current;
+    if (aligner && tokens) {
+      const sounds = heardPath(tokens, tokens.length);
+      if (sounds) {
+        // The take is over, so the last sound is decided with everything it had.
+        feedAligner(aligner, sounds, aligner.heard, true);
+      }
+      publish(aligner);
+      advance(aligner);
+    }
+    if (range) {
+      reportQuranLabRecited(range.surah, range.from, range.to);
+    }
+    void finishQuranLabTake().catch(() => undefined);
+    onReveal();
+    setNote('انتهى التسميع. الكلمات المعلّمة بالأحمر هي ما لم يطابق النص.');
+    // Capture is over, so the session can go back to playback and the wrong tone
+    // can sound without ever sitting under the microphone.
+    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
+      () => undefined,
+    );
+
   }
 
+  // Leaving the screen closes the take.
+  useEffect(() => {
+    const gate = gateRef.current;
+    return () => {
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      gate.close();
+      runIdRef.current += 1;
+      cancelQuranLabTake();
+    };
+  }, []);
+
+  const running = phase === 'listening';
   const phaseLabel = busy
     ? 'جارٍ تجهيز التسميع…'
-    : phase === 'listening'
-      ? current
-        ? `جارٍ الاستماع للآية ${toArabicNumberString(current.number)}…`
-        : 'جارٍ الاستماع…'
-      : phase === 'analyzing'
-        ? 'جارٍ تحليل الآية…'
+    : phase === 'starting'
+      ? modelPct !== null && modelPct < 100
+        ? `جارٍ تنزيل النموذج ${toArabicNumberString(modelPct)}٪…`
+        : 'جارٍ تجهيز الاستماع…'
+      : running
+        ? heardCount >= 1
+          ? `جارٍ الاستماع… سمع ${toArabicNumberString(heardCount)} من ${toArabicNumberString(wordCount)} كلمة`
+          : `جارٍ الاستماع… لم يبلغ كلمة بعد (رموز ${toArabicNumberString(settledCount)}، حروف ${toArabicNumberString(soundCount)}، نص ${refReady ? '✓' : '✗'})`
         : 'اضغط لبدء التسميع';
 
   return (
     <View style={[styles.section, { borderColor: colors.border }]}>
-      <View style={styles.head}>
-        <Text style={[styles.heading, { color: colors.textSecondary }]}>
-          الاستماع والتحليل (Quran Lab)
-        </Text>
-      </View>
-
-      <View
-        style={[
-          styles.takeRing,
-          { borderColor: running ? 'rgba(198,40,40,0.32)' : 'rgba(201,151,60,0.38)' },
-        ]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={running ? 'إيقاف التسميع' : 'بدء التسميع'}
-          disabled={busy || phase === 'analyzing' || (!running && !canAnalyze)}
-          onPress={() => void (running ? stop() : start())}
-          style={({ pressed }) => [
-            styles.takeButton,
-            { backgroundColor: running ? '#C62828' : colors.primary },
-            pressed && styles.pressed,
-            busy && styles.disabled,
+      <Text style={[styles.title, { color: colors.text }]}>الاستماع والتحليل (Quran Lab)</Text>
+      <View style={styles.ring}>
+        {running && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.halo,
+              {
+                opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.42, 0] }),
+                transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.55] }) }],
+              },
+            ]}
+          />
+        )}
+        <View
+          style={[
+            styles.ringInner,
+            running
+              ? { borderColor: 'rgba(198,40,40,0.55)' }
+              : { borderColor: 'rgba(201,162,39,0.55)' },
           ]}>
-          {busy ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Ionicons name={running ? 'stop' : 'mic'} size={30} color="#FFFFFF" />
-          )}
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={running ? 'إيقاف التسميع' : 'بدء التسميع'}
+            disabled={busy || (!running && !canAnalyze)}
+            onPress={() => void (running ? stop() : start())}
+            style={({ pressed }) => [
+              styles.button,
+              running ? styles.buttonRecording : styles.buttonIdle,
+              pressed && styles.pressed,
+              (busy || (!running && !canAnalyze)) && styles.disabled,
+            ]}>
+            {busy ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Ionicons
+                name={running ? 'stop' : 'mic'}
+                size={running ? 26 : 30}
+                color={running ? '#FFFFFF' : '#0B231A'}
+              />
+            )}
+          </Pressable>
+        </View>
       </View>
-      <Text style={[styles.timer, { color: running ? '#C62828' : colors.textSecondary }]}>
+      <Text style={[styles.timer, { color: running ? colors.text : colors.textSecondary }]}>
         {phaseLabel}
       </Text>
 
-      {multiple && (
-        <Text style={[styles.note, { color: colors.textSecondary }]}>
-          اقرأ كل آية ثم توقّف عند نهايتها؛ يبدأ الاستماع للآية التالية بينما تظهر مراجعة السابقة
-          على كلماتها في المصحف.
-        </Text>
-      )}
       {!ayahWords?.length && (
         <Text style={[styles.note, { color: colors.textSecondary }]}>
           نص المقطع غير متاح حاليًا، لذلك لن يبدأ التحليل.
         </Text>
       )}
 
-      {phase === 'listening' && (
-        <View style={[styles.heard, { backgroundColor: colors.backgroundSelected }]}>
+      {running && showDiagnostics && (
+        <View style={[styles.live, { backgroundColor: colors.backgroundSelected }]}>
           <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
-            {heardWords >= 1
-              ? `سمع النموذج ${toArabicNumberString(heardWords)} كلمة حتى الآن.`
+            {heardCount >= 1
+              ? `سمع النموذج ${toArabicNumberString(heardCount)} من ${toArabicNumberString(wordCount)} كلمة.`
               : 'جارٍ الاستماع...'}
           </Text>
-          <Text style={[styles.progressDisclaimer, { color: colors.textSecondary }]}>
-            اقرأ الآية كاملة ثم توقّف؛ علامات المراجعة تظهر على الكلمات داخل المصحف.
+          <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
+            اقرأ الصفحة كاملة كما تحب؛ الأخضر كلمة صحيحة، والأحمر كلمة مختلفة أو لم تُسمع.
           </Text>
-          {analysisCount > 0 && (
-            <Text style={[styles.progressDisclaimer, { color: colors.textSecondary }]}>
-              جارٍ تحليل {toArabicNumberString(analysisCount)} آية بالتوازي مع الاستماع.
+          <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
+            ثبّت النموذج {toArabicNumberString(settledCount)} صوتًا، منها{' '}
+            {toArabicNumberString(soundCount)} حرفًا.
+          </Text>
+          <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
+            ما سمعه النظام منك حتى الآن:
+          </Text>
+          <ScrollView
+            style={[styles.heardBox, { borderColor: colors.border }]}
+            contentContainerStyle={styles.heardInner}
+            nestedScrollEnabled>
+            <Text
+              selectable
+              style={[styles.heardText, { color: colors.text }]}
+              accessibilityLabel="ما سمعه النظام منك حتى الآن">
+              {heardText || 'لم يسمع شيئًا بعد.'}
+            </Text>
+          </ScrollView>
+          {markedCount > 0 && (
+            <Text style={[styles.liveLabel, { color: '#C62828' }]}>
+              {toArabicNumberString(markedCount)} كلمة بحاجة إلى مراجعة.
             </Text>
           )}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="أنهيت هذه الآية"
-            onPress={() => completeAyahRef.current()}
-            style={({ pressed }) => [
-              styles.completeButton,
-              { borderColor: colors.border },
-              pressed && styles.pressed,
-            ]}>
-            <Ionicons name="checkmark-circle-outline" size={16} color={colors.textSecondary} />
-            <Text style={[styles.completeLabel, { color: colors.textSecondary }]}>
-              أنهيت هذه الآية
-            </Text>
-          </Pressable>
         </View>
       )}
 
-      {__DEV__ && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="تشغيل مقطع نموذجي بلا ميكروفون"
-          disabled={busy || running}
-          onPress={() => void playSample()}
-          style={({ pressed }) => [
-            styles.sampleButton,
-            { borderColor: colors.border },
-            pressed && styles.pressed,
-            (busy || running) && styles.disabled,
-          ]}>
-          <Ionicons name="play-circle-outline" size={16} color={colors.textSecondary} />
-          <Text style={[styles.sampleLabel, { color: colors.textSecondary }]}>
-            تشغيل مقطع نموذجي (بلا ميكروفون)
+      {SHOW_DIAGNOSTIC && diag !== '' && (
+        <View style={[styles.diagBox, { borderColor: colors.border }]}>
+          <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
+            تشخيص التسميع، انسخه وأرسله كما هو:
           </Text>
-        </Pressable>
+          <Text selectable style={[styles.diag, { color: colors.textSecondary }]}>
+            {diag}
+          </Text>
+        </View>
       )}
 
       {note && (
@@ -630,25 +889,57 @@ export function QuranLabTake({
           {note}
         </Text>
       )}
+      <Text style={[styles.disclaimer, { color: colors.textSecondary }]}>
+        لا يُحكم على التجويد هنا؛ المقارنة على الكلمة نفسها.
+      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 10, borderTopWidth: 1, paddingTop: 12 },
-  head: { flexDirection: 'row', justifyContent: 'flex-end' },
-  heading: { fontSize: 12, fontWeight: '800', textAlign: 'right' },
-  takeRing: { alignSelf: 'center', width: 96, height: 96, borderRadius: 48, borderWidth: 3, alignItems: 'center', justifyContent: 'center' },
-  takeButton: { width: 78, height: 78, borderRadius: 39, alignItems: 'center', justifyContent: 'center' },
-  timer: { fontSize: 16, fontWeight: '800', textAlign: 'center' },
-  heard: { borderRadius: 12, padding: 12, gap: 6 },
-  liveLabel: { fontSize: 12, fontWeight: '700', textAlign: 'right' },
-  progressDisclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'right' },
-  completeButton: { minHeight: 34, marginTop: 4, borderRadius: 10, borderWidth: 1, flexDirection: 'row-reverse', gap: 6, alignItems: 'center', justifyContent: 'center' },
-  completeLabel: { fontSize: 11, fontWeight: '700' },
-  sampleButton: { minHeight: 36, borderRadius: 10, borderWidth: 1, flexDirection: 'row-reverse', gap: 6, alignItems: 'center', justifyContent: 'center' },
-  sampleLabel: { fontSize: 11, fontWeight: '700' },
+  section: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12, gap: 8 },
+  title: { fontSize: 13, fontWeight: '800', textAlign: 'right' },
+  ring: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
+  halo: {
+    position: 'absolute',
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    backgroundColor: 'rgba(198,40,40,0.55)',
+  },
+  ringInner: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buttonRecording: {
+    backgroundColor: '#C62828',
+    shadowColor: '#C62828',
+    shadowOpacity: 0.45,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+  },
+  buttonIdle: { backgroundColor: '#C9A227' },
+  button: { width: 58, height: 58, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.8 },
+  disabled: { opacity: 0.5 },
+  timer: { fontSize: 12, textAlign: 'center' },
+  live: { borderRadius: 12, padding: 12, gap: 6 },
+  liveLabel: { fontSize: 12, lineHeight: 20, textAlign: 'right' },
+  heardBox: {
+    maxHeight: 96,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+  },
+  heardInner: { paddingVertical: 6 },
+  heardText: { fontSize: 13, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' },
+  diagBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, padding: 8, gap: 4 },
+  diag: { fontSize: 11, lineHeight: 16, textAlign: 'left', writingDirection: 'ltr' },
   note: { fontSize: 12, lineHeight: 20, textAlign: 'center' },
-  pressed: { opacity: 0.78 },
-  disabled: { opacity: 0.55 },
+  disclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'center' },
 });

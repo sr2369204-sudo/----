@@ -3,7 +3,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
-  Dimensions,
   Modal,
   Platform,
   Pressable,
@@ -12,6 +11,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type LayoutChangeEvent,
 } from 'react-native';
 
@@ -600,6 +600,7 @@ function AyahRepeatSelect({
   onSelect: (count: number) => void;
 }) {
   const anchorRef = useRef<ComponentRef<typeof View>>(null);
+  const { height: screenHeight } = useWindowDimensions();
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState({ x: 0, y: 0, width: 0 });
 
@@ -649,7 +650,7 @@ function AyahRepeatSelect({
             styles.repeatMenu,
             {
               left: anchor.x,
-              bottom: Math.max(8, windowHeight() - anchor.y + 6),
+              bottom: Math.max(8, screenHeight - anchor.y + 6),
               minWidth: Math.max(anchor.width, 150),
               backgroundColor: colors.surface,
               borderColor: colors.border,
@@ -687,10 +688,6 @@ function AyahRepeatSelect({
       </Modal>
     </>
   );
-}
-
-function windowHeight(): number {
-  return Dimensions.get('window').height;
 }
 
 function formatAyahRepeatCount(count: number): string {

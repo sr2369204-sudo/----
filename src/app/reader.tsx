@@ -203,6 +203,8 @@ export default function ReaderScreen() {
   const [recitationError, setRecitationError] = useState<string | null>(null);
   const [tasmi3Session, setTasmi3Session] = useState<RecitationScope | null>(null);
   const [tasmi3Revealed, setTasmi3Revealed] = useState(false);
+  /** Whether a take has begun, so the page is only hidden once he starts. */
+  const [tasmi3Started, setTasmi3Started] = useState(false);
   const [tasmi3Feedback, setTasmi3Feedback] = useState<Record<number, QuranLabWordReview[]>>({});
   // The word the reader has reached in the memorisation ayah, as the model
   // heard it. It is a place in the text only, never a judgement.
@@ -240,7 +242,10 @@ export default function ReaderScreen() {
   const [navAnimation] = useState(() => new Animated.Value(0));
   // JS-driven twin of navAnimation: size/radius can't run on the native driver.
   const [navGrow] = useState(() => new Animated.Value(0));
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  // Sideways, the page is a column in the middle of the screen and the empty
+  // margins either side of it are the same background the page sits on.
+  const isLandscape = windowWidth > windowHeight;
   const [navFullHeight, setNavFullHeight] = useState(96);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('none');
   const [ayahRepeatCount, setAyahRepeatCount] = useState(1);
@@ -691,6 +696,34 @@ export default function ReaderScreen() {
     return reveals.length > 0 ? reveals : null;
   }, [quranLabAyahs, tasmi3Feedback, tasmi3Revealed, tasmi3Word]);
 
+  // The same verdicts as one flat line for the card: every word of the scope, in
+  // the order he reads them, passed or to look at or not reached yet.
+  const tasmi3WordStatus = useMemo(() => {
+    if (!quranLabAyahs) {
+      return null;
+    }
+    const states: ('ok' | 'wrong' | 'pending')[] = [];
+    const reached = tasmi3Revealed ? Number.MAX_SAFE_INTEGER : (tasmi3Word ?? 0);
+    let start = 0;
+    for (const ayah of quranLabAyahs.ayahs) {
+      const reviews = tasmi3Feedback[ayah.ayahNumber] ?? [];
+      for (let index = 0; index < ayah.words.length; index += 1) {
+        const review = reviews.find((entry) => entry.index === index);
+        if (review?.state === 'plain') {
+          states.push('pending');
+        } else if (review?.flagged) {
+          states.push('wrong');
+        } else if (start + index < reached) {
+          states.push('ok');
+        } else {
+          states.push('pending');
+        }
+      }
+      start += ayah.words.length;
+    }
+    return states;
+  }, [quranLabAyahs, tasmi3Feedback, tasmi3Word, tasmi3Revealed]);
+
   // The ayah the reciter is on right now. It drives the frame drawn around the
   // ayah on the page as well as the automatic page turn that keeps the reader
   // in step with the recitation.
@@ -739,12 +772,14 @@ export default function ReaderScreen() {
     ? `ayah-${activeTrack.surahNumber}-${activeTrack.ayahNumber}`
     : null;
   const tasmi3HiddenAyahIds = useMemo(() => {
-    if (!tasmi3Session || tasmi3Revealed) {
+    // The page is hidden only while a take is actually running: before he
+    // starts, the ayahs he selected are on the page as he chose them.
+    if (!tasmi3Session || tasmi3Revealed || !tasmi3Started) {
       return [];
     }
     // أثناء التسميع نخفي كلمات المصحف في كل الصفحات ونُبقي أرقام الآيات.
     return ['*'];
-  }, [tasmi3Revealed, tasmi3Session]);
+  }, [tasmi3Revealed, tasmi3Session, tasmi3Started]);
 
   // Focus mode: while the recitation is actually playing, the reader keeps the
   // chrome out of the way and follows the reciting ayah alone.
@@ -1481,6 +1516,7 @@ export default function ReaderScreen() {
     player.pause();
     recitationPlaylist.pause();
     setTasmi3Session(selectedScope);
+    setTasmi3Started(false);
     setTasmi3Revealed(false);
     setTasmi3Word(null);
     setTasmi3Feedback({});
@@ -1489,6 +1525,41 @@ export default function ReaderScreen() {
     // Memorisation mode hides its ayahs, so the chrome goes away with them.
     hideNavbar();
   }, [hideNavbar, player, recitationPlaylist, selection]);
+
+  /**
+   * What memorisation listens to: the ayahs he selected, and nothing else. With
+   * no selection it is the ayat of the page he is looking at. There is no scope
+   * to choose in the sheet, because he has already chosen it on the page.
+   */
+  const tasmi3Scope = useCallback((): RecitationScope | null => {
+    if (selection?.type === 'ayah') {
+      return {
+        type: 'ayah',
+        surahNumber: selection.surahNumber,
+        ayahNumber: selection.ayah.ayahNumber,
+      };
+    }
+    if (selection?.type === 'range') {
+      return {
+        type: 'ayahRange',
+        surahNumber: selection.surahNumber,
+        fromAyah: selection.startAyah,
+        toAyah: selection.endAyah,
+      };
+    }
+    if (!page || page.ayahs.length === 0) {
+      return null;
+    }
+    const first = page.ayahs[0];
+    const onPage = page.ayahs.filter((ayah) => ayah.surahNumber === first.surahNumber);
+    const last = onPage[onPage.length - 1];
+    return {
+      type: 'ayahRange',
+      surahNumber: first.surahNumber,
+      fromAyah: first.ayahNumber,
+      toAyah: last.ayahNumber,
+    };
+  }, [page, selection]);
 
   const playSelection = useCallback(async (currentSelection: ReaderSelection) => {
     if (currentSelection.type === 'range') {
@@ -2198,7 +2269,7 @@ export default function ReaderScreen() {
         </Link>
         </StaggerIn>
 
-        <StaggerIn anim={navAnimation} from={0.7} to={0.92} style={{ flex: 1 }}>
+        <StaggerIn anim={navAnimation} from={0.7} to={0.92} style={styles.navCenterSlot}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="الانتقال إلى موضع آخر"
@@ -2294,6 +2365,7 @@ export default function ReaderScreen() {
           prev2Page={prev2PageQuery.data ?? null}
           next2Page={next2PageQuery.data ?? null}
           fontSize={MUSHAF_FONT_SIZE}
+          scrollPage={isLandscape}
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
           showTajweed={showTajweed}
           isDark={isNightTheme}
@@ -2348,8 +2420,12 @@ export default function ReaderScreen() {
             icon="mic"
             colors={colors}
             onPress={() => {
-              setScopeIntent('tasmi3');
-              setScopeDialogOpen(true);
+              // He has already chosen his ayahs on the page: memorisation
+              // listens to exactly those, with nothing left to pick.
+              const scope = tasmi3Scope();
+              if (scope) {
+                startTasmi3(scope);
+              }
             }}
           />
           <PopFab
@@ -2587,17 +2663,24 @@ export default function ReaderScreen() {
           ayahWords={quranLabAyahWords}
           ayahWordCounts={quranLabAyahWordCounts}
           onProgress={setTasmi3Word}
+          wordStatus={tasmi3WordStatus}
+          reachedWord={tasmi3Word}
           onAyahFeedback={(ayahNumber, reviews) => {
             setTasmi3Feedback((current) => ({ ...current, [ayahNumber]: reviews }));
           }}
           onHide={() => {
+            setTasmi3Started(true);
             setTasmi3Revealed(false);
             setTasmi3Word(null);
             setTasmi3Feedback({});
           }}
-          onReveal={() => setTasmi3Revealed(true)}
+          onReveal={() => {
+            setTasmi3Started(false);
+            setTasmi3Revealed(true);
+          }}
           onExit={() => {
             setTasmi3Session(null);
+            setTasmi3Started(false);
             setTasmi3Revealed(false);
             setTasmi3Word(null);
             setTasmi3Feedback({});
@@ -3173,8 +3256,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+  navCenterSlot: {
+    flex: 1,
+    alignItems: 'center',
+  },
   navCenterInfo: {
     flex: 1,
+    // Held sideways the bar has room to spare; without a cap the box stretches
+    // into a wide empty pill across the middle of the screen.
+    maxWidth: 320,
     alignItems: 'center',
     justifyContent: 'center',
     marginHorizontal: 10,

@@ -37,9 +37,11 @@ import type { RecitationScope } from '@/features/reader/services/recitation-queu
 import { QuranLabTake } from '@/features/quranlab/components/QuranLabTake';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import { cancelQuranLabTake, quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
+import { useTasmi3DevStore } from '@/features/quranlab/state/tasmi3-dev-store';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
+
 /** Folder inside the document directory that keeps the reader's own recordings. */
 const RECORDINGS_DIRECTORY = 'recordings';
 /** The panel lists only the newest takes it can show without crowding. */
@@ -53,6 +55,10 @@ type Props = {
   /** Reports the word the reader has reached, so the page uncovers it live. */
   onProgress?: (word: number | null) => void;
   onAyahFeedback?: (ayahNumber: number, reviews: QuranLabWordReview[]) => void;
+  /** The words of the scope, in order: passed, to look at, or not reached. */
+  wordStatus?: ('ok' | 'wrong' | 'pending')[] | null;
+  /** How many words the page has uncovered so far. */
+  reachedWord?: number | null;
   onHide: () => void;
   onReveal: () => void;
   onExit: () => void;
@@ -65,6 +71,8 @@ export function Tasmi3Panel({
   ayahWordCounts,
   onProgress,
   onAyahFeedback,
+  wordStatus,
+  reachedWord,
   onHide,
   onReveal,
   onExit,
@@ -91,6 +99,13 @@ export function Tasmi3Panel({
   // True while Quran Lab is listening, so the floating control shows the same
   // stop state as the panel's own button.
   const [takeRunning, setTakeRunning] = useState(false);
+  // Both tones are his to silence; the switch sits in the sheet.
+  const [muted, setMuted] = useState(false);
+  const hydrateDeveloper = useTasmi3DevStore((state) => state.hydrate);
+  useEffect(() => {
+    void hydrateDeveloper(database);
+  }, [hydrateDeveloper, database]);
+
   const stopTakeRef = useRef<(() => void) | null>(null);
   const [pan] = useState(() => new Animated.ValueXY());
   const panOffset = useRef({ x: 0, y: 0 });
@@ -306,6 +321,16 @@ export function Tasmi3Panel({
     }
   }
 
+  // The line under the header: how far the take has gone, and where a word needs
+  // a look. It is the same thin line the rest of the app uses for progress.
+  const words = wordStatus ?? [];
+  const totalWords = words.length;
+  const passedWords = Math.max(0, Math.min(totalWords, reachedWord ?? 0));
+  const linePercent = totalWords > 0 ? Math.round((passedWords / totalWords) * 100) : 0;
+  const wrongMarks = words
+    .map((state, index) => (state === 'wrong' ? index : -1))
+    .filter((index) => index >= 0);
+
   if (!visible) {
     return null;
   }
@@ -343,6 +368,21 @@ export function Tasmi3Panel({
             </View>
           </View>
 
+          {takeRunning && totalWords > 0 && (
+            <View style={styles.progress}>
+              <View style={[styles.progressFill, { width: `${linePercent}%` }]} />
+              {wrongMarks.map((index) => (
+                <View
+                  key={index}
+                  style={[
+                    styles.progressMark,
+                    { right: `${totalWords > 1 ? (index / (totalWords - 1)) * 100 : 0}%` },
+                  ]}
+                />
+              ))}
+            </View>
+          )}
+
           <View style={[styles.notice, { backgroundColor: colors.backgroundSelected }]}>
             <Ionicons name="eye-off-outline" size={20} color={colors.primary} />
             <Text style={[styles.noticeText, { color: colors.text }]}>
@@ -351,6 +391,20 @@ export function Tasmi3Panel({
                 : 'الآيات مخفية. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.'}
             </Text>
           </View>
+
+          {quranLabAvailable() && (
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityLabel="تنبيه التسميع"
+              accessibilityState={{ checked: !muted }}
+              onPress={() => setMuted((value) => !value)}
+              style={({ pressed }) => [styles.toneRow, pressed && styles.pressed]}>
+              <View style={[styles.toneSwitch, muted && styles.toneSwitchOff]}>
+                <View style={[styles.toneKnob, muted && styles.toneKnobOff]} />
+              </View>
+              <Text style={[styles.toneLabel, { color: colors.textSecondary }]}>التنبيه</Text>
+            </Pressable>
+          )}
 
           {!quranLabAvailable() && (
             <>
@@ -472,6 +526,7 @@ export function Tasmi3Panel({
               onProgress={onProgress}
               onAyahFeedback={onAyahFeedback}
               onRunningChange={handleTakeRunningChange}
+              muted={muted}
             />
           )}
           <Pressable
@@ -644,6 +699,29 @@ const styles = StyleSheet.create({
   headerIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 20, fontWeight: '900', textAlign: 'right' },
   subtitle: { marginTop: 4, fontSize: 13, textAlign: 'right' },
+  progress: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: 'rgba(201,162,39,0.22)',
+    overflow: 'hidden',
+    justifyContent: 'center',
+  },
+  progressFill: { position: 'absolute', right: 0, height: 3, borderRadius: 2, backgroundColor: '#2F9B74' },
+  progressMark: { position: 'absolute', width: 3, height: 9, borderRadius: 2, backgroundColor: '#C0492F' },
+  toneRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, alignSelf: 'flex-start' },
+  toneSwitch: {
+    width: 40,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(201,162,39,0.55)',
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    paddingHorizontal: 3,
+  },
+  toneSwitchOff: { backgroundColor: 'rgba(140,140,140,0.35)' },
+  toneKnob: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#F7F3E6', alignSelf: 'flex-end' },
+  toneKnobOff: { backgroundColor: '#CFCFCF', alignSelf: 'flex-start' },
+  toneLabel: { fontSize: 13 },
   notice: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, padding: 12 },
   noticeText: { flex: 1, fontSize: 13, lineHeight: 21, textAlign: 'right' },
   recordRing: { alignSelf: 'center', width: 96, height: 96, borderRadius: 48, borderWidth: 3, alignItems: 'center', justifyContent: 'center' },
