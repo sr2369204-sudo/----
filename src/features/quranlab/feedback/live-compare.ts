@@ -577,3 +577,88 @@ export function wordReviewsFor(
   }
   return reviews;
 }
+
+// -- The words of the page, so a mark lands on the word it belongs to --------
+//
+// The page's word list is not the reference's word list. A mushaf page carries
+// a pause mark or a sajdah sign as a word of its own, so an ayah can have one
+// more word on the page than the reference has, and every mark after that extra
+// word lands on its neighbour. The two lists are lined up here by their own
+// consonants, and the page index of every reference word is what the page
+// paints.
+
+/** The model's fixed token names, the same 38 tokens the engine names. */
+const TOKEN_LETTERS: string[] = [
+  '', '|',
+  'ء', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ',
+  'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي',
+  'ن',
+  'a', 'i', 'u',
+  'aa', 'ii', 'uu',
+  '',
+];
+
+const SOUND_LETTERS = new Set(
+  TOKEN_LETTERS.slice(CONS_LO, NASAL + 1).filter((letter) => letter.length === 1),
+);
+
+/** The consonants of a page's word, in the model's own letters. */
+export function lettersOfText(text: string): string {
+  const out: string[] = [];
+  for (const ch of String(text ?? '')) {
+    // A wasl alef and a bare alef are long vowels, not sounds of their own.
+    if (ch === '\u0671' || ch === '\u0627' || ch === '\u0649') continue;
+    if ('\u0623\u0625\u0622\u0624\u0626\u0621'.includes(ch)) {
+      out.push('\u0621');
+      continue;
+    }
+    if (ch === '\u0629') {
+      out.push('\u0647');
+      continue;
+    }
+    if (SOUND_LETTERS.has(ch)) out.push(ch);
+  }
+  return out.join('');
+}
+
+/** The consonants of one word of the reference, in the same letters. */
+export function lettersOfUnits(units: number[]): string {
+  let out = '';
+  for (const u of units) {
+    if (!isSoundUnit(u)) continue;
+    out += TOKEN_LETTERS[normalise(u)] ?? '';
+  }
+  return out;
+}
+
+/**
+ * The page word of every reference word of one ayah. Both lists come from the
+ * same Uthmani text, so they match word for word; a page word the reference
+ * does not have (a pause mark, a sajdah sign) is stepped over, and a reference
+ * word the page does not have is left without a place.
+ */
+export function mapWords(expected: string[], page: string[]): number[] {
+  const out: number[] = new Array(expected.length).fill(-1);
+  let j = 0;
+  for (let i = 0; i < expected.length; i += 1) {
+    if (expected[i] === '') {
+      out[i] = j < page.length ? j : -1;
+      continue;
+    }
+    let found = -1;
+    for (let k = 0; k < 4 && j + k < page.length; k += 1) {
+      if (page[j + k] === expected[i]) {
+        found = j + k;
+        break;
+      }
+    }
+    if (found < 0 && j < page.length) {
+      found = j;
+    }
+    if (found >= 0) {
+      out[i] = found;
+      j = found + 1;
+    }
+  }
+  return out;
+}

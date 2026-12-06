@@ -11,6 +11,8 @@ import {
   heardPath,
   heardWords,
   isWordWrong,
+  lettersOfText,
+  mapWords,
   wordReviewsFor,
   liveReviews,
   resetAligner,
@@ -297,4 +299,24 @@ test('the place never moves backwards when it re-syncs', () => {
   const before = aligner.ei;
   feedAligner(aligner, [BA, TA, SEEN, MEEM, JEEM, 7, 9, 11]);
   assert.equal(aligner.ei >= before, true);
+});
+
+// -- The page's words are not always the reference's words
+
+test('a page word is read as its consonants', () => {
+  assert.equal(lettersOfText('ٱلْفَلَقِ'), 'لفلق');
+  assert.equal(lettersOfText('أَعُوذُ'), 'ءعوذ');
+  assert.equal(lettersOfText('ۖ'), '');
+});
+
+test('a pause mark on the page does not shift the words after it', () => {
+  const reference = ['قل', 'ءعوذ', 'برب', 'لفلق'];
+  const page = ['قل', 'ءعوذ', '', 'برب', 'لفلق'];
+  assert.deepEqual(mapWords(reference, page), [0, 1, 3, 4]);
+});
+
+test('the same words on both sides map straight through', () => {
+  const reference = ['قل', 'ءعوذ', 'برب', 'لفلق'];
+  const page = ['قل', 'ءعوذ', 'برب', 'لفلق'];
+  assert.deepEqual(mapWords(reference, page), [0, 1, 2, 3]);
 });

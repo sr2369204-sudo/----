@@ -12,6 +12,11 @@ import {
   createAligner,
   expectedWords,
   feedAligner,
+  isWordJudged,
+  isWordWrong,
+  lettersOfText,
+  lettersOfUnits,
+  mapWords,
   heardPath,
   wordReviewsFor,
   type Aligner,
@@ -141,6 +146,9 @@ export function QuranLabTake({
   // The expected units of the whole scope, and the aligner built from them.
   const refUnitsRef = useRef<number[] | null>(null);
   const refCountsRef = useRef<number[] | null>(null);
+  const refAyahsRef = useRef<number[][] | null>(null);
+  /** The page word of every reference word of the scope. */
+  const pageMapRef = useRef<number[] | null>(null);
   const alignerRef = useRef<Aligner | null>(null);
   const tokensRef = useRef<LiveToken[] | null>(null);
   const settledRef = useRef(0);
@@ -184,6 +192,7 @@ export function QuranLabTake({
     const load = async () => {
       const all: number[] = [];
       const counts: number[] = [];
+      const perAyah: number[][] = [];
       for (let ayah = from; ayah <= to; ayah += 1) {
         const units = await quranLabReferenceUnits(surah, ayah);
         if (gen !== refGenRef.current) {
@@ -198,6 +207,7 @@ export function QuranLabTake({
         // The reference carries the word boundary between words, so the words
         // of the scope come from it and never from the heard stream.
         all.push(...units);
+        perAyah.push(units);
         counts.push(expectedWords(units).length);
       }
       if (gen !== refGenRef.current) {
@@ -205,6 +215,7 @@ export function QuranLabTake({
       }
       refUnitsRef.current = all;
       refCountsRef.current = counts;
+      refAyahsRef.current = perAyah;
       alignerRef.current = createAligner(all, counts);
       setRefReady(alignerRef.current !== null);
     };
@@ -214,21 +225,59 @@ export function QuranLabTake({
     };
   }, [range?.surah, range?.from, range?.to]);
 
+  // The page's words and the reference's words are not always the same list: a
+  // pause mark or a sajdah sign counts as a word on the page. Every reference
+  // word is given the page word it belongs to, so a mark never lands on its
+  // neighbour.
+  useEffect(() => {
+    const perAyah = refAyahsRef.current;
+    const counts = refCountsRef.current;
+    if (!perAyah || !counts || !ayahWords || !ayahWordCounts) {
+      pageMapRef.current = null;
+      return;
+    }
+    const flat: number[] = [];
+    let pageStart = 0;
+    for (let a = 0; a < perAyah.length; a += 1) {
+      const pageCount = ayahWordCounts[a] ?? 0;
+      const pageWords = ayahWords.slice(pageStart, pageStart + pageCount).map(lettersOfText);
+      const expected = expectedWords(perAyah[a]).map(lettersOfUnits);
+      const mapped = mapWords(expected, pageWords);
+      for (const index of mapped) flat.push(index < 0 ? -1 : pageStart + index);
+      pageStart += pageCount;
+    }
+    pageMapRef.current = flat.length > 0 ? flat : null;
+  }, [ayahWords, ayahWordCounts, refReady]);
+
   /** Paints the flat marks on the ayat they belong to. */
   function publish(aligner: Aligner): void {
     const current = slices;
     if (!current) {
       return;
     }
+    const map = pageMapRef.current;
+    const perAyah = new Map<number, { index: number; flagged: boolean; reasons: string[] }[]>();
     let flagged = 0;
-    for (const slice of current) {
-      const reviews = wordReviewsFor(aligner, slice.start, slice.count);
-      flagged += reviews.filter((review) => review.flagged).length;
-      // A word nothing of was heard keeps the page's own ink: only what was
-      // judged is tinted, green where it matched and red where it did not.
-      if (reviews.length > 0) {
-        onAyahFeedbackRef.current?.(slice.ayahNumber, reviews);
-      }
+    for (let word = 0; word < aligner.reached; word += 1) {
+      if (!isWordJudged(aligner, word)) continue;
+      const pageWord = map && word < map.length ? map[word] : word;
+      if (pageWord < 0) continue;
+      const slice = current.find((s) => pageWord >= s.start && pageWord < s.start + s.count);
+      if (!slice) continue;
+      const wrong = isWordWrong(aligner, word);
+      if (wrong) flagged += 1;
+      const list = perAyah.get(slice.ayahNumber) ?? [];
+      list.push({
+        index: pageWord - slice.start,
+        flagged: wrong,
+        reasons: wrong
+          ? [aligner.hits[word] === 0 ? 'لم تُسمع هذه الكلمة' : 'كلمة مختلفة عمّا هو متوقع']
+          : [],
+      });
+      perAyah.set(slice.ayahNumber, list);
+    }
+    for (const [ayahNumber, reviews] of perAyah) {
+      onAyahFeedbackRef.current?.(ayahNumber, reviews);
     }
     setMarkedCount(flagged);
   }
@@ -295,7 +344,10 @@ export function QuranLabTake({
       // A word appears only once the place has passed it, and the page is only
       // ever asked to move forward. If the place has not moved for a while the
       // page still moves on by one word, so a take can never leave it blank.
-      let next = Math.min(reached, wordCount);
+      const map = pageMapRef.current;
+      const lastWord = reached - 1;
+      const pageLast = map && lastWord >= 0 && lastWord < map.length ? map[lastWord] : lastWord;
+      let next = Math.min(pageLast + 1, wordCount);
       if (next <= progressRef.current && stallRef.current >= 6) {
         next = Math.min(progressRef.current + 1, wordCount);
         stallRef.current = 0;
