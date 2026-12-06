@@ -94,6 +94,25 @@ const CANCEL_DURATION_MS = 180;
  */
 const WINDOW_RADIUS = 2;
 
+/**
+ * Width of a printed mushaf page relative to its height. Upright the page
+ * fills the whole slot; held sideways the slot is far wider than it is tall,
+ * and a page stretched to that shape would be a wide empty frame around a
+ * column of text. So the frame keeps the page's own shape instead.
+ */
+const PAGE_ASPECT = 0.63;
+
+/** The gold frame around one page, centred in a slot of this size. */
+function pageFrameSize(slotWidth: number, slotHeight: number) {
+  const innerHeight = Math.max(0, slotHeight - MUSHAF_FRAME_INSET_Y * 2);
+  const innerWidth = Math.max(0, slotWidth - MUSHAF_FRAME_INSET_X * 2);
+  const pageWidth = Math.min(innerWidth, Math.round(innerHeight * PAGE_ASPECT));
+  return {
+    width: pageWidth + MUSHAF_FRAME_INSET_X * 2,
+    height: innerHeight + MUSHAF_FRAME_INSET_Y * 2,
+  };
+}
+
 export function SwipePageViewer({
   currentPage,
   prevPage,
@@ -560,17 +579,23 @@ const PageSlot = memo(function PageSlot({
   useEffect(() => {
     perfStart(`page-${pageNumber}`);
   }, [pageNumber]);
-  const [slotHeight, setSlotHeight] = useState(0);
+  const [slotSize, setSlotSize] = useState({ width: 0, height: 0 });
   const onSlotLayout = useCallback((event: LayoutChangeEvent) => {
-    setSlotHeight(Math.round(event.nativeEvent.layout.height));
+    const { width: layoutWidth, height: layoutHeight } = event.nativeEvent.layout;
+    const next = { width: Math.round(layoutWidth), height: Math.round(layoutHeight) };
+    setSlotSize((previous) =>
+      previous.width === next.width && previous.height === next.height ? previous : next,
+    );
   }, []);
+  const frame = pageFrameSize(slotSize.width || width, slotSize.height);
 
   return (
     <Animated.View
       style={[styles.slot, { width }, slotStyle]}
       onLayout={onSlotLayout}
       pointerEvents={isInteractive ? 'auto' : 'none'}>
-      <MushafFrame width={width} height={slotHeight} isDark={isDark} />
+      <View style={[styles.frame, frame]}>
+      <MushafFrame width={frame.width} height={frame.height} isDark={isDark} />
       <View style={styles.pageArea}>
       <MushafPageViewer
         page={data.page}
@@ -600,6 +625,7 @@ const PageSlot = memo(function PageSlot({
       />
       </View>
       <Animated.View pointerEvents="none" style={[styles.shadow, shadowStyle]} />
+      </View>
     </Animated.View>
   );
 });
@@ -626,6 +652,11 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  frame: {
+    position: 'relative',
   },
   pageArea: {
     flex: 1,

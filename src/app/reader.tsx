@@ -240,7 +240,10 @@ export default function ReaderScreen() {
   const [navAnimation] = useState(() => new Animated.Value(0));
   // JS-driven twin of navAnimation: size/radius can't run on the native driver.
   const [navGrow] = useState(() => new Animated.Value(0));
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  // Sideways, the page is a column in the middle of the screen and the empty
+  // margins either side of it are the same background the page sits on.
+  const isLandscape = windowWidth > windowHeight;
   const [navFullHeight, setNavFullHeight] = useState(96);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('none');
   const [ayahRepeatCount, setAyahRepeatCount] = useState(1);
@@ -2198,7 +2201,7 @@ export default function ReaderScreen() {
         </Link>
         </StaggerIn>
 
-        <StaggerIn anim={navAnimation} from={0.7} to={0.92} style={{ flex: 1 }}>
+        <StaggerIn anim={navAnimation} from={0.7} to={0.92} style={styles.navCenterSlot}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="الانتقال إلى موضع آخر"
@@ -2313,6 +2316,26 @@ export default function ReaderScreen() {
           onInteractionError={setInteractionError}
           loadingColor={colors.primary}
         />
+      ) : null}
+
+      {/* Sideways, most of the screen is margin. Tapping it does what tapping
+          the page does: shows or hides the reader chrome. */}
+      {isLandscape ? (
+        <View style={styles.sideTapRow} pointerEvents="box-none">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إظهار أو إخفاء شريط الأدوات"
+            style={styles.sideTap}
+            onPress={handleBackgroundPress}
+          />
+          <View style={styles.sideTapGap} pointerEvents="none" />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إظهار أو إخفاء شريط الأدوات"
+            style={styles.sideTap}
+            onPress={handleBackgroundPress}
+          />
+        </View>
       ) : null}
 
       {/* Turns the thematic-section colours back off. It floats over the page —
@@ -3173,8 +3196,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+  navCenterSlot: {
+    flex: 1,
+    alignItems: 'center',
+  },
   navCenterInfo: {
     flex: 1,
+    // Held sideways the bar has room to spare; without a cap the box stretches
+    // into a wide empty pill across the middle of the screen.
+    maxWidth: 320,
     alignItems: 'center',
     justifyContent: 'center',
     marginHorizontal: 10,
@@ -3254,6 +3284,21 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.95 }],
   },
   /** Floating chip that clears the thematic-section colours from the page. */
+  sideTapRow: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    zIndex: 5,
+  },
+  sideTap: {
+    flex: 32,
+  },
+  sideTapGap: {
+    flex: 36,
+  },
   topicDismiss: {
     position: 'absolute',
     right: 18,
