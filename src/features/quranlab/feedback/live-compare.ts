@@ -264,6 +264,10 @@ export type Aligner = {
   hits: number[];
   /** How many of each word's sounds were heard differently or not at all. */
   diff: number[];
+  /** How many heard sounds were spent on each word, matched or not. */
+  consumed: number[];
+  /** How many of a word's sounds were given up when the place was doubted. */
+  doubted: number[];
   /** The `path` index each ayah of the scope starts at. */
   boundaries: Set<number>;
   /** The next expected sound to line up. */
@@ -293,7 +297,10 @@ export function createAligner(units: number[], ayahWordCounts?: number[]): Align
     }
   });
   if (raw.length === 0) return null;
-  // A held consonant is one sound here too, so a shadda matches a single one.
+  // A held consonant is one sound here too, so a shadda matches a single one:
+  // the reference's doubled consonant is collapsed exactly the way the heard
+  // side collapses the one the model gives, and a shadda can never decide a
+  // word in either direction.
   const path: number[] = [];
   const wordOfPath: number[] = [];
   for (let i = 0; i < raw.length; i += 1) {
@@ -328,6 +335,8 @@ export function createAligner(units: number[], ayahWordCounts?: number[]): Align
     wordSounds,
     hits: new Array(words.length).fill(0),
     diff: new Array(words.length).fill(0),
+    consumed: new Array(words.length).fill(0),
+    doubted: new Array(words.length).fill(0),
     boundaries,
     ei: 0,
     reached: 0,
@@ -342,6 +351,8 @@ export function createAligner(units: number[], ayahWordCounts?: number[]): Align
 export function resetAligner(aligner: Aligner): void {
   aligner.hits.fill(0);
   aligner.diff.fill(0);
+  aligner.consumed.fill(0);
+  aligner.doubted.fill(0);
   aligner.ei = 0;
   aligner.reached = 0;
   aligner.lastMatched = -1;
@@ -355,13 +366,24 @@ export function resetAligner(aligner: Aligner): void {
  * only: the sounds come in the order he recited them, so the place never moves
  * back. A word is judged only once the sound has passed its last sound.
  */
-export function feedAligner(aligner: Aligner, heard: number[], from = aligner.heard): void {
+export function feedAligner(
+  aligner: Aligner,
+  heard: number[],
+  from = aligner.heard,
+  final = true,
+): void {
   const path = aligner.path;
   const start = Number.isInteger(from) ? Math.max(0, from) : 0;
   // Nothing new to line up, and a shorter list than what is already lined up is
   // never a reason to move the place back.
   if (heard.length <= start) return;
   let i = start;
+  // While the take runs, the newest sound is left for the next chunk: every
+  // decision below looks one sound ahead, and a sound decided with nothing
+  // after it is decided blind. The model writes a nasal for a tanween the text
+  // has no consonant for, and a nasal spent blind as a substitution puts every
+  // word after it a place out.
+  const limit = final ? heard.length : heard.length - 1;
   const note = (w: number, hit: boolean): void => {
     if (hit) {
       aligner.hits[w] += 1;
@@ -370,7 +392,7 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
       aligner.diff[w] += 1;
     }
   };
-  while (i < heard.length && aligner.ei < path.length) {
+  while (i < limit && aligner.ei < path.length) {
     const sound = heard[i];
     // What he says before the scope starts (a basmala, an isti'adha) is
     // dropped without a mark: the place begins at the first word of the scope,
@@ -409,6 +431,7 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
     }
     if (path[aligner.ei] === sound) {
       note(aligner.word[aligner.ei], true);
+      aligner.consumed[aligner.word[aligner.ei]] += 1;
       aligner.ei += 1;
       i += 1;
       continue;
@@ -452,19 +475,23 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
         }
       }
       if (jump > 0) {
-        for (let r = 0; r < jump; r += 1) note(aligner.word[aligner.ei + r], false);
+        for (let r = 0; r < jump; r += 1) {
+          note(aligner.word[aligner.ei + r], false);
+          aligner.doubted[aligner.word[aligner.ei + r]] += 1;
+        }
         aligner.ei += jump;
         continue;
       }
     }
     // A different sound where the text has this one.
     note(aligner.word[aligner.ei], false);
+    aligner.consumed[aligner.word[aligner.ei]] += 1;
     aligner.ei += 1;
     i += 1;
     aligner.reached = reachedAt(aligner, aligner.ei);
     tryResync(aligner, heard, i);
   }
-  aligner.heard = aligner.ei >= path.length ? heard.length : i;
+  aligner.heard = aligner.ei >= path.length ? heard.length : Math.min(i, limit);
   aligner.reached = reachedAt(aligner, aligner.ei);
 }
 
@@ -533,9 +560,11 @@ export function isWordWrong(aligner: Aligner, index: number): boolean {
   if (index < 0 || index >= aligner.hits.length) return false;
   const diff = aligner.diff[index];
   if (diff === 0) return false;
-  // One differing sound never marks a word he said: a word is red only when two
-  // of its sounds are wrong, or when none of it was heard.
-  return diff >= 2 || aligner.hits[index] === 0;
+  // A word is red only when it was heard and two of its sounds differ from the
+  // text. One differing sound never marks a word he said, and a word nothing of
+  // was heard is a doubt — the model may simply not have heard it — so it keeps
+  // the page's own ink. A word he read right is never called wrong.
+  return aligner.hits[index] > 0 && diff >= 2;
 }
 
 /** The marks the page paints for the words the sound has passed. */
@@ -588,7 +617,7 @@ export function wordReviewsFor(
 // paints.
 
 /** The model's fixed token names, the same 38 tokens the engine names. */
-const TOKEN_LETTERS: string[] = [
+export const TOKEN_LETTERS: string[] = [
   '', '|',
   'ء', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ',
   'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي',

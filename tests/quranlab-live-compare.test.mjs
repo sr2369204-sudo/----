@@ -24,6 +24,8 @@ const BA = 3;
 const TA = 4;
 const JEEM = 6;
 const SEEN = 13;
+const RA = 11;
+const NOON = 26;
 const MEEM = 25;
 const A = 31;
 const I = 32;
@@ -202,11 +204,11 @@ test('a long stall is forced forward rather than marking the page', () => {
   assert.equal(aligner.reached, 4);
 });
 
-test('a skipped word is marked missing and the next word stays clean', () => {
+test('a word nothing of was heard keeps the page ink, and the next word stays clean', () => {
   const aligner = createAligner([BA, A, BAR, TA, I, BAR, SEEN, U, BAR]);
   feedAligner(aligner, [BA, SEEN]);
   assert.equal(aligner.reached, 3);
-  assert.deepEqual(alignerMarks(aligner), [{ index: 1, kind: 'missing' }]);
+  assert.deepEqual(alignerMarks(aligner), []);
 });
 
 test('an extra sound is dropped and never marks a word', () => {
@@ -278,19 +280,24 @@ const EIGHT = [
 test('a word the place was slow for never reddens the words after it', () => {
   const aligner = createAligner(EIGHT);
   feedAligner(aligner, [BA, TA, MEEM, JEEM, 7, 9, 11]);
-  const marks = alignerMarks(aligner);
-  assert.equal(marks.length, 1);
-  assert.equal(marks[0].index, 2);
+  // The word nothing of was heard keeps the page's ink: it is a doubt, and a
+  // doubt is never a red word.
+  assert.deepEqual(alignerMarks(aligner), []);
   // Every word after the lost one is lined up again and stays clean.
   for (const w of [3, 4, 5, 6, 7]) assert.equal(isWordWrong(aligner, w), false);
 });
 
-test('a single wrong word still shows red, and only that word', () => {
-  const aligner = createAligner(EIGHT);
-  feedAligner(aligner, [BA, TA, SEEN, JEEM, JEEM, 7, 9, 11]);
-  const marks = alignerMarks(aligner);
-  assert.equal(marks.length, 1);
-  assert.equal(marks[0].index, 3);
+test('two sounds that are not the text make a word red, a word heard as written does not', () => {
+  const reference = [BA, A, BAR, SEEN, U, RA, A, NOON, U, BAR];
+  const clean = createAligner(reference);
+  feedAligner(clean, [BA, SEEN, RA, NOON], 0, true);
+  assert.equal(clean.hits[1], 3);
+  assert.equal(isWordWrong(clean, 1), false);
+  const wrong = createAligner(reference);
+  feedAligner(wrong, [BA, SEEN, BA, BA], 0, true);
+  assert.equal(wrong.hits[1], 1);
+  assert.equal(wrong.diff[1], 2);
+  assert.equal(isWordWrong(wrong, 1), true);
 });
 
 test('the place never moves backwards when it re-syncs', () => {
@@ -319,4 +326,40 @@ test('the same words on both sides map straight through', () => {
   const reference = ['قل', 'ءعوذ', 'برب', 'لفلق'];
   const page = ['قل', 'ءعوذ', 'برب', 'لفلق'];
   assert.deepEqual(mapWords(reference, page), [0, 1, 2, 3]);
+});
+
+// -- A shadda never decides a word, in either direction
+
+test('a doubled consonant counts once on the reference side and once in the stream', () => {
+  // شَرِّ as the reference writes it: ش ر ر, and as the model sends it: ش ر.
+  const aligner = createAligner([SEEN, RA, RA, BAR, BA, A, BAR]);
+  feedAligner(aligner, [SEEN, RA, BA], 0, true);
+  assert.equal(isWordWrong(aligner, 0), false);
+  assert.equal(aligner.hits[0], 2);
+});
+
+test('a stream that doubles a consonant the reference holds once is still the word', () => {
+  const aligner = createAligner([SEEN, RA, BAR, BA, A, BAR]);
+  feedAligner(aligner, [SEEN, RA, RA, BA], 0, true);
+  assert.equal(isWordWrong(aligner, 0), false);
+});
+
+// -- The newest sound is decided with the sound after it
+
+test('the newest settled sound waits for the next chunk', () => {
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR]);
+  feedAligner(aligner, [BA], 0, false);
+  assert.equal(aligner.heard, 0);
+  feedAligner(aligner, [BA, TA]);
+  assert.equal(aligner.hits[0], 1);
+});
+
+test('a nasal the text has no consonant for does not shift the words after it', () => {
+  // مِن شَرِّ: the model writes a nasal for the tanween of a word before, then
+  // the words continue. The nasal must be dropped, not spent on the next word.
+  const aligner = createAligner([SEEN, RA, BAR, MEEM, A, BAR, BA, A, BAR]);
+  feedAligner(aligner, [SEEN, RA, NOON, MEEM, BA], 0, true);
+  assert.equal(isWordWrong(aligner, 0), false);
+  assert.equal(isWordWrong(aligner, 1), false);
+  assert.equal(isWordWrong(aligner, 2), false);
 });

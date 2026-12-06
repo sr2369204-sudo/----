@@ -24,6 +24,7 @@ import {
   type LiveToken,
 } from '../feedback/live-compare';
 import type { QuranLabWordReview } from '../feedback/recitation-review';
+import { joinAyahUnits } from '../feedback/multi-ayah';
 import { createSessionGate } from '../feedback/scheduling';
 import {
   cancelQuranLabTake,
@@ -226,7 +227,6 @@ export function QuranLabTake({
     refGenRef.current += 1;
     const gen = refGenRef.current;
     const load = async () => {
-      const all: number[] = [];
       const counts: number[] = [];
       const perAyah: number[][] = [];
       for (let ayah = from; ayah <= to; ayah += 1) {
@@ -242,17 +242,20 @@ export function QuranLabTake({
         }
         // The reference carries the word boundary between words, so the words
         // of the scope come from it and never from the heard stream.
-        all.push(...units);
         perAyah.push(units);
         counts.push(expectedWords(units).length);
       }
       if (gen !== refGenRef.current) {
         return;
       }
-      refUnitsRef.current = all;
+      // One word bar where one ayah ends and the next begins: without it the
+      // last word of an ayah and the first word of the next are read as one
+      // word, and every word after that boundary is a place out.
+      const joined = joinAyahUnits(perAyah);
+      refUnitsRef.current = joined;
       refCountsRef.current = counts;
       refAyahsRef.current = perAyah;
-      alignerRef.current = createAligner(all, counts);
+      alignerRef.current = createAligner(joined, counts);
       setRefReady(alignerRef.current !== null);
     };
     void load().catch(() => undefined);
@@ -367,7 +370,10 @@ export function QuranLabTake({
       }
       // The sounds only ever grow, so a shorter list than what is already lined
       // up carries nothing new: the place never moves back.
-      feedAligner(aligner, sounds);
+      // The newest settled sound is left for the next chunk: every decision in
+      // the aligner looks one sound ahead, and a sound decided with nothing
+      // after it is decided blind.
+      feedAligner(aligner, sounds, aligner.heard, false);
       const reached = aligner.reached;
       if (reached > heardWordsRef.current) {
         heardWordsRef.current = reached;
@@ -535,7 +541,8 @@ export function QuranLabTake({
     if (aligner && tokens) {
       const sounds = heardPath(tokens, tokens.length);
       if (sounds) {
-        feedAligner(aligner, sounds);
+        // The take is over, so the last sound is decided with everything it had.
+        feedAligner(aligner, sounds, aligner.heard, true);
       }
       publish(aligner);
     }
