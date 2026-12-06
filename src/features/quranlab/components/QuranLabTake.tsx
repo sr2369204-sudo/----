@@ -9,7 +9,6 @@ import { toArabicNumberString } from '@/features/reader/services/mushaf-page-mar
 import { useTheme } from '@/hooks/use-theme';
 
 import {
-  alignerProgress,
   createAligner,
   expectedWords,
   feedAligner,
@@ -147,6 +146,7 @@ export function QuranLabTake({
   const settledRef = useRef(0);
   const heardWordsRef = useRef(0);
   const progressRef = useRef(0);
+  const stallRef = useRef(0);
   const lastSettledRef = useRef(-1);
 
   const canAnalyze = !!range && wordCount > 0 && !!slices;
@@ -287,10 +287,19 @@ export function QuranLabTake({
       if (reached > heardWordsRef.current) {
         heardWordsRef.current = reached;
         setHeardCount(reached);
+        stallRef.current = 0;
+      } else {
+        stallRef.current += 1;
       }
       publish(aligner);
-      // The page follows the sound, and is only ever asked to move forward.
-      const next = Math.min(Math.max(alignerProgress(aligner), reached), wordCount);
+      // A word appears only once the place has passed it, and the page is only
+      // ever asked to move forward. If the place has not moved for a while the
+      // page still moves on by one word, so a take can never leave it blank.
+      let next = Math.min(reached, wordCount);
+      if (next <= progressRef.current && stallRef.current >= 6) {
+        next = Math.min(progressRef.current + 1, wordCount);
+        stallRef.current = 0;
+      }
       if (next > progressRef.current) {
         progressRef.current = next;
         onProgressRef.current?.(next);
@@ -336,6 +345,7 @@ export function QuranLabTake({
     const runId = runIdRef.current;
     heardWordsRef.current = 0;
     progressRef.current = 0;
+    stallRef.current = 0;
     lastSettledRef.current = -1;
     tokensRef.current = null;
     settledRef.current = 0;
@@ -365,10 +375,9 @@ export function QuranLabTake({
     if (runId !== runIdRef.current) {
       return;
     }
-    // A new take starts clean, and the whole page stays visible in its own ink:
-    // nothing is hidden, and a word is only tinted once it has been judged.
+    // A tasmi3 take hides the page: a word appears only once the place has
+    // passed it, then it is tinted green or red.
     onHide();
-    onReveal();
     phaseRef.current = 'starting';
     setPhase('starting');
     const sessionId = gateRef.current.begin();

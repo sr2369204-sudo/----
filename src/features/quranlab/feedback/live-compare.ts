@@ -205,11 +205,11 @@ const BOUNDARY = 6;
 /** How many sounds before the scope he may say without moving the place. */
 const LEAD = 40;
 /** How many words in a row must be wrong before the place is doubted. */
-const RUN = 3;
+const RUN = 2;
 /** How many upcoming sounds are compared when looking for a better place. */
-const SPAN = 10;
+const SPAN = 16;
 /** How far ahead that better place may be. */
-const LOOK = 24;
+const LOOK = 48;
 /** How much better it must line up before the place moves. */
 const GAIN = 2;
 
