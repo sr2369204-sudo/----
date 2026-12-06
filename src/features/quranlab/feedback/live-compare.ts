@@ -838,6 +838,24 @@ function heardExactly(aligner: Aligner, index: number): boolean {
 }
 
 /**
+ * Whether a word may be painted green: it was really heard, as written. A word
+ * that only had sounds spent on it is not confirmed: against nonsense every word
+ * is spent on and none is read, so "spent on" must never mean "correct". Short
+ * words need every consonant; a word of five or more may miss one.
+ */
+export function isWordConfirmed(aligner: Aligner, index: number): boolean {
+  if (index < 0 || index >= aligner.hits.length) return false;
+  if (index >= aligner.reached) return false;
+  if (aligner.doubted[index] > 0) return false;
+  const sounds = aligner.wordSounds[index];
+  if (sounds === 0) return false;
+  const hits = aligner.hits[index];
+  const diff = aligner.diff[index];
+  if (hits === sounds && diff === 0) return true;
+  return sounds >= 5 && hits >= sounds - 1 && diff <= 1;
+}
+
+/**
  * Whether the place around a word can be trusted: the words next to it were
  * heard exactly where the text has them, and the place itself was never
  * doubted there. A place that has drifted produces no such neighbour, and a

@@ -21,6 +21,7 @@ import {
   createAligner,
   expectedWords,
   feedAligner,
+  isWordConfirmed,
   isWordJudged,
   isWordWrong,
   lettersOfText,
@@ -438,7 +439,7 @@ export function QuranLabTake({
       // Green is a claim about a word he said, so it is only given to a word the
       // model actually heard and matched. A word the place walked over, or one
       // it had to doubt, is left plain: the take says nothing about it.
-      const heardIt = (aligner.consumed[word] ?? 0) > 0 && (aligner.doubted[word] ?? 0) === 0;
+      const heardIt = isWordConfirmed(aligner, word);
       const state = wrong ? 'wrong' : heardIt ? 'ok' : 'plain';
       list.push({
         index: pageWord - slice.start,

@@ -11,6 +11,7 @@ import {
   heardPath,
   heardWords,
   isWordJudged,
+  isWordConfirmed,
   isWordWrong,
   lettersOfText,
   mapWords,
@@ -497,4 +498,28 @@ test('a word ending in a taa marbuta is the word with a haa or a taa', () => {
   feedAligner(aligner, [RA, HA, MEEM, TA, BA, TA], 0, true);
   assert.equal(aligner.hits[0], 4);
   assert.equal(isWordWrong(aligner, 0), false);
+});
+
+test('nonsense speech is never confirmed green; a correct take is', () => {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const cons = () => 2 + Math.floor(rnd() * 28);
+  const joined = [];
+  const counts = [];
+  for (let a = 0; a < 7; a += 1) {
+    if (a) joined.push(BAR);
+    for (let w = 0; w < 4; w += 1) {
+      if (w) joined.push(BAR);
+      for (let k = 0; k < 3; k += 1) joined.push(cons(), A);
+    }
+    counts.push(4);
+  }
+  const noise = createAligner(joined, counts);
+  feedAligner(noise, Array.from({ length: 24 }, cons), 0, true);
+  let green = 0;
+  for (let w = 0; w < noise.reached; w += 1) if (isWordConfirmed(noise, w)) green += 1;
+  assert.ok(green <= 2, `nonsense gave ${green} green words`);
+  const good = createAligner(joined, counts);
+  feedAligner(good, joined.filter((x) => x >= 2 && x <= 29), 0, true);
+  for (let w = 0; w < good.reached; w += 1) assert.ok(isWordConfirmed(good, w));
 });
