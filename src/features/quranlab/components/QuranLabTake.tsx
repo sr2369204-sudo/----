@@ -87,6 +87,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /**
+ * The diagnostic block stays in the build but off the screen: he will not copy
+ * it, so it is a fallback for the next take that needs it, one flag away.
+ */
+const SHOW_DIAGNOSTIC = false;
+
+/**
  * One compact readout of a take, small enough to read in a screenshot and to
  * copy by hand: the page's word list and the reference's, the word boundaries
  * the model sent, and where every verdict landed. It carries no audio and it
@@ -645,7 +651,7 @@ export function QuranLabTake({
         </View>
       )}
 
-      {diag !== '' && (
+      {SHOW_DIAGNOSTIC && diag !== '' && (
         <View style={[styles.diagBox, { borderColor: colors.border }]}>
           <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
             تشخيص التسميع، انسخه وأرسله كما هو:
