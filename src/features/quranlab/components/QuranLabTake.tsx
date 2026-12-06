@@ -156,30 +156,38 @@ export function QuranLabTake({
   }, []);
 
   // The reference words of the whole scope, fetched in the background: every
-  // ayah of the range, in order, joined into one flat list.
+  // ayah of the range, in order, joined into one flat list. The load belongs to
+  // the scope, not to a take: starting a take must not cancel it.
+  const refGenRef = useRef(0);
   useEffect(() => {
     expectedRef.current = null;
     if (!range) {
       return;
     }
-    const runId = runIdRef.current;
-    let live = true;
+    const surah = range.surah;
+    const from = range.from;
+    const to = range.to;
+    refGenRef.current += 1;
+    const gen = refGenRef.current;
     const load = async () => {
       const all: number[][] = [];
-      for (let ayah = range.from; ayah <= range.to; ayah += 1) {
-        const units = await quranLabReferenceUnits(range.surah, ayah);
-        if (!live || runId !== runIdRef.current || !units?.length) {
+      for (let ayah = from; ayah <= to; ayah += 1) {
+        const units = await quranLabReferenceUnits(surah, ayah);
+        if (gen !== refGenRef.current) {
+          return;
+        }
+        if (!units?.length) {
           return;
         }
         all.push(...expectedWords(units));
       }
-      if (live && runId === runIdRef.current) {
+      if (gen === refGenRef.current) {
         expectedRef.current = all;
       }
     };
     void load().catch(() => undefined);
     return () => {
-      live = false;
+      refGenRef.current += 1;
     };
   }, [range?.surah, range?.from, range?.to]);
 
@@ -210,10 +218,6 @@ export function QuranLabTake({
       if (phaseRef.current !== 'listening' || !gateRef.current.isLive()) {
         return;
       }
-      const expected = expectedRef.current;
-      if (!expected) {
-        return;
-      }
       // Parsing the token list is the only cost here, so it is done only when
       // the model has moved on by a word.
       const words = Number.isInteger(chunk.wordCount) ? chunk.wordCount : -1;
@@ -239,8 +243,12 @@ export function QuranLabTake({
       }
       heardWordsRef.current = heard.length;
       setHeardCount(heard.length);
+      // The page follows the sound whether or not the reference has arrived.
       onProgressRef.current?.(Math.min(heard.length, wordCount));
-      publish(compareWords(expected, heard, false), false);
+      const expected = expectedRef.current;
+      if (expected) {
+        publish(compareWords(expected, heard, false), false);
+      }
     });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
@@ -369,7 +377,9 @@ export function QuranLabTake({
         ? `جارٍ تنزيل النموذج ${toArabicNumberString(modelPct)}٪…`
         : 'جارٍ تجهيز الاستماع…'
       : running
-        ? 'جارٍ الاستماع…'
+        ? heardCount >= 1
+          ? `جارٍ الاستماع… سمع ${toArabicNumberString(heardCount)} كلمة`
+          : 'جارٍ الاستماع… لم يسمع كلمة بعد'
         : 'اضغط لبدء التسميع';
 
   return (
