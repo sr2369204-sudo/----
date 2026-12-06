@@ -162,10 +162,16 @@ test('a correct recitation reaches every word and marks none', () => {
   assert.deepEqual(alignerMarks(aligner), []);
 });
 
-test('one differing sound in a word he said does not mark it', () => {
-  const aligner = createAligner([BA, TA, BAR, SEEN, U, BAR]);
-  feedAligner(aligner, [BA, SEEN]);
-  assert.deepEqual(alignerMarks(aligner), []);
+test('75 percent of a word is green, below that is red (his rule)', () => {
+  // One of two letters is 50 percent: a different word.
+  const two = createAligner([BA, TA, BAR, SEEN, U, BAR]);
+  feedAligner(two, [BA, JEEM, SEEN], 0, true);
+  assert.equal(isWordWrong(two, 0), true);
+  // Three of four letters is 75 percent: the same word.
+  const four = createAligner([BA, TA, SEEN, MEEM, BAR]);
+  feedAligner(four, [BA, TA, SEEN], 0, true);
+  assert.equal(isWordWrong(four, 0), false);
+  assert.equal(isWordConfirmed(four, 0), true);
 });
 
 test('two differing sounds in one word mark that word', () => {
@@ -206,13 +212,12 @@ test('a long stall is forced forward rather than marking the page', () => {
   assert.equal(aligner.reached, 4);
 });
 
-test('a word nothing of was heard is wrong when the words around it hold the place', () => {
-  // A tasmi3 that lets a skipped word through is not a test: he said the first
-  // word and the last one, and the middle word was never heard.
+test('a word nothing was heard for carries no colour (his rule)', () => {
   const aligner = createAligner([BA, A, BAR, TA, I, BAR, SEEN, U, BAR]);
   feedAligner(aligner, [BA, SEEN]);
   assert.equal(aligner.reached, 3);
-  assert.deepEqual(alignerMarks(aligner), [{ index: 1, kind: 'missing' }]);
+  assert.deepEqual(alignerMarks(aligner), []);
+  assert.equal(isWordConfirmed(aligner, 1), false);
 });
 
 test('a word said as another word is wrong even though extra sounds were heard', () => {
@@ -224,12 +229,14 @@ test('a word said as another word is wrong even though extra sounds were heard',
   assert.equal(isWordWrong(aligner, 0), false);
 });
 
-test('a word left out at the start is red when his sounds begin at the next word', () => {
+test('a word left out at the start carries no colour when his sounds begin at the next word', () => {
   // He opened at the second word: the opening lines up with it sound for sound,
   // so the first word is a word he did not say, not a place we lost.
   const aligner = createAligner([BA, A, BAR, TA, I, BAR, SEEN, U, BAR]);
   feedAligner(aligner, [TA, SEEN], 0, true);
-  assert.equal(isWordWrong(aligner, 0), true);
+  // Nothing was heard for the first word, so it carries no colour.
+  assert.equal(isWordWrong(aligner, 0), false);
+  assert.equal(isWordConfirmed(aligner, 0), false);
   assert.equal(isWordWrong(aligner, 1), false);
   assert.equal(isWordWrong(aligner, 2), false);
 });
@@ -342,7 +349,7 @@ test('a word the place was slow for is the only mark, and the words after it sta
   feedAligner(aligner, [BA, TA, MEEM, JEEM, 7, 9, 11]);
   // The word that was never heard is the mark; the place is not doubted, and
   // every word after it lines up again and stays clean.
-  assert.deepEqual(alignerMarks(aligner), [{ index: 2, kind: 'missing' }]);
+  assert.deepEqual(alignerMarks(aligner), []);
   for (const w of [0, 1, 3, 4, 5, 6, 7]) assert.equal(isWordWrong(aligner, w), false);
 });
 
@@ -522,4 +529,34 @@ test('nonsense speech is never confirmed green; a correct take is', () => {
   const good = createAligner(joined, counts);
   feedAligner(good, joined.filter((x) => x >= 2 && x <= 29), 0, true);
   for (let w = 0; w < good.reached; w += 1) assert.ok(isWordConfirmed(good, w));
+});
+
+// His three acceptance cases, with the basmala as the scope. Letters as token ids:
+// ب3 س13 م25 ل24 ه27 ر11 ح7 ي29 ن26 ع19 ز12 ك23.
+const BASMALA = [
+  3, A, 13, A, 25, A, BAR, 24, A, 27, A, BAR,
+  11, A, 7, A, 25, A, 26, A, BAR, 11, A, 7, A, 29, A, 25, A, BAR,
+];
+const BASMALA_COUNTS = [4];
+const say = (sounds) => {
+  const aligner = createAligner(BASMALA, BASMALA_COUNTS);
+  feedAligner(aligner, sounds, 0, true);
+  return aligner;
+};
+const verdict = (aligner, w) =>
+  isWordWrong(aligner, w) ? 'red' : isWordConfirmed(aligner, w) ? 'green' : 'plain';
+
+test('his case 1: the basmala with the last letter missing is all green', () => {
+  const a = say([3, 13, 25, 24, 27, 11, 7, 25, 26, 11, 7, 29]);
+  assert.deepEqual([0, 1, 2, 3].map((w) => verdict(a, w)), ['green', 'green', 'green', 'green']);
+});
+
+test('his case 2: الرحيم where الرحمن was expected is red', () => {
+  const a = say([3, 13, 25, 24, 27, 11, 7, 29, 25]);
+  assert.equal(verdict(a, 2), 'red');
+});
+
+test('his case 3: العزيز الحكيم where the basmala words were expected is red', () => {
+  const a = say([3, 13, 25, 24, 27, 19, 12, 29, 12, 7, 23, 29, 25]);
+  assert.equal(verdict(a, 2), 'red');
 });

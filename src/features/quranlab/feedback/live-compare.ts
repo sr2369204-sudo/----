@@ -302,6 +302,8 @@ export type Aligner = {
   heardOf: number[][];
   /** How many of a word's sounds were given up when the place was doubted. */
   doubted: number[];
+  /** Extra sounds heard inside the word that the text does not have (a nasal is not counted). */
+  extra: number[];
   /** The `path` index each ayah of the scope starts at. */
   boundaries: Set<number>;
   /** The next expected sound to line up. */
@@ -372,6 +374,7 @@ export function createAligner(units: number[], ayahWordCounts?: number[]): Align
     consumed: new Array(words.length).fill(0),
     heardOf: words.map(() => []),
     doubted: new Array(words.length).fill(0),
+    extra: new Array(words.length).fill(0),
     boundaries,
     ei: 0,
     reached: 0,
@@ -389,6 +392,7 @@ export function resetAligner(aligner: Aligner): void {
   aligner.consumed.fill(0);
   for (const list of aligner.heardOf) list.length = 0;
   aligner.doubted.fill(0);
+  aligner.extra.fill(0);
   aligner.ei = 0;
   aligner.reached = 0;
   aligner.lastMatched = -1;
@@ -516,6 +520,11 @@ export function feedAligner(
       }
     }
     if (extra > 0) {
+      for (let k = 0; k < extra; k += 1) {
+        if (heard[i + k] !== NOON && aligner.consumed[aligner.word[aligner.ei]] > 0) {
+          aligner.extra[aligner.word[aligner.ei]] += 1;
+        }
+      }
       i += extra;
       continue;
     }
@@ -566,6 +575,12 @@ export function feedAligner(
   }
   aligner.heard = aligner.ei >= path.length ? heard.length : Math.min(i, limit);
   aligner.reached = reachedAt(aligner, aligner.ei);
+  // The take is over: a word the sound was inside of has all the sounds it will
+  // get, so it is judged on them.
+  if (final && aligner.ei < path.length) {
+    const open = aligner.word[aligner.ei];
+    if (open >= aligner.reached && aligner.consumed[open] > 0) aligner.reached = open + 1;
+  }
 }
 
 /**
@@ -837,22 +852,22 @@ function heardExactly(aligner: Aligner, index: number): boolean {
   );
 }
 
+/** Letters of the word heard at their place, less the extra sounds put in among them. */
+function matchedLetters(aligner: Aligner, index: number): number {
+  return Math.max(0, aligner.hits[index] - aligner.extra[index]);
+}
+
 /**
- * Whether a word may be painted green: it was really heard, as written. A word
- * that only had sounds spent on it is not confirmed: against nonsense every word
- * is spent on and none is read, so "spent on" must never mean "correct". Short
- * words need every consonant; a word of five or more may miss one.
+ * Whether a word may be painted green: sounds were heard at its place and at
+ * least 75% of its letters matched there, with extra sounds put in among them
+ * taken off. A word nothing was heard for is never green.
  */
 export function isWordConfirmed(aligner: Aligner, index: number): boolean {
   if (index < 0 || index >= aligner.hits.length) return false;
   if (index >= aligner.reached) return false;
-  if (aligner.doubted[index] > 0) return false;
   const sounds = aligner.wordSounds[index];
-  if (sounds === 0) return false;
-  const hits = aligner.hits[index];
-  const diff = aligner.diff[index];
-  if (hits === sounds && diff === 0) return true;
-  return sounds >= 5 && hits >= sounds - 1 && diff <= 1;
+  if (sounds === 0 || aligner.consumed[index] === 0) return false;
+  return matchedLetters(aligner, index) * 4 >= sounds * 3;
 }
 
 /**
@@ -875,38 +890,20 @@ function placeIsConfident(aligner: Aligner, index: number): boolean {
 }
 
 /**
- * Whether a word is not the word in the text.
- *
- * The place decides first. When the place is trusted, a word the text expects
- * whose own consonants were not heard there is wrong, whether a different word
- * was said in its place or nothing was said at all: a tasmi3 that lets a
- * skipped word through is not a test. When the place is doubtful the word keeps
- * the page's ink, because doubt is not a verdict.
- *
- * Inside a word he really said, one extra or one missing sound never marks it:
- * a red needs either two sounds that differ from the text, or fewer than half of
- * the word's consonants heard where the text has them.
+ * Whether a word is not the word in the text, by his rule: when sounds were
+ * heard at the word's place, fewer than 75% of its letters matched means it is
+ * a different word (red); 75% or more is green. A word nothing was heard for
+ * carries no colour at all.
  */
 export function isWordWrong(aligner: Aligner, index: number): boolean {
   if (index < 0 || index >= aligner.hits.length) return false;
   if (index >= aligner.reached) return false;
   const sounds = aligner.wordSounds[index];
   if (sounds === 0) return false;
-  const hits = aligner.hits[index];
-  const diff = aligner.diff[index];
-  // Heard as written: never a mark, whatever came before it.
-  if (diff === 0 && hits === sounds) return false;
-  // Nothing of it was heard at all: a skipped word, or a word the model lost.
-  // It is wrong only when the words around it hold the place.
-  if (hits === 0 && aligner.consumed[index] === 0) {
-    return placeIsConfident(aligner, index);
-  }
-  // Fewer than half of its consonants were heard where the text has them.
-  if (hits * 2 < sounds) {
-    return placeIsConfident(aligner, index);
-  }
-  // The word was said, with two sounds out of place.
-  return hits > 0 && diff >= 2;
+  // Nothing was heard for the word: it carries no colour at all.
+  if (aligner.consumed[index] === 0) return false;
+  // Sounds were heard at its place: green from 75% of its letters, red below.
+  return matchedLetters(aligner, index) * 4 < sounds * 3;
 }
 
 /** The marks the page paints for the words the sound has passed. */
