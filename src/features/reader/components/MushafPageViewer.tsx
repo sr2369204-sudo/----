@@ -936,6 +936,42 @@ body.tasmi3-hidden-page .word.tasmi3-revealed {
   background: rgba(198, 40, 40, 0.18);
   box-shadow: inset 0 -2px 0 #c62828;
 }
+#tasmi3-word-pop {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #0f2f24, #0b231a);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+}
+#tasmi3-word-pop[hidden] { display: none; }
+#tasmi3-word-pop .tasmi3-pop-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+}
+#tasmi3-word-pop .tasmi3-pop-label { color: #9fbfae; }
+#tasmi3-word-pop .tasmi3-pop-value { color: #f1ecdd; font-weight: 700; }
+#tasmi3-word-pop .tasmi3-pop-row.heard .tasmi3-pop-value { color: #e8c9a8; }
+#tasmi3-word-pop .tasmi3-pop-row.count .tasmi3-pop-value { color: #d8cfa8; font-weight: 500; }
+#tasmi3-word-pop .tasmi3-pop-close {
+  align-self: flex-start;
+  padding: 6px 14px;
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  border-radius: 10px;
+  background: transparent;
+  color: #e4d3a1;
+  font-size: 13px;
+}
 /* The ayah selection is drawn as an overlay box, never as a class on the
    words themselves: the frame then reads as one continuous rectangle around a
    whole ayah (or a run of ayahs) instead of a per-word highlight. */
@@ -1292,7 +1328,12 @@ function setTasmi3Reveal(reveals) {
       element.removeAttribute("data-tasmi3-original-label");
     }
     element.removeAttribute("title");
+    element.removeAttribute("data-tasmi3-expected");
+    element.removeAttribute("data-tasmi3-heard");
+    element.removeAttribute("data-tasmi3-expected-count");
+    element.removeAttribute("data-tasmi3-heard-count");
   });
+  hideTasmi3WordPop();
   if (!tasmi3Reveal) return;
   for (const reveal of tasmi3Reveal) {
     if (!reveal || typeof reveal.ayahId !== "string") continue;
@@ -1313,6 +1354,8 @@ function setTasmi3Reveal(reveals) {
         ? review.reasons.filter((reason) => typeof reason === "string")
         : [];
       if (!element) continue;
+      const state = review.state === "plain" ? "plain" : review.flagged ? "wrong" : "ok";
+      if (state === "plain") continue;
       const status = review.flagged
         ? "موضع محتمل للمراجعة" + (reasons.length ? ": " + reasons.join("، ") : "")
         : "لم يرصد المحرك اختلافًا محتملًا";
@@ -1320,6 +1363,20 @@ function setTasmi3Reveal(reveals) {
       const originalLabel = element.getAttribute("aria-label") || "";
       element.setAttribute("data-tasmi3-original-label", originalLabel);
       element.setAttribute("title", status);
+      if (review.flagged) {
+        if (typeof review.expected === "string") {
+          element.setAttribute("data-tasmi3-expected", review.expected);
+        }
+        if (typeof review.heard === "string") {
+          element.setAttribute("data-tasmi3-heard", review.heard);
+        }
+        if (Number.isInteger(review.expectedCount)) {
+          element.setAttribute("data-tasmi3-expected-count", String(review.expectedCount));
+        }
+        if (Number.isInteger(review.heardCount)) {
+          element.setAttribute("data-tasmi3-heard-count", String(review.heardCount));
+        }
+      }
       element.setAttribute(
         "aria-label",
         originalLabel + "، " + status,
@@ -1328,6 +1385,98 @@ function setTasmi3Reveal(reveals) {
   }
 }
 window.setTasmi3Reveal = setTasmi3Reveal;
+
+/**
+ * The word he tapped, beside what the model heard him say for it.
+ *
+ * A red word is the one thing a take asks him to look at, so the card answers
+ * the only two questions it can: which word it is, and what reached the model in
+ * its place. It reads nothing but the attributes the take already set, and it
+ * writes them with textContent, never as markup.
+ */
+const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+
+/** A count in the app's own digits. */
+function arabicNumber(value) {
+  return String(value)
+    .split("")
+    .map((digit) => ARABIC_DIGITS[Number(digit)] ?? digit)
+    .join("");
+}
+
+/** "أربعة أحرف", "حرفين", "حرف" — the shape the count takes in Arabic. */
+function lettersWord(count, accusative) {
+  if (count === 1) return accusative ? "حرفًا واحدًا" : "حرف";
+  if (count === 2) return "حرفين";
+  if (count <= 10) return arabicNumber(count) + " أحرف";
+  return arabicNumber(count) + " حرفًا";
+}
+
+/**
+ * How much of the word reached the model, in one line he can act on: how many
+ * of the word's sounds it heard, out of how many. A word it heard nothing of
+ * says so plainly instead of showing an empty string.
+ */
+function howMuchWasHeard(heardCount, expectedCount) {
+  if (!heardCount) return "لم يسمع من هذه الكلمة شيئًا";
+  if (!expectedCount) return "سمع " + lettersWord(heardCount, true);
+  return "سمع " + lettersWord(heardCount, true) + " من " + lettersWord(expectedCount, false);
+}
+
+function hideTasmi3WordPop() {
+  const pop = document.getElementById("tasmi3-word-pop");
+  if (pop) pop.hidden = true;
+}
+
+function showTasmi3WordPop(element) {
+  let pop = document.getElementById("tasmi3-word-pop");
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "tasmi3-word-pop";
+    pop.setAttribute("role", "dialog");
+    document.body.appendChild(pop);
+  }
+  // The button's own text is the page font's glyph code, not letters: it only
+  // looks like a word inside the mushaf font, and anywhere else it renders as a
+  // fragment. The word is read from the button's aria-label instead, which is the
+  // mushaf's own Uthmani text with its vowels.
+  const label =
+    element.getAttribute("data-tasmi3-original-label") ||
+    element.getAttribute("aria-label") ||
+    "";
+  const expected =
+    label.split("،")[0].trim() || element.getAttribute("data-tasmi3-expected") || "";
+  const heard = element.getAttribute("data-tasmi3-heard") || "";
+  const heardCount = Number(element.getAttribute("data-tasmi3-heard-count") || heard.length || 0);
+  const expectedCount = Number(element.getAttribute("data-tasmi3-expected-count") || 0);
+  pop.textContent = "";
+  const row = (label, value, kind) => {
+    const line = document.createElement("div");
+    line.className = "tasmi3-pop-row " + kind;
+    const name = document.createElement("span");
+    name.className = "tasmi3-pop-label";
+    name.textContent = label;
+    const text = document.createElement("span");
+    text.className = "tasmi3-pop-value";
+    text.textContent = value;
+    line.appendChild(name);
+    line.appendChild(text);
+    pop.appendChild(line);
+  };
+  row("الكلمة", expected, "expected");
+  row("الحروف", howMuchWasHeard(heardCount, expectedCount), "count");
+  if (heardCount > 0) row("ما سمعه التطبيق", heard, "heard");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "tasmi3-pop-close";
+  close.textContent = "إغلاق";
+  close.addEventListener("click", (event) => {
+    event.stopPropagation();
+    hideTasmi3WordPop();
+  });
+  pop.appendChild(close);
+  pop.hidden = false;
+}
 
 /**
  * Applies saved highlights without touching the document markup.
@@ -1528,10 +1677,28 @@ function signalPageReady() {
   postPageMessage({ type: "ready" });
 }
 
-// The fit runs once, while the page is still hidden, so the first visible paint
-// already carries the final metrics. Re-fitting after paint is what produced
-// the visible font-size jump during page turns.
-function preparePage() {
+/**
+ * Whether the page has a box to be measured in. The lines are fractions of the
+ * page's height, so a box with no size is not a small page: it is a page whose
+ * every row collapses to nothing, which gathers the whole text in a strip at the
+ * middle and can never be undone, because the fit runs once.
+ */
+function boxIsMeasured() {
+  return !!pageElement && pageElement.clientWidth > 0 && pageElement.clientHeight > 0;
+}
+
+/** The box size the page was last fitted to, so an unchanged box costs nothing. */
+let fittedWidth = 0;
+let fittedHeight = 0;
+
+/**
+ * Measures and lays the page out, and refuses to do it against a box that has no
+ * size. Returns whether the page is laid out.
+ */
+function layOutPage() {
+  if (!boxIsMeasured()) return false;
+  fittedWidth = pageElement.clientWidth;
+  fittedHeight = pageElement.clientHeight;
   fitMushafText();
   // The frames are measured against the final metrics of the page, so they are
   // redrawn once the fit has settled instead of tracking the intermediate ones.
@@ -1540,7 +1707,37 @@ function preparePage() {
   selectRecitationWord(recitationWordId);
   setTasmi3Reveal(tasmi3Reveal);
   renderTopicBandBoxes(topicBands);
-  signalPageReady();
+  return true;
+}
+
+/**
+ * Waits for the page to get a real box, then lays it out. A page that is asked
+ * to fit before it has a size is retried rather than fitted, because a fit
+ * against nothing is permanent.
+ */
+function waitForBoxAndLayOut() {
+  if (layOutPage()) {
+    signalPageReady();
+    return;
+  }
+  let attempts = 0;
+  const retry = () => {
+    if (pageReadySignalled) return;
+    if (layOutPage()) {
+      signalPageReady();
+      return;
+    }
+    attempts += 1;
+    if (attempts < 120) requestAnimationFrame(retry);
+  };
+  requestAnimationFrame(retry);
+}
+
+// The fit runs once, while the page is still hidden, so the first visible paint
+// already carries the final metrics. Re-fitting after paint is what produced
+// the visible font-size jump during page turns.
+function preparePage() {
+  waitForBoxAndLayOut();
 }
 
 const FONTS_FROM_FILE = ${fontsFromFile ? 'true' : 'false'};
@@ -1583,20 +1780,38 @@ if (document.fonts && document.fonts.ready) {
 // A viewport change (rotation, split screen) invalidates the fit. The page is
 // hidden for the recalculation so the new metrics are never painted as a jump.
 let refitScheduled = false;
-window.addEventListener("resize", () => {
+function scheduleRefit() {
   if (refitScheduled) return;
   refitScheduled = true;
   requestAnimationFrame(() => {
     refitScheduled = false;
+    // A box with no size is a layout in progress, not a new layout: the page is
+    // left exactly as it is and the next real size brings the refit.
+    if (!boxIsMeasured()) return;
+    if (
+      pageReadySignalled &&
+      pageElement.clientWidth === fittedWidth &&
+      pageElement.clientHeight === fittedHeight
+    ) {
+      return;
+    }
+    // Before the first fit, preparePage owns the layout: it runs once the fonts
+    // are ready, and it already waits for a real box.
+    if (!pageReadySignalled) return;
     if (pageElement) pageElement.classList.remove("is-ready");
-    fitMushafText();
-    selectMushafElements(selectedIds);
-    selectRecitationAyah(recitationAyahId);
-    selectRecitationWord(recitationWordId);
-    renderTopicBandBoxes(topicBands);
+    layOutPage();
     if (pageElement) pageElement.classList.add("is-ready");
   });
-});
+}
+window.addEventListener("resize", scheduleRefit);
+
+// The box can also change size without the viewport changing: a panel opening,
+// the keyboard, or a native call that makes the system re-lay the view out. The
+// observer is the reason a page that was fitted against a wrong size recovers
+// instead of staying broken until the document reloads.
+if (typeof ResizeObserver === "function" && pageElement) {
+  new ResizeObserver(() => scheduleRefit()).observe(pageElement);
+}
 
 let pointerStart = null;
 let isPanning = false;
@@ -1699,6 +1914,14 @@ document.addEventListener("click", (event) => {
     swallowClick = false;
     return;
   }
+  // A word the take flagged answers a tap with the word and what he said for
+  // it, and nothing else on the page moves.
+  const flaggedWord = event.target.closest(".word.tasmi3-flagged");
+  if (flaggedWord) {
+    showTasmi3WordPop(flaggedWord);
+    return;
+  }
+  hideTasmi3WordPop();
   // While the recitation runs the page is in focus mode: a tap never changes
   // the selection, so the only frame in view stays the one following the
   // reciter. The tap is still reported as a background tap, which the host uses

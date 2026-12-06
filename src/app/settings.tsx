@@ -49,6 +49,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { BackupCard } from '@/features/settings/components/backup-card';
 import { OfflineMushafCard } from '@/features/settings/components/offline-mushaf-card';
 import { WordAudioCard } from '@/features/settings/components/word-audio-card';
+import { DeveloperCard } from '@/features/settings/components/developer-card';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 const themeOptions: { value: ThemePreference; label: string }[] = [
@@ -437,6 +438,7 @@ export default function SettingsScreen() {
           )}
         </View>
 
+        <DeveloperCard />
         <BackupCard />
 
         {(savedError || !recitersQuery.data?.some((reciter) => reciter.id === reciterId)) && (
