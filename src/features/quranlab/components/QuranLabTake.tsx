@@ -23,6 +23,7 @@ import {
   type Aligner,
   type LiveToken,
 } from '../feedback/live-compare';
+import { analyzeTakeAsync, flaggedSites } from '../feedback/engine';
 import type { QuranLabWordReview } from '../feedback/recitation-review';
 import { createSessionGate } from '../feedback/scheduling';
 import {
@@ -31,7 +32,9 @@ import {
   observeQuranLabChunks,
   observeQuranLabEvents,
   prefetchQuranLabModel,
+  quranLabCalibration,
   quranLabReferenceUnits,
+  reportQuranLabChecks,
   reportQuranLabRecited,
   startQuranLabTake,
 } from '../services/quranlab-native';
@@ -122,10 +125,12 @@ function diagnosticLines(input: {
 /**
  * One continuous take for the whole scope.
  *
- * There are no ayah steps and no silences: he presses start, recites the page in
- * his own flow, and the words of the page are painted as the model settles them
- * — green where the word matches, red where it is different or was skipped. Only
- * the stop button ends the take. The heavy engine is not run here at all.
+ * There are no ayah steps and no silences: he presses start and recites the page
+ * in his own flow. While he recites, the words of the page are only revealed as
+ * his voice reaches them; nothing is coloured, because a live colour would be a
+ * judgement and the model's thresholds were fitted on whole takes. When he stops,
+ * the take's heads are read once by the feedback engine (`feedback/engine`), and
+ * the words it flags are tinted from that result alone.
  */
 export function QuranLabTake({
   scope,
@@ -285,37 +290,95 @@ export function QuranLabTake({
     pageMapRef.current = flat.length > 0 ? flat : null;
   }, [ayahWords, ayahWordCounts, refReady]);
 
-  /** Paints the flat marks on the ayat they belong to. */
-  function publish(aligner: Aligner): void {
+  /**
+   * The take is over: the heads of the whole take are read once, by the engine
+   * of `feedback/engine`, and the words it flags are the only ones tinted. A
+   * flag is turned into a word verdict from the letters alone (`cons_sub`,
+   * `cons_del`); vowels, lengthening, qalqalah and shadda are not shown.
+   */
+  async function analyze(): Promise<void> {
+    const startedAt = Date.now();
+    const take = await finishQuranLabTake().catch(() => null);
+    if (!take || !take.heads || Object.keys(take.heads).length === 0) {
+      setNote('لم يُرجع النموذج تحليل التسميع، لذلك لا تُلوّن الكلمات. أعِد التسميع.');
+      return;
+    }
+    const units = refUnitsRef.current;
+    if (!units || units.length === 0) {
+      setNote('نصّ الآيات غير متاح للتحليل الآن، لذلك لا تُلوّن الكلمات.');
+      return;
+    }
+    const calibration = await quranLabCalibration().catch(() => null);
+    if (!calibration || !calibration.json) {
+      setNote('هذا النموذج بلا معايرة على الجهاز، فلا يُحكم على التسميع: يُعرض ما سمعه فقط.');
+      return;
+    }
+    const result = await analyzeTakeAsync({
+      heads: take.heads,
+      calibrationJson: calibration.json,
+      context: calibration.defaultContext,
+      units,
+    }).catch(() => null);
+    if (!result) {
+      setNote('تعذّر تحليل التسميع. أعِد المحاولة.');
+      return;
+    }
+    const elapsed = Date.now() - startedAt;
+    const flags = flaggedSites(result, 'strict');
+    const letterFlags = flags.filter(
+      (flag) => flag.siteClass === 'cons_sub' || flag.siteClass === 'cons_del',
+    );
+    // One verdict per word: the first letter flag on it decides its reason.
+    const wrongWords = new Map<number, string>();
+    for (const flag of letterFlags) {
+      const word = result.pathWord[flag.index];
+      if (typeof word !== 'number' || word < 0 || wrongWords.has(word)) continue;
+      wrongWords.set(
+        word,
+        flag.siteClass === 'cons_del' ? 'حرف ناقص في هذه الكلمة' : 'حرف مختلف في هذه الكلمة',
+      );
+    }
+    reportQuranLabChecks('cons_sub', result.sites.length, flags.filter((f) => f.siteClass === 'cons_sub').length);
+    reportQuranLabChecks('cons_del', result.sites.length, flags.filter((f) => f.siteClass === 'cons_del').length);
+    paintFromWords(wrongWords);
+    setMarkedCount(wrongWords.size);
+    setNote(
+      wrongWords.size > 0
+        ? 'انتهى التحليل. الكلمات المعلّمة بالأحمر كلمة مختلفة أو حرف ناقص فيها. لا يُفحص المدّ ولا الغنّة ولا القلقلة في هذا الإصدار.'
+        : 'انتهى التحليل: لم يجد الفحص خطأً في الحروف. لا يُفحص المدّ ولا الغنّة ولا القلقلة في هذا الإصدار.',
+    );
+    setDiag(
+      (previous) =>
+        `${previous}\ne:${elapsed}ms w${wrongWords.size}/${result.words.length || '?'} s${result.sites.length} c${calibration.sha256.slice(0, 8)}`,
+    );
+  }
+
+  /** Tints the words he reached: flagged from the engine, the rest plain. */
+  function paintFromWords(wrongWords: Map<number, string>): void {
     const current = slices;
     if (!current) {
       return;
     }
     const map = pageMapRef.current;
+    const reached = heardWordsRef.current;
     const perAyah = new Map<number, { index: number; flagged: boolean; reasons: string[] }[]>();
-    let flagged = 0;
-    for (let word = 0; word < aligner.reached; word += 1) {
-      if (!isWordJudged(aligner, word)) continue;
+    for (let word = 0; word < reached; word += 1) {
       const pageWord = map && word < map.length ? map[word] : word;
       if (pageWord < 0) continue;
       const slice = current.find((s) => pageWord >= s.start && pageWord < s.start + s.count);
       if (!slice) continue;
-      const wrong = isWordWrong(aligner, word);
-      if (wrong) flagged += 1;
+      const reason = wrongWords.get(word);
       const list = perAyah.get(slice.ayahNumber) ?? [];
       list.push({
         index: pageWord - slice.start,
-        flagged: wrong,
-        reasons: wrong
-          ? [aligner.hits[word] === 0 ? 'لم تُسمع هذه الكلمة' : 'كلمة مختلفة عمّا هو متوقع']
-          : [],
+        flagged: reason !== undefined,
+        reasons: reason !== undefined ? [reason] : [],
       });
       perAyah.set(slice.ayahNumber, list);
     }
     for (const [ayahNumber, reviews] of perAyah) {
       onAyahFeedbackRef.current?.(ayahNumber, reviews);
     }
-    setMarkedCount(flagged);
   }
 
   useEffect(() => {
@@ -376,7 +439,6 @@ export function QuranLabTake({
       } else {
         stallRef.current += 1;
       }
-      publish(aligner);
       // The diagnostic readout: what the two word lists are, where the model
       // put its word boundaries, and where each verdict landed. Nothing here
       // leaves the phone by itself.
@@ -528,8 +590,8 @@ export function QuranLabTake({
     phaseRef.current = 'idle';
     setPhase('idle');
     onRunningChangeRef.current?.(false);
-    // The take is over: everything the model settled is lined up, and every
-    // word he never reached is marked now.
+    // The place he reached decides what the page shows; it never decides a
+    // colour. The colours come from the engine, below.
     const aligner = alignerRef.current;
     const tokens = tokensRef.current;
     if (aligner && tokens) {
@@ -537,14 +599,21 @@ export function QuranLabTake({
       if (sounds) {
         feedAligner(aligner, sounds);
       }
-      publish(aligner);
+      const map = pageMapRef.current;
+      const lastWord = aligner.reached - 1;
+      const pageLast = map && lastWord >= 0 && lastWord < map.length ? map[lastWord] : lastWord;
+      const next = Math.min(pageLast + 1, wordCount);
+      if (next > progressRef.current) {
+        progressRef.current = next;
+        onProgressRef.current?.(next);
+      }
     }
     if (range) {
       reportQuranLabRecited(range.surah, range.from, range.to);
     }
-    void finishQuranLabTake().catch(() => undefined);
     onReveal();
-    setNote('انتهى التسميع. الكلمات المعلّمة بالأحمر هي ما لم يطابق النص.');
+    setNote('انتهى التسميع. جارٍ تحليل الصوت…');
+    void analyze();
   }
 
   // Leaving the screen closes the take.
