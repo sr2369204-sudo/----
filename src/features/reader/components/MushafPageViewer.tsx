@@ -1003,6 +1003,15 @@ body.tasmi3-hidden-page .word.tasmi3-revealed {
   text-align: center;
   color: #f6e7b0;
 }
+#tasmi3-word-pop .tasmi3-pop-word.qcf {
+  font-family: "QcfTajweedPage";
+  font-palette: --QcfDark;
+  font-size: 40px;
+  line-height: 1.6;
+  direction: rtl;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
 #tasmi3-word-pop .tasmi3-pop-boxes {
   display: flex;
   flex-direction: row;
@@ -1519,7 +1528,7 @@ function howMuchWasHeard(heardCount, expectedCount) {
  * reported as what was heard, never as why. Returns false when the detail is
  * not usable, so the plain card shows instead.
  */
-function fillTasmi3Detail(pop, expected, raw) {
+function fillTasmi3Detail(pop, expected, raw, glyphs) {
   let data = null;
   try {
     data = JSON.parse(raw);
@@ -1546,7 +1555,12 @@ function fillTasmi3Detail(pop, expected, raw) {
     pop.appendChild(wrap);
   };
   add("div", "tasmi3-pop-label", "الصواب");
-  add("div", "tasmi3-pop-word", expected);
+  // The word is drawn with the page's own font from the word button's own glyph
+  // code, exactly as the page draws it. The Uthmani text in a system font loses
+  // marks the system font has no glyph for (tofu), so it is only the fallback.
+  const glyphText = String(glyphs || "").trim();
+  const wordNode = add("div", "tasmi3-pop-word" + (glyphText ? " qcf" : ""), glyphText || expected);
+  if (glyphText) wordNode.setAttribute("aria-label", expected);
   add("div", "tasmi3-pop-label", "حروف المطابقة");
   boxes(data.e, () => "exp");
   add("div", "tasmi3-pop-label", "ما سمعه التطبيق");
@@ -1612,7 +1626,7 @@ function showTasmi3WordPop(element) {
   const expectedCount = Number(element.getAttribute("data-tasmi3-expected-count") || 0);
   pop.textContent = "";
   const detailRaw = element.getAttribute("data-tasmi3-detail");
-  if (detailRaw && fillTasmi3Detail(pop, expected, detailRaw)) {
+  if (detailRaw && fillTasmi3Detail(pop, expected, detailRaw, element.textContent || "")) {
     pop.hidden = false;
     return;
   }
