@@ -154,10 +154,48 @@ test('a correct recitation reaches every word and marks none', () => {
   assert.deepEqual(alignerMarks(aligner), []);
 });
 
-test('a missing letter inside a word marks that word only', () => {
+test('one differing sound in a word he said does not mark it', () => {
   const aligner = createAligner([BA, TA, BAR, SEEN, U, BAR]);
   feedAligner(aligner, [BA, SEEN]);
+  assert.deepEqual(alignerMarks(aligner), []);
+});
+
+test('two differing sounds in one word mark that word', () => {
+  const aligner = createAligner([BA, TA, SEEN, BAR, MEEM, U, BAR]);
+  feedAligner(aligner, [JEEM, JEEM, SEEN, MEEM]);
   assert.deepEqual(alignerMarks(aligner), [{ index: 0, kind: 'sub' }]);
+});
+
+test('a held consonant written twice is one sound and marks nothing', () => {
+  const sounds = heardPath(tokensOf([BA, A, BA, A, TA, I]), 6);
+  assert.deepEqual(sounds, [BA, TA]);
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR]);
+  feedAligner(aligner, sounds);
+  assert.deepEqual(alignerMarks(aligner), []);
+});
+
+test('a long vowel never decides a word', () => {
+  // The heard side carries the madd letter as a sound of its own.
+  const aligner = createAligner([BA, A, BAR, MEEM, 35, BAR, SEEN, U, BAR]);
+  feedAligner(aligner, [BA, MEEM, 29, SEEN]);
+  assert.deepEqual(alignerMarks(aligner), []);
+});
+
+test('the place re-anchors at an ayah boundary instead of marking ahead', () => {
+  // Ayah one ends with a stop the model hears as an extra sound before ayah two.
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR, SEEN, U, BAR], [2, 1]);
+  feedAligner(aligner, [BA, TA, JEEM, SEEN]);
+  assert.equal(aligner.reached, 3);
+  assert.deepEqual(alignerMarks(aligner), []);
+});
+
+test('a long stall is forced forward rather than marking the page', () => {
+  const units = [BA, A, BAR, TA, I, BAR, SEEN, U, BAR, MEEM, A, BAR];
+  const aligner = createAligner(units);
+  // Three sounds the text does not have, then the rest of the ayah as written.
+  feedAligner(aligner, [BA, TA, SEEN, MEEM]);
+  assert.deepEqual(alignerMarks(aligner), []);
+  assert.equal(aligner.reached, 4);
 });
 
 test('a skipped word is marked missing and the next word stays clean', () => {

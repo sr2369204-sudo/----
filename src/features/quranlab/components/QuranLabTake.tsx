@@ -10,7 +10,9 @@ import { useTheme } from '@/hooks/use-theme';
 
 import {
   alignerMarks,
+  alignerProgress,
   createAligner,
+  expectedWords,
   feedAligner,
   heardPath,
   liveReviews,
@@ -140,6 +142,7 @@ export function QuranLabTake({
 
   // The expected units of the whole scope, and the aligner built from them.
   const refUnitsRef = useRef<number[] | null>(null);
+  const refCountsRef = useRef<number[] | null>(null);
   const alignerRef = useRef<Aligner | null>(null);
   const tokensRef = useRef<LiveToken[] | null>(null);
   const settledRef = useRef(0);
@@ -181,6 +184,7 @@ export function QuranLabTake({
     const gen = refGenRef.current;
     const load = async () => {
       const all: number[] = [];
+      const counts: number[] = [];
       for (let ayah = from; ayah <= to; ayah += 1) {
         const units = await quranLabReferenceUnits(surah, ayah);
         if (gen !== refGenRef.current) {
@@ -192,12 +196,14 @@ export function QuranLabTake({
         // The reference carries the word boundary between words, so the words
         // of the scope come from it and never from the heard stream.
         all.push(...units);
+        counts.push(expectedWords(units).length);
       }
       if (gen !== refGenRef.current) {
         return;
       }
       refUnitsRef.current = all;
-      alignerRef.current = createAligner(all);
+      refCountsRef.current = counts;
+      alignerRef.current = createAligner(all, counts);
       setRefReady(alignerRef.current !== null);
     };
     void load().catch(() => undefined);
@@ -224,7 +230,7 @@ export function QuranLabTake({
           slice.ayahNumber,
           // Every word he has passed gets a verdict: green where it matched,
           // red where it did not.
-          liveReviews(final ? slice.count : heardHere, local),
+          liveReviews(final ? Math.max(heardHere, 0) : heardHere, local),
         );
       }
     }
@@ -292,8 +298,9 @@ export function QuranLabTake({
       }
       heardWordsRef.current = reached;
       setHeardCount(reached);
-      // The page follows the sound whether or not the reference has arrived.
-      onProgressRef.current?.(Math.min(reached, wordCount));
+      // The page follows the sound, and follows it as far as any word of it was
+      // clearly heard, so a place that is briefly out of step never freezes it.
+      onProgressRef.current?.(Math.min(alignerProgress(aligner), wordCount));
       publish(alignerMarks(aligner), false, reached);
     });
     const offEvents = observeQuranLabEvents((event) => {
@@ -343,7 +350,7 @@ export function QuranLabTake({
     setSoundCount(0);
     const units = refUnitsRef.current;
     if (units) {
-      alignerRef.current = createAligner(units);
+      alignerRef.current = createAligner(units, refCountsRef.current ?? undefined);
       setRefReady(alignerRef.current !== null);
     } else {
       alignerRef.current = null;
@@ -482,6 +489,10 @@ export function QuranLabTake({
           </Text>
           <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
             اقرأ الصفحة كاملة كما تحب؛ الأخضر كلمة صحيحة، والأحمر كلمة مختلفة أو لم تُسمع.
+          </Text>
+          <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
+            ثبّت النموذج {toArabicNumberString(settledCount)} صوتًا، منها{' '}
+            {toArabicNumberString(soundCount)} حرفًا.
           </Text>
           {markedCount > 0 && (
             <Text style={[styles.liveLabel, { color: '#C62828' }]}>
