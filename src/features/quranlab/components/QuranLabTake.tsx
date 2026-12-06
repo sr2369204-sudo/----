@@ -28,6 +28,7 @@ import {
   quranLabCalibration,
   quranLabReferenceUnits,
   reportQuranLabRecited,
+  prefetchQuranLabModel,
   startQuranLabTake,
   type QuranLabTakeResult,
 } from '../services/quranlab-native';
@@ -90,6 +91,8 @@ function classLabel(siteClass: string): string {
 
 /** An analysis step that never settles must not leave the screen loading forever. */
 const ANALYSIS_TIMEOUT_MS = 20000;
+/** How long a take may take to open before the screen stops waiting. */
+const START_TIMEOUT_MS = 20000;
 
 /**
  * The silence that has to hold after the SDK reports the reader stopped before
@@ -139,6 +142,9 @@ export function QuranLabTake({
   const [currentAyah, setCurrentAyah] = useState(0);
   const [heardWords, setHeardWords] = useState(0);
   const [analysisCount, setAnalysisCount] = useState(0);
+  // How much of the model has been downloaded, so the wait before a take has a
+  // number on it instead of a still label.
+  const [modelPct, setModelPct] = useState<number | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
   const runningRef = useRef(false);
@@ -306,6 +312,21 @@ export function QuranLabTake({
     };
   }, [clearGrace, scheduleAyahEnd]);
 
+  // Get the model ready as soon as this screen opens: the first start must not
+  // wait for a 55 MB download it could have done while he was reading.
+  useEffect(() => {
+    let live = true;
+    void prefetchQuranLabModel((done, total) => {
+      if (!live || !Number.isFinite(done) || !Number.isFinite(total) || total <= 0) {
+        return;
+      }
+      setModelPct(Math.min(100, Math.round((done / total) * 100)));
+    }).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+
   // Leaving the screen drops any analysis still waiting and closes the gate.
   useEffect(() => {
     const gate = gateRef.current;
@@ -422,9 +443,15 @@ export function QuranLabTake({
     heardWordsRef.current = 0;
     setHeardWords(0);
     const sessionId = gateRef.current.begin();
-    const started = await startQuranLabTake();
+    // A start that never answers (model still downloading, no network) must not
+    // leave the screen on «جارٍ تجهيز الاستماع» for ever.
+    const started = await withTimeout(startQuranLabTake(), START_TIMEOUT_MS);
     if (runId !== runIdRef.current || !runningRef.current) {
       return;
+    }
+    if (started === null) {
+      // It timed out: the take may still be opening on the native side.
+      cancelQuranLabTake();
     }
     if (!started) {
       gateRef.current.close();
@@ -639,7 +666,9 @@ export function QuranLabTake({
   const phaseLabel = busy
     ? 'جارٍ تجهيز التسميع…'
     : phase === 'starting'
-      ? 'جارٍ تجهيز الاستماع…'
+      ? modelPct !== null && modelPct < 100
+        ? `جارٍ تنزيل النموذج ${toArabicNumberString(modelPct)}٪…`
+        : 'جارٍ تجهيز الاستماع…'
       : phase === 'listening'
       ? current
         ? `جارٍ الاستماع للآية ${toArabicNumberString(current.number)}…`
