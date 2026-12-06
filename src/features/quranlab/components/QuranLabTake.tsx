@@ -18,6 +18,7 @@ import {
   lettersOfUnits,
   mapWords,
   heardPath,
+  wordLetters,
   heardWords,
   wordReviewsFor,
   type Aligner,
@@ -363,7 +364,7 @@ export function QuranLabTake({
       return;
     }
     const map = pageMapRef.current;
-    const perAyah = new Map<number, { index: number; flagged: boolean; reasons: string[] }[]>();
+    const perAyah = new Map<number, QuranLabWordReview[]>();
     let flagged = 0;
     for (let word = 0; word < aligner.reached; word += 1) {
       if (!isWordJudged(aligner, word)) continue;
@@ -374,12 +375,15 @@ export function QuranLabTake({
       const wrong = isWordWrong(aligner, word);
       if (wrong) flagged += 1;
       const list = perAyah.get(slice.ayahNumber) ?? [];
+      const letters = wrong ? wordLetters(aligner, word) : null;
       list.push({
         index: pageWord - slice.start,
         flagged: wrong,
         reasons: wrong
           ? [aligner.hits[word] === 0 ? 'لم تُسمع هذه الكلمة' : 'كلمة مختلفة عمّا هو متوقع']
           : [],
+        expected: letters?.expected,
+        heard: letters?.heard,
       });
       perAyah.set(slice.ayahNumber, list);
     }

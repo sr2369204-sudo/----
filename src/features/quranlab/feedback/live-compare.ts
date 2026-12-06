@@ -298,6 +298,8 @@ export type Aligner = {
   diff: number[];
   /** How many heard sounds were spent on each word, matched or not. */
   consumed: number[];
+  /** The sounds he actually said for each word, in the order they came. */
+  heardOf: number[][];
   /** How many of a word's sounds were given up when the place was doubted. */
   doubted: number[];
   /** The `path` index each ayah of the scope starts at. */
@@ -368,6 +370,7 @@ export function createAligner(units: number[], ayahWordCounts?: number[]): Align
     hits: new Array(words.length).fill(0),
     diff: new Array(words.length).fill(0),
     consumed: new Array(words.length).fill(0),
+    heardOf: words.map(() => []),
     doubted: new Array(words.length).fill(0),
     boundaries,
     ei: 0,
@@ -384,6 +387,7 @@ export function resetAligner(aligner: Aligner): void {
   aligner.hits.fill(0);
   aligner.diff.fill(0);
   aligner.consumed.fill(0);
+  for (const list of aligner.heardOf) list.length = 0;
   aligner.doubted.fill(0);
   aligner.ei = 0;
   aligner.reached = 0;
@@ -483,6 +487,7 @@ export function feedAligner(
     if (path[aligner.ei] === sound || taaMarbuta(aligner, aligner.ei, sound)) {
       note(aligner.word[aligner.ei], true);
       aligner.consumed[aligner.word[aligner.ei]] += 1;
+      aligner.heardOf[aligner.word[aligner.ei]].push(sound);
       aligner.ei += 1;
       i += 1;
       continue;
@@ -553,6 +558,7 @@ export function feedAligner(
     // A different sound where the text has this one.
     note(aligner.word[aligner.ei], false);
     aligner.consumed[aligner.word[aligner.ei]] += 1;
+    aligner.heardOf[aligner.word[aligner.ei]].push(sound);
     aligner.ei += 1;
     i += 1;
     aligner.reached = reachedAt(aligner, aligner.ei);
@@ -724,6 +730,22 @@ function reachedAt(aligner: Aligner, ei: number): number {
   let reached = 0;
   while (reached < aligner.wordEnd.length && aligner.wordEnd[reached] <= ei) reached += 1;
   return reached;
+}
+
+/**
+ * One word of the scope in letters: the reference's own sounds for it, and the
+ * sounds he said for it, so a word he needs to look at can be shown beside what
+ * the model heard him say.
+ */
+export function wordLetters(aligner: Aligner, word: number): { expected: string; heard: string } {
+  const end = aligner.wordEnd[word] ?? 0;
+  const start = word > 0 ? (aligner.wordEnd[word - 1] ?? 0) : 0;
+  const letters = (ids: number[]): string =>
+    ids.map((id) => TOKEN_LETTERS[id] ?? '').join('');
+  return {
+    expected: letters(aligner.path.slice(start, end)),
+    heard: letters(aligner.heardOf[word] ?? []),
+  };
 }
 
 /** How many of the next sounds line up from a place in the path. */

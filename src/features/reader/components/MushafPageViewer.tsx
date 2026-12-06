@@ -936,6 +936,41 @@ body.tasmi3-hidden-page .word.tasmi3-revealed {
   background: rgba(198, 40, 40, 0.18);
   box-shadow: inset 0 -2px 0 #c62828;
 }
+#tasmi3-word-pop {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #0f2f24, #0b231a);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+}
+#tasmi3-word-pop[hidden] { display: none; }
+#tasmi3-word-pop .tasmi3-pop-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+}
+#tasmi3-word-pop .tasmi3-pop-label { color: #9fbfae; }
+#tasmi3-word-pop .tasmi3-pop-value { color: #f1ecdd; font-weight: 700; }
+#tasmi3-word-pop .tasmi3-pop-row.heard .tasmi3-pop-value { color: #e8c9a8; }
+#tasmi3-word-pop .tasmi3-pop-close {
+  align-self: flex-start;
+  padding: 6px 14px;
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  border-radius: 10px;
+  background: transparent;
+  color: #e4d3a1;
+  font-size: 13px;
+}
 /* The ayah selection is drawn as an overlay box, never as a class on the
    words themselves: the frame then reads as one continuous rectangle around a
    whole ayah (or a run of ayahs) instead of a per-word highlight. */
@@ -1292,7 +1327,10 @@ function setTasmi3Reveal(reveals) {
       element.removeAttribute("data-tasmi3-original-label");
     }
     element.removeAttribute("title");
+    element.removeAttribute("data-tasmi3-expected");
+    element.removeAttribute("data-tasmi3-heard");
   });
+  hideTasmi3WordPop();
   if (!tasmi3Reveal) return;
   for (const reveal of tasmi3Reveal) {
     if (!reveal || typeof reveal.ayahId !== "string") continue;
@@ -1320,6 +1358,14 @@ function setTasmi3Reveal(reveals) {
       const originalLabel = element.getAttribute("aria-label") || "";
       element.setAttribute("data-tasmi3-original-label", originalLabel);
       element.setAttribute("title", status);
+      if (review.flagged) {
+        if (typeof review.expected === "string") {
+          element.setAttribute("data-tasmi3-expected", review.expected);
+        }
+        if (typeof review.heard === "string") {
+          element.setAttribute("data-tasmi3-heard", review.heard);
+        }
+      }
       element.setAttribute(
         "aria-label",
         originalLabel + "، " + status,
@@ -1328,6 +1374,60 @@ function setTasmi3Reveal(reveals) {
   }
 }
 window.setTasmi3Reveal = setTasmi3Reveal;
+
+/**
+ * The word he tapped, beside what the model heard him say for it.
+ *
+ * A red word is the one thing a take asks him to look at, so the card answers
+ * the only two questions it can: which word it is, and what reached the model in
+ * its place. It reads nothing but the attributes the take already set, and it
+ * writes them with textContent, never as markup.
+ */
+function hideTasmi3WordPop() {
+  const pop = document.getElementById("tasmi3-word-pop");
+  if (pop) pop.hidden = true;
+}
+
+function showTasmi3WordPop(element) {
+  let pop = document.getElementById("tasmi3-word-pop");
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "tasmi3-word-pop";
+    pop.setAttribute("role", "dialog");
+    document.body.appendChild(pop);
+  }
+  // The word itself is read from the page, so it is the mushaf's own text with
+  // its vowels; the model's letters are only used for what he said.
+  const expected =
+    (element.textContent || "").trim() || element.getAttribute("data-tasmi3-expected") || "";
+  const heard = element.getAttribute("data-tasmi3-heard") || "";
+  pop.textContent = "";
+  const row = (label, value, kind) => {
+    const line = document.createElement("div");
+    line.className = "tasmi3-pop-row " + kind;
+    const name = document.createElement("span");
+    name.className = "tasmi3-pop-label";
+    name.textContent = label;
+    const text = document.createElement("span");
+    text.className = "tasmi3-pop-value";
+    text.textContent = value;
+    line.appendChild(name);
+    line.appendChild(text);
+    pop.appendChild(line);
+  };
+  row("الكلمة", expected, "expected");
+  row("ما سمعه التطبيق", heard || "لم يسمع هذه الكلمة", "heard");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "tasmi3-pop-close";
+  close.textContent = "إغلاق";
+  close.addEventListener("click", (event) => {
+    event.stopPropagation();
+    hideTasmi3WordPop();
+  });
+  pop.appendChild(close);
+  pop.hidden = false;
+}
 
 /**
  * Applies saved highlights without touching the document markup.
@@ -1699,6 +1799,14 @@ document.addEventListener("click", (event) => {
     swallowClick = false;
     return;
   }
+  // A word the take flagged answers a tap with the word and what he said for
+  // it, and nothing else on the page moves.
+  const flaggedWord = event.target.closest(".word.tasmi3-flagged");
+  if (flaggedWord) {
+    showTasmi3WordPop(flaggedWord);
+    return;
+  }
+  hideTasmi3WordPop();
   // While the recitation runs the page is in focus mode: a tap never changes
   // the selection, so the only frame in view stays the one following the
   // reciter. The tap is still reported as a background tap, which the host uses
