@@ -194,6 +194,9 @@ export function liveReviews(
 /** The ikhfa nasal is read as a noon: a ghunna never marks a word. */
 const NASAL = 30;
 const NOON = 26;
+/** The taa and the haa: a word that ends in ة is read with either. */
+const TA = 4;
+const HA = 27;
 /** How far an expected sound may be skipped and still count as a missing one. */
 const MAX_DEL = 3;
 /** How many heard sounds may be extra and still be dropped silently. */
@@ -226,9 +229,24 @@ const REPEAT_MIN = 4;
 const REPEAT_BACK = 90;
 /** How many sounds must line up again for the repeat to be over. */
 const REPEAT_RESUME = 6;
+/** How few sounds can make a garbled repeat of the word before the place. */
+const GARBLE_MIN = 2;
+/** How many sounds a garbled repeat may run to. */
+const GARBLE_MAX = 4;
 
 function normalise(id: number): number {
   return id === NASAL ? NOON : id;
+}
+
+/**
+ * A word that ends in ة is read with a ت when he carries on and a ه when he
+ * stops. The text is written with the ه and the model settles either one, so
+ * both are the word he read and neither is a sound he got wrong.
+ */
+function taaMarbuta(aligner: Aligner, at: number, sound: number): boolean {
+  if (sound !== TA || aligner.path[at] !== HA) return false;
+  const word = aligner.word[at];
+  return word !== undefined && aligner.wordEnd[word] === at + 1;
 }
 
 /** A sound the comparison reads: a consonant of the model's vocabulary. */
@@ -462,7 +480,7 @@ export function feedAligner(
         continue;
       }
     }
-    if (path[aligner.ei] === sound) {
+    if (path[aligner.ei] === sound || taaMarbuta(aligner, aligner.ei, sound)) {
       note(aligner.word[aligner.ei], true);
       aligner.consumed[aligner.word[aligner.ei]] += 1;
       aligner.ei += 1;
@@ -517,6 +535,21 @@ export function feedAligner(
         continue;
       }
     }
+    // A repeat of the word he just finished that came out garbled. Repetition
+    // is normal in tasmi3, and a repeat that is not the word again is still not
+    // text: a short run right after a word has closed, lining up with nothing at
+    // the place, with his voice picking the place up sound for sound right after
+    // it. The run is dropped and the place does not move, so no word pays for
+    // it. It is kept tight: only right after a word, only a few sounds, never a
+    // run that carries the sound the place is waiting for, and only when the
+    // place resumes exactly for two sounds, so a word said wrong at its start
+    // and a word left out whole are still his to answer for.
+    const garble = garbleSpan(aligner, heard, i, heard.length, final);
+    if (garble > 0) {
+      i += garble;
+      continue;
+    }
+    if (garble < 0) break;
     // A different sound where the text has this one.
     note(aligner.word[aligner.ei], false);
     aligner.consumed[aligner.word[aligner.ei]] += 1;
@@ -629,6 +662,45 @@ function repeatPrefix(aligner: Aligner, heard: number[], from: number, end: numb
     if (k === span) return true;
   }
   return false;
+}
+
+/**
+ * How many sounds of a garbled repeat to drop here, or zero.
+ *
+ * The place has to be exactly at the end of a word, so the run sits right after
+ * the word it repeats and never inside a new word. The run must not carry the
+ * sound the place is waiting for, because that sound is the expected word being
+ * said, not a repeat of an old one. And the place has to resume on the next two
+ * sounds exactly, so a word left out whole cannot be hidden by this.
+ */
+function garbleSpan(
+  aligner: Aligner,
+  heard: number[],
+  from: number,
+  end: number,
+  final: boolean,
+): number {
+  const path = aligner.path;
+  const ei = aligner.ei;
+  if (aligner.reached < 1 || ei <= 0 || !aligner.wordEnd.includes(ei)) return 0;
+  const run: number[] = [];
+  for (let span = 1; span <= GARBLE_MAX; span += 1) {
+    if (from + span - 1 >= end) break;
+    // The sound the place is waiting for is the expected word being said, not a
+    // repeat of one he already read.
+    if (heard[from + span - 1] === path[ei]) return 0;
+    run.push(heard[from + span - 1]);
+    if (span < GARBLE_MIN) continue;
+    if (from + span >= end) return final ? 0 : -1;
+    if (heard[from + span] !== path[ei]) continue;
+    if (ei + 1 >= path.length) return 0;
+    if (from + span + 1 >= end) return final ? 0 : -1;
+    if (heard[from + span + 1] !== path[ei + 1]) continue;
+    return span;
+  }
+  // The run is still short enough to be a garbled repeat and there are not
+  // enough sounds yet to tell: the next chunk decides, and his sounds are kept.
+  return run.length > 0 && !final ? -1 : 0;
 }
 
 /**

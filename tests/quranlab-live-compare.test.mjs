@@ -421,3 +421,80 @@ test('a nasal the text has no consonant for does not shift the words after it', 
   assert.equal(isWordWrong(aligner, 1), false);
   assert.equal(isWordWrong(aligner, 2), false);
 });
+
+// -- A garbled repeat of the word he just read is not a fault
+
+const LAM = 24;
+const HA = 27;
+const FA = 21;
+const QAF = 22;
+
+/** A scope of four words, the shape a tasmi3 take is compared on. */
+function fourWords() {
+  const words = [
+    [BA, TA],
+    [SEEN, MEEM],
+    [NOON, JEEM],
+    [RA, LAM],
+  ];
+  const units = words.flatMap((word, index) => (index === 0 ? word : [BAR, ...word]));
+  return { words, units };
+}
+
+test('a short run of the wrong sounds right after a word, then the text again, is ignored', () => {
+  // He finishes a word, tries it again and it comes out garbled, then he goes on
+  // with the next word sound for sound.
+  const { words, units } = fourWords();
+  const garbled = [FA, QAF, JEEM];
+  const aligner = createAligner(units);
+  feedAligner(aligner, [...words[0], ...words[1], ...garbled, ...words[2], ...words[3]], 0, true);
+  assert.equal(aligner.reached, 4);
+  for (let w = 0; w < 4; w += 1) assert.equal(isWordWrong(aligner, w), false);
+});
+
+test('the same garbled run while the take is still coming does not move the place', () => {
+  const { words, units } = fourWords();
+  const heard = [...words[0], ...words[1], ...words[2]];
+  const aligner = createAligner(units);
+  for (let i = 1; i <= heard.length; i += 1) feedAligner(aligner, heard.slice(0, i), aligner.heard, false);
+  assert.equal(isWordWrong(aligner, 2), false);
+});
+
+test('a garbled run never hides a word left out whole', () => {
+  // The word at the place is not said at all: after the run his voice is on the
+  // word after it, so nothing picks the place up and the word stays his to
+  // answer for.
+  const words = [
+    [BA, TA],
+    [SEEN, MEEM],
+    [NOON, JEEM, SEEN],
+    [RA, LAM],
+  ];
+  const units = words.flatMap((word, index) => (index === 0 ? word : [BAR, ...word]));
+  const aligner = createAligner(units);
+  feedAligner(aligner, [...words[0], ...words[1], FA, QAF, ...words[3]], 0, true);
+  assert.equal(isWordWrong(aligner, 2), true);
+});
+
+test('a word said wrong in its middle is not forgiven', () => {
+  // The run is not right after a word: the place is inside the word being read,
+  // so nothing about it is a repeat.
+  const words = [
+    [BA, TA],
+    [SEEN, MEEM],
+    [NOON, JEEM, SEEN],
+    [RA, LAM],
+  ];
+  const units = words.flatMap((word, index) => (index === 0 ? word : [BAR, ...word]));
+  const aligner = createAligner(units);
+  feedAligner(aligner, [...words[0], ...words[1], NOON, FA, QAF, ...words[3]], 0, true);
+  assert.equal(isWordWrong(aligner, 2), true);
+});
+
+test('a word ending in a taa marbuta is the word with a haa or a taa', () => {
+  // رَحْمَةٌ: the model settles a ت when he carries on and a ه when he stops.
+  const aligner = createAligner([RA, HA, MEEM, HA, BAR, BA, TA, BAR]);
+  feedAligner(aligner, [RA, HA, MEEM, TA, BA, TA], 0, true);
+  assert.equal(aligner.hits[0], 4);
+  assert.equal(isWordWrong(aligner, 0), false);
+});
