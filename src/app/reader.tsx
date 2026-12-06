@@ -693,6 +693,32 @@ export default function ReaderScreen() {
     return reveals.length > 0 ? reveals : null;
   }, [quranLabAyahs, tasmi3Feedback, tasmi3Revealed, tasmi3Word]);
 
+  // The same verdicts as one flat line for the card: every word of the scope, in
+  // the order he reads them, passed or to look at or not reached yet.
+  const tasmi3WordStatus = useMemo(() => {
+    if (!quranLabAyahs) {
+      return null;
+    }
+    const states: ('ok' | 'wrong' | 'pending')[] = [];
+    const reached = tasmi3Revealed ? Number.MAX_SAFE_INTEGER : (tasmi3Word ?? 0);
+    let start = 0;
+    for (const ayah of quranLabAyahs.ayahs) {
+      const reviews = tasmi3Feedback[ayah.ayahNumber] ?? [];
+      for (let index = 0; index < ayah.words.length; index += 1) {
+        const review = reviews.find((entry) => entry.index === index);
+        if (review?.flagged) {
+          states.push('wrong');
+        } else if (start + index < reached) {
+          states.push('ok');
+        } else {
+          states.push('pending');
+        }
+      }
+      start += ayah.words.length;
+    }
+    return states;
+  }, [quranLabAyahs, tasmi3Feedback, tasmi3Word, tasmi3Revealed]);
+
   // The ayah the reciter is on right now. It drives the frame drawn around the
   // ayah on the page as well as the automatic page turn that keeps the reader
   // in step with the recitation.
@@ -2631,6 +2657,8 @@ export default function ReaderScreen() {
           ayahWords={quranLabAyahWords}
           ayahWordCounts={quranLabAyahWordCounts}
           onProgress={setTasmi3Word}
+          wordStatus={tasmi3WordStatus}
+          reachedWord={tasmi3Word}
           onAyahFeedback={(ayahNumber, reviews) => {
             setTasmi3Feedback((current) => ({ ...current, [ayahNumber]: reviews }));
           }}

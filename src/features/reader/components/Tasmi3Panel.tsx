@@ -35,11 +35,16 @@ import {
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
 import { QuranLabTake } from '@/features/quranlab/components/QuranLabTake';
+import { Tasmi3Card, type Tasmi3WordState } from '@/features/reader/components/Tasmi3Card';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import { cancelQuranLabTake, quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
+
+/** The two tones of a take: one to open it, one for a word to look at. */
+const START_TONE = require('../../../../assets/sounds/tasmi3-start.wav');
+const WRONG_TONE = require('../../../../assets/sounds/tasmi3-wrong.wav');
 /** Folder inside the document directory that keeps the reader's own recordings. */
 const RECORDINGS_DIRECTORY = 'recordings';
 /** The panel lists only the newest takes it can show without crowding. */
@@ -53,6 +58,10 @@ type Props = {
   /** Reports the word the reader has reached, so the page uncovers it live. */
   onProgress?: (word: number | null) => void;
   onAyahFeedback?: (ayahNumber: number, reviews: QuranLabWordReview[]) => void;
+  /** The words of the scope, in order: passed, to look at, or not reached. */
+  wordStatus?: Tasmi3WordState[] | null;
+  /** How many words the page has uncovered so far. */
+  reachedWord?: number | null;
   onHide: () => void;
   onReveal: () => void;
   onExit: () => void;
@@ -65,6 +74,8 @@ export function Tasmi3Panel({
   ayahWordCounts,
   onProgress,
   onAyahFeedback,
+  wordStatus,
+  reachedWord,
   onHide,
   onReveal,
   onExit,
@@ -91,6 +102,12 @@ export function Tasmi3Panel({
   // True while Quran Lab is listening, so the floating control shows the same
   // stop state as the panel's own button.
   const [takeRunning, setTakeRunning] = useState(false);
+  // The tones are his choice mid-take: a switch on the card silences both.
+  const [muted, setMuted] = useState(false);
+  const mutedRef = useRef(false);
+  const startTone = useAudioPlayer(START_TONE);
+  const wrongTone = useAudioPlayer(WRONG_TONE);
+  const wrongSeen = useRef(0);
   const stopTakeRef = useRef<(() => void) | null>(null);
   const [pan] = useState(() => new Animated.ValueXY());
   const panOffset = useRef({ x: 0, y: 0 });
@@ -298,13 +315,43 @@ export function Tasmi3Panel({
     onExit();
   }
 
+  /** One short tone, never louder than the voice he is reciting with. */
+  function playTone(player: typeof startTone): void {
+    if (mutedRef.current) return;
+    try {
+      void player.seekTo(0);
+      player.play();
+    } catch {
+      // A tone is a courtesy: it must never break a take.
+    }
+  }
+
   function handleTakeRunningChange(isRunning: boolean, stop?: () => void): void {
     setTakeRunning(isRunning);
     stopTakeRef.current = stop ?? null;
     if (isRunning) {
       setExpanded(false);
+      wrongSeen.current = 0;
+      playTone(startTone);
     }
   }
+
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  // A word that needs a look gets one soft, low tone; a word that stays flagged
+  // never repeats it.
+  useEffect(() => {
+    const flagged = (wordStatus ?? []).filter((state) => state === 'wrong').length;
+    if (flagged > wrongSeen.current) {
+      wrongSeen.current = flagged;
+      playTone(wrongTone);
+    } else if (flagged < wrongSeen.current) {
+      wrongSeen.current = flagged;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the tone players are stable.
+  }, [wordStatus]);
 
   if (!visible) {
     return null;
@@ -486,7 +533,19 @@ export function Tasmi3Panel({
           </Pressable>
           {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       </View>
-      {isListening ? (
+      {isListening && quranLabAvailable() ? (
+        <View style={{ width: Math.min(screenWidth - 36, 420) }}>
+          <Tasmi3Card
+            words={wordStatus ?? []}
+            reached={reachedWord ?? 0}
+            scopeLabel={describeScope(scope)}
+            muted={muted}
+            onToggleMute={() => setMuted((value) => !value)}
+            onStop={() => stopTakeRef.current?.()}
+            onExit={() => void exitTasmi3()}
+          />
+        </View>
+      ) : isListening ? (
         <View style={styles.liveControls}>
           <Pressable
             accessibilityRole="button"
