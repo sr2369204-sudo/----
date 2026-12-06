@@ -233,6 +233,19 @@ test('a word left out at the start is red when his sounds begin at the next word
   assert.equal(isWordWrong(aligner, 2), false);
 });
 
+test('a repeat of what he already read does not move the place', () => {
+  // He reads three words, goes back over them, then carries on. Repeating is
+  // normal in tasmi3: the repeat is not new text and must not push the place.
+  const aligner = createAligner([
+    BA, A, BAR, TA, I, BAR, SEEN, U, BAR,
+    MEEM, A, BAR, JEEM, I, BAR, RA, A, BAR, NOON, A, BAR, 7, A, BAR, 9, A, BAR,
+  ]);
+  const heard = [BA, TA, SEEN, BA, TA, SEEN, MEEM, JEEM, RA, NOON, 7, 9];
+  feedAligner(aligner, heard, 0, true);
+  assert.equal(aligner.reached, 9);
+  for (let w = 0; w < 9; w += 1) assert.equal(isWordWrong(aligner, w), false);
+});
+
 test('a word he left out is red even when its only sound opens the next word', () => {
   // وَٱلْفَتْحُ then وَرَأَيْتَ: the و that opens وَرَأَيْتَ was heard while the
   // place was still in وَٱلْفَتْحُ. That word has one sound of six, and the

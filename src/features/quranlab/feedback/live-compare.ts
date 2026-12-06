@@ -216,6 +216,14 @@ const SPAN = 16;
 const LOOK = 48;
 /** How much better it must line up before the place moves. */
 const GAIN = 2;
+/** How many sounds in a row make a run a repeat of what he already read. */
+const REPEAT_LEN = 8;
+/** How many sounds make a run a repeat when the take ends inside it. */
+const REPEAT_MIN = 4;
+/** How far back a repeat may be found, in sounds. */
+const REPEAT_BACK = 90;
+/** How many sounds must line up again for the repeat to be over. */
+const REPEAT_RESUME = 6;
 
 function normalise(id: number): number {
   return id === NASAL ? NOON : id;
@@ -414,6 +422,29 @@ export function feedAligner(
   };
   while (i < limit && aligner.ei < path.length) {
     const sound = heard[i];
+    // A repeat of what he already read. Repetition is normal in tasmi3: he goes
+    // back over the ayah he just finished and then carries on. Those sounds are
+    // not new text, so the place stays where it is, nothing already judged is
+    // judged again, and his voice is picked up again where it rejoins the place.
+    // Near the live edge there may not be enough sounds yet to tell a repeat
+    // from a mistake. When what we have so far is the beginning of a repeat, the
+    // decision waits for the next chunk instead of spending his sounds.
+    if (
+      path[aligner.ei] !== sound &&
+      !final &&
+      i + REPEAT_LEN > heard.length &&
+      repeatPrefix(aligner, heard, i, heard.length)
+    ) {
+      break;
+    }
+    if (path[aligner.ei] !== sound && repeatsPassed(aligner, heard, i, heard.length)) {
+      // The window is read from every sound the take has, not only the settled
+      // ones: a repeat is recognised from the sounds, and the held-back newest
+      // sound decides no word here.
+      const resume = resumeAt(aligner, heard, i, heard.length);
+      i = Math.min(resume > 0 ? resume : limit, limit);
+      continue;
+    }
     // An ayah boundary is where a stop at the end of the last ayah can leave
     // the sound a little ahead or behind: the place is nudged, never marked.
     if (aligner.boundaries.has(aligner.ei) && path[aligner.ei] !== sound) {
@@ -543,7 +574,66 @@ function placeStart(
   return { heard: from + bestSkip, path: bestPath };
 }
 
-/** How many words lie behind a place in the path. */
+/**
+ * Whether the sounds heard so far are the beginning of a repeat: every one of
+ * them matches a span behind the place. Two sounds are enough to hold a
+ * decision back, because the cost of waiting is a beat and the cost of being
+ * wrong is a word he read.
+ */
+/**
+ * Whether the coming sounds are a repeat of a span the place has already passed:
+ * a run, sound for sound, somewhere behind the place. A long exact run is what
+ * separates a repeat from a coincidence of letters.
+ */
+function repeatsPassed(aligner: Aligner, heard: number[], from: number, end: number): boolean {
+  const path = aligner.path;
+  const span = Math.min(REPEAT_LEN, end - from);
+  if (span < REPEAT_MIN || aligner.ei < REPEAT_MIN) return false;
+  const low = Math.max(0, aligner.ei - REPEAT_BACK);
+  for (let q = low; q < aligner.ei && q + span <= path.length; q += 1) {
+    let k = 0;
+    while (k < span && path[q + k] === heard[from + k]) k += 1;
+    if (k === span) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether the sounds heard so far are the beginning of a repeat: every one of
+ * them matches a span behind the place. Two sounds are enough to hold a
+ * decision back, because the cost of waiting is a beat and the cost of being
+ * wrong is a word he read.
+ */
+function repeatPrefix(aligner: Aligner, heard: number[], from: number, end: number): boolean {
+  const path = aligner.path;
+  const span = end - from;
+  if (span < 2 || aligner.ei < REPEAT_MIN) return false;
+  const low = Math.max(0, aligner.ei - REPEAT_BACK);
+  for (let q = low; q < aligner.ei && q + span <= path.length; q += 1) {
+    let k = 0;
+    while (k < span && path[q + k] === heard[from + k]) k += 1;
+    if (k === span) return true;
+  }
+  return false;
+}
+
+/**
+ * Where the repeat ends: the first sound from which what he says lines up with
+ * the place again. Returns -1 when the repeat runs past the sounds we have, so
+ * the next chunk can look again.
+ */
+function resumeAt(aligner: Aligner, heard: number[], from: number, end: number): number {
+  const path = aligner.path;
+  for (let j = from + 1; j < end; j += 1) {
+    const span = Math.min(REPEAT_RESUME, end - j, path.length - aligner.ei);
+    if (span < REPEAT_RESUME) break;
+    let k = 0;
+    while (k < span && path[aligner.ei + k] === heard[j + k]) k += 1;
+    if (k === span) return j;
+  }
+  return -1;
+}
+
 function reachedAt(aligner: Aligner, ei: number): number {
   let reached = 0;
   while (reached < aligner.wordEnd.length && aligner.wordEnd[reached] <= ei) reached += 1;

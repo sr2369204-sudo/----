@@ -186,13 +186,17 @@ export function QuranLabTake({
     if (!ayahWordCounts || ayahWordCounts.length === 0) {
       return null;
     }
+    // The ayah number of a slice is the ayah it is on the page, not its place in
+    // the scope: a scope that opens at 41:30 is ayat 30 to 34, and a review
+    // filed under 1 never reaches the page.
+    const first = range?.from ?? 1;
     let start = 0;
     return ayahWordCounts.map((count, index) => {
-      const slice = { ayahNumber: index + 1, start, count };
+      const slice = { ayahNumber: first + index, start, count };
       start += count;
       return slice;
     });
-  }, [ayahWordCounts]);
+  }, [ayahWordCounts, range]);
 
   // The expected units of the whole scope, and the aligner built from them.
   const refUnitsRef = useRef<number[] | null>(null);
