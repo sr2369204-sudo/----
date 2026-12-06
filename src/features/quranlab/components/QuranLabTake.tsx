@@ -18,6 +18,7 @@ import {
   lettersOfUnits,
   mapWords,
   heardPath,
+  heardWords,
   wordReviewsFor,
   type Aligner,
   type LiveToken,
@@ -85,6 +86,40 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /**
+ * One compact readout of a take, small enough to read in a screenshot and to
+ * copy by hand: the page's word list and the reference's, the word boundaries
+ * the model sent, and where every verdict landed. It carries no audio and it
+ * leaves the device only when the reader copies it.
+ */
+function diagnosticLines(input: {
+  pageCounts: number[] | null;
+  refCounts: number[] | null;
+  map: number[] | null;
+  heard: number[][];
+  expected: string[] | null;
+  pageLetters: string[] | null;
+  judged: { index: number; page: number; wrong: boolean }[];
+  settled: number;
+  tokens: number;
+}): string {
+  const sum = (values: number[] | null): number =>
+    values ? values.reduce((total, value) => total + value, 0) : 0;
+  const list = (values: number[] | null): string =>
+    values && values.length > 0 ? values.join(',') : '?';
+  const shifted = input.map ? input.map.some((value, index) => value !== index) : false;
+  const lines = [
+    `p${sum(input.pageCounts)}[${list(input.pageCounts)}] r${sum(input.refCounts)}[${list(input.refCounts)}] m${shifted ? (input.map?.join(',') ?? '?') : '='}`,
+    `h${input.heard.length}:${input.heard.map((word) => lettersOfUnits(word)).join('|')}`,
+    `v:${input.judged.map((word) => `${word.index}${word.wrong ? '-' : '+'}${word.page}`).join(' ')}`,
+    `n:${input.settled}/${input.tokens}`,
+  ];
+  if (input.expected && input.pageLetters) {
+    lines.push(`rL:${input.expected.join('|')}`, `pL:${input.pageLetters.join('|')}`);
+  }
+  return lines.join('\n');
+}
+
+/**
  * One continuous take for the whole scope.
  *
  * There are no ayah steps and no silences: he presses start, recites the page in
@@ -113,6 +148,7 @@ export function QuranLabTake({
   const [heardText, setHeardText] = useState('');
   const [note, setNote] = useState<string | null>(null);
   const [modelPct, setModelPct] = useState<number | null>(null);
+  const [diag, setDiag] = useState('');
 
   const phaseRef = useRef<Phase>('idle');
   const gateRef = useRef(createSessionGate());
@@ -341,6 +377,35 @@ export function QuranLabTake({
         stallRef.current += 1;
       }
       publish(aligner);
+      // The diagnostic readout: what the two word lists are, where the model
+      // put its word boundaries, and where each verdict landed. Nothing here
+      // leaves the phone by itself.
+      const heardWordList = heardWords(tokens, settledRef.current, false) ?? [];
+      const pageMap = pageMapRef.current;
+      const judged: { index: number; page: number; wrong: boolean }[] = [];
+      for (let word = 0; word < aligner.reached; word += 1) {
+        if (!isWordJudged(aligner, word)) continue;
+        judged.push({
+          index: word,
+          page: pageMap && word < pageMap.length ? pageMap[word] : word,
+          wrong: isWordWrong(aligner, word),
+        });
+      }
+      const firstRef = refAyahsRef.current?.[0] ?? null;
+      const firstPageCount = ayahWordCounts?.[0] ?? 0;
+      setDiag(
+        diagnosticLines({
+          pageCounts: ayahWordCounts ?? null,
+          refCounts: refCountsRef.current,
+          map: pageMap,
+          heard: heardWordList,
+          expected: firstRef ? expectedWords(firstRef).map(lettersOfUnits) : null,
+          pageLetters: ayahWords ? ayahWords.slice(0, firstPageCount).map(lettersOfText) : null,
+          judged,
+          settled: settledRef.current,
+          tokens: tokens.length,
+        }),
+      );
       // A word appears only once the place has passed it, and the page is only
       // ever asked to move forward. If the place has not moved for a while the
       // page still moves on by one word, so a take can never leave it blank.
@@ -393,6 +458,7 @@ export function QuranLabTake({
     }
     setBusy(true);
     setNote(null);
+    setDiag('');
     runIdRef.current += 1;
     const runId = runIdRef.current;
     heardWordsRef.current = 0;
@@ -572,6 +638,17 @@ export function QuranLabTake({
         </View>
       )}
 
+      {diag !== '' && (
+        <View style={[styles.diagBox, { borderColor: colors.border }]}>
+          <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
+            تشخيص التسميع، انسخه وأرسله كما هو:
+          </Text>
+          <Text selectable style={[styles.diag, { color: colors.textSecondary }]}>
+            {diag}
+          </Text>
+        </View>
+      )}
+
       {note && (
         <Text accessibilityRole="alert" style={[styles.note, { color: colors.textSecondary }]}>
           {note}
@@ -602,6 +679,8 @@ const styles = StyleSheet.create({
   },
   heardInner: { paddingVertical: 6 },
   heardText: { fontSize: 13, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' },
+  diagBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, padding: 8, gap: 4 },
+  diag: { fontSize: 11, lineHeight: 16, textAlign: 'left', writingDirection: 'ltr' },
   note: { fontSize: 12, lineHeight: 20, textAlign: 'center' },
   disclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'center' },
 });
