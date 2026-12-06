@@ -251,7 +251,22 @@ function taaMarbuta(aligner: Aligner, at: number, sound: number): boolean {
 
 /** A sound the comparison reads: a consonant of the model's vocabulary. */
 export function isSoundUnit(id: number): boolean {
-  return Number.isInteger(id) && id >= CONS_LO && id <= NASAL;
+  return Number.isInteger(id) && ((id >= CONS_LO && id <= NASAL) || isLongVowel(id));
+}
+
+/** The long vowels the model writes: 34 aa (alef), 35 ii (yaa), 36 uu (waw). A long vowel is pronounced, so it is a sound of the word. */
+const LONG_VOWEL_LO = 34;
+const LONG_VOWEL_HI = 36;
+function isLongVowel(id: number): boolean {
+  return Number.isInteger(id) && id >= LONG_VOWEL_LO && id <= LONG_VOWEL_HI;
+}
+
+/** How a sound is written on the card: a long vowel is shown as its letter. */
+function cardLetter(id: number): string {
+  if (id === 34) return '\u0627';
+  if (id === 35) return '\u064A';
+  if (id === 36) return '\u0648';
+  return TOKEN_LETTERS[id] ?? '';
 }
 
 /** A held consonant is one sound, however many times the model writes it. */
@@ -771,17 +786,16 @@ export function wordLetters(aligner: Aligner, word: number): {
 } {
   const end = aligner.wordEnd[word] ?? 0;
   const start = word > 0 ? (aligner.wordEnd[word - 1] ?? 0) : 0;
-  const letters = (ids: number[]): string =>
-    ids.map((id) => TOKEN_LETTERS[id] ?? '').join('');
+  const letters = (ids: number[]): string => ids.map((id) => cardLetter(id)).join('');
   const expectedIds = aligner.path.slice(start, end);
   const heardIds = aligner.heardOf[word] ?? [];
   const matched = matchedLetters(aligner, word);
   const detail = JSON.stringify({
-    e: expectedIds.map((id) => TOKEN_LETTERS[id] ?? ''),
+    e: expectedIds.map((id) => cardLetter(id)),
     h: (aligner.seq[word] ?? []).map(([sound, kind, want]) => [
-      TOKEN_LETTERS[sound] ?? '',
+      cardLetter(sound),
       kind,
-      TOKEN_LETTERS[want] ?? '',
+      cardLetter(want),
     ]),
     m: matched,
     n: expectedIds.length,
@@ -1014,7 +1028,7 @@ export function lettersOfText(text: string): string {
 export function lettersOfUnits(units: number[]): string {
   let out = '';
   for (const u of units) {
-    if (!isSoundUnit(u)) continue;
+    if (!isSoundUnit(u) || isLongVowel(u)) continue;
     out += TOKEN_LETTERS[normalise(u)] ?? '';
   }
   return out;

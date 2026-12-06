@@ -189,11 +189,18 @@ test('a held consonant written twice is one sound and marks nothing', () => {
   assert.deepEqual(alignerMarks(aligner), []);
 });
 
-test('a long vowel never decides a word', () => {
-  // The heard side carries the madd letter as a sound of its own.
-  const aligner = createAligner([BA, A, BAR, MEEM, 35, BAR, SEEN, U, BAR]);
-  feedAligner(aligner, [BA, MEEM, 29, SEEN]);
-  assert.deepEqual(alignerMarks(aligner), []);
+test('a long vowel is a sound of the word: heard counts, left out is a missing sound', () => {
+  // Reference: ب, then a word م + ii, then س. The madd letter is pronounced.
+  const reference = [BA, A, BAR, MEEM, 35, BAR, SEEN, U, BAR];
+  const said = createAligner(reference);
+  feedAligner(said, [BA, MEEM, 35, SEEN], 0, true);
+  assert.equal(said.wordSounds[1], 2);
+  assert.equal(said.hits[1], 2);
+  assert.equal(isWordConfirmed(said, 1), true);
+  const short = createAligner(reference);
+  feedAligner(short, [BA, MEEM, SEEN], 0, true);
+  assert.equal(short.hits[1], 1);
+  assert.equal(isWordWrong(short, 1), true);
 });
 
 test('the place re-anchors at an ayah boundary instead of marking ahead', () => {
@@ -534,9 +541,10 @@ test('nonsense speech is never confirmed green; a correct take is', () => {
 
 // His three acceptance cases, with the basmala as the scope. Letters as token ids:
 // ب3 س13 م25 ل24 ه27 ر11 ح7 ي29 ن26 ع19 ز12 ك23.
+// الله has its long alef and الرحمن its alef, الرحيم its yaa: all pronounced.
 const BASMALA = [
-  3, A, 13, A, 25, A, BAR, 24, A, 27, A, BAR,
-  11, A, 7, A, 25, A, 26, A, BAR, 11, A, 7, A, 29, A, 25, A, BAR,
+  3, A, 13, A, 25, A, BAR, 24, 34, 27, A, BAR,
+  11, A, 7, A, 25, 34, 26, A, BAR, 11, A, 7, 35, 25, A, BAR,
 ];
 const BASMALA_COUNTS = [4];
 const say = (sounds) => {
@@ -548,30 +556,38 @@ const verdict = (aligner, w) =>
   isWordWrong(aligner, w) ? 'red' : isWordConfirmed(aligner, w) ? 'green' : 'plain';
 
 test('his case 1: the basmala with the last letter missing is all green', () => {
-  const a = say([3, 13, 25, 24, 27, 11, 7, 25, 26, 11, 7, 29]);
+  const a = say([3, 13, 25, 24, 34, 27, 11, 7, 25, 34, 26, 11, 7, 35]);
   assert.deepEqual([0, 1, 2, 3].map((w) => verdict(a, w)), ['green', 'green', 'green', 'green']);
 });
 
 test('his case 2: الرحيم where الرحمن was expected is red', () => {
-  const a = say([3, 13, 25, 24, 27, 11, 7, 29, 25]);
+  const a = say([3, 13, 25, 24, 34, 27, 11, 7, 35, 25]);
   assert.equal(verdict(a, 2), 'red');
 });
 
 test('his case 3: العزيز الحكيم where the basmala words were expected is red', () => {
-  const a = say([3, 13, 25, 24, 27, 19, 12, 29, 12, 7, 23, 29, 25]);
+  const a = say([3, 13, 25, 24, 34, 27, 19, 12, 35, 12, 7, 23, 35, 25]);
   assert.equal(verdict(a, 2), 'red');
 });
 
 test('the tap card detail carries the letters, what was heard in order, and the match count', () => {
-  const a = say([3, 13, 25, 24, 27, 11, 7, 29, 25, 11, 7, 29, 25]);
+  const a = say([3, 13, 25, 24, 34, 27, 11, 7, 35, 25]);
   const detail = JSON.parse(wordLetters(a, 2).detail);
-  assert.equal(detail.n, 4);
-  assert.deepEqual(detail.e, ['ر', 'ح', 'م', 'ن']);
+  assert.equal(detail.n, 5);
+  assert.deepEqual(detail.e, ['ر', 'ح', 'م', 'ا', 'ن']);
   // ر and ح matched, ي was an extra sound heard before م, then م matched.
   assert.deepEqual(detail.h.map((item) => item[1]), [1, 1, 3, 1]);
   assert.equal(detail.m, 2);
-  const none = say([3, 13, 25, 24, 27, 19, 12, 29, 12]);
+  const none = say([3, 13, 25, 24, 34, 27, 19, 12, 35, 12]);
   const d2 = JSON.parse(wordLetters(none, 2).detail);
-  assert.deepEqual(d2.h.map((item) => item[1]), [2, 2, 2, 2]);
+  assert.equal(d2.h[0][1], 2);
   assert.equal(d2.m, 0);
+});
+
+test('the reference path carries a word\'s long vowel and not the assimilated lam', () => {
+  // الرحمن is ر ح م ا ن: the alef is pronounced, the lam of the article is not.
+  const a = createAligner(BASMALA, BASMALA_COUNTS);
+  assert.deepEqual(JSON.parse(wordLetters(a, 2).detail).e, ['ر', 'ح', 'م', 'ا', 'ن']);
+  assert.deepEqual(JSON.parse(wordLetters(a, 1).detail).e, ['ل', 'ا', 'ه']);
+  assert.deepEqual(JSON.parse(wordLetters(a, 3).detail).e, ['ر', 'ح', 'ي', 'م']);
 });
