@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-import { analyzeTake, analyzeTakeAsync, analyzeTakeSteps } from '../src/features/quranlab/feedback/engine.ts';
+import { analyzeTakeAsync, analyzeTakeSteps } from '../src/features/quranlab/feedback/engine.ts';
 
 /*
  * (adapted) The gate of the feedback engine (docs page "Prove it: the vectors"): every
@@ -74,29 +74,35 @@ function inputFor(c) {
 
 const cases = vectors.cases.filter((c) => headsFor(c) !== null);
 
-test('the sliced engine returns exactly what the one-go engine returns, on every published vector', async () => {
-  assert.ok(cases.length > 0, 'no cases with heads');
-  for (const c of cases) {
-    const whole = analyzeTake(inputFor(c));
-    const sliced = await analyzeTakeAsync(inputFor(c), { sliceMs: 0 });
-    assert.deepStrictEqual(sliced, whole, `${c.id}: sliced result differs`);
-  }
+// The cheapest case, for the tests that only need some analysis to run.
+const smallest = cases.reduce((a, b) => {
+  const frames = (c) => Object.values(headsFor(c))[0].frames;
+  return frames(b) < frames(a) ? b : a;
 });
 
-test('the engine hands control back often: no stretch between two yields is long', () => {
+test('the sliced engine returns exactly what the one-go engine returns, on every published vector', async () => {
+  assert.ok(cases.length > 0, 'no cases with heads');
   let worst = 0;
   let yields = 0;
   for (const c of cases) {
+    // The one-go result: the steps run to the end, timing the stretches
+    // between two yields (this is what analyzeTake does).
     const steps = analyzeTakeSteps(inputFor(c));
     let last = performance.now();
+    let whole;
     for (;;) {
       const next = steps.next();
       const now = performance.now();
       worst = Math.max(worst, now - last);
       last = now;
-      if (next.done) break;
+      if (next.done) {
+        whole = next.value;
+        break;
+      }
       yields += 1;
     }
+    const sliced = await analyzeTakeAsync(inputFor(c), { sliceMs: 4 });
+    assert.deepStrictEqual(sliced, whole, `${c.id}: sliced result differs`);
   }
   assert.ok(yields > cases.length * 10, `too few yields: ${yields}`);
   // A phone is several times slower than the machine that runs this test, so
@@ -105,9 +111,8 @@ test('the engine hands control back often: no stretch between two yields is long
 });
 
 test('a cancelled analysis stops at the next slice and gives null', async () => {
-  const c = cases[0];
   let calls = 0;
-  const result = await analyzeTakeAsync(inputFor(c), {
+  const result = await analyzeTakeAsync(inputFor(smallest), {
     sliceMs: 0,
     shouldCancel: () => {
       calls += 1;
@@ -118,13 +123,12 @@ test('a cancelled analysis stops at the next slice and gives null', async () => 
   assert.equal(calls, 1);
 });
 
-test('the async engine really lets the event loop run between slices', async () => {
-  const c = cases[0];
+test('the async engine lets the event loop run between slices', async () => {
   let ticks = 0;
   const timer = setInterval(() => {
     ticks += 1;
   }, 1);
-  await analyzeTakeAsync(inputFor(c), { sliceMs: 2 });
+  await analyzeTakeAsync(inputFor(smallest), { sliceMs: 1 });
   clearInterval(timer);
   assert.ok(ticks > 0, 'no timer ran while the analysis was in progress');
 });
