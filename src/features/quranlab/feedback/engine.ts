@@ -165,12 +165,13 @@ function statusShows(status: string | undefined, checkName: string, optIn: Recor
 // -- Step 2/3: the CTC forward log-likelihood --------------------------------
 
 /** Fold the word bar into blank for head B, as `fusion.inter1_prep` says. */
-function foldInter1(head: EngineHead): EngineHead {
+function* foldInter1(head: EngineHead): Steps<EngineHead> {
   const F = head.frames;
   const C = head.classes;
   const V = head.values;
   const out = new Float64Array(F * C);
   for (let t = 0; t < F; t++) {
+    if ((t & YIELD_MASK_FAST) === 0) yield;
     const b = t * C;
     for (let k = 0; k < C; k++) out[b + k] = V[b + k];
     out[b] = logaddexp(V[b], V[b + 1]);
@@ -180,7 +181,7 @@ function foldInter1(head: EngineHead): EngineHead {
 }
 
 /** Full-sequence CTC forward log-likelihood of S on head H (log space). */
-function ctcForward(head: EngineHead, S: number[]): number {
+function* ctcForward(head: EngineHead, S: number[]): Steps<number> {
   const F = head.frames;
   const C = head.classes;
   const V = head.values;
@@ -191,6 +192,7 @@ function ctcForward(head: EngineHead, S: number[]): number {
   prev[0] = V[0];
   if (L > 0) prev[1] = V[S[0]];
   for (let t = 1; t < F; t++) {
+    if ((t & YIELD_MASK_SLOW) === 0) yield;
     const base = t * C;
     for (let s = 0; s < NS; s++) {
       let v = prev[s];
@@ -256,7 +258,7 @@ function alternativesFor(win: number[]): Alternative[] {
 
 type Span = { unit: number; first: number; end: number };
 
-function viterbiSpans(head: EngineHead, path: number[], pathWord: number[]): Span[] {
+function* viterbiSpans(head: EngineHead, path: number[], pathWord: number[]): Steps<Span[]> {
   const T = head.frames;
   const C = head.classes;
   const V = head.values;
@@ -295,12 +297,14 @@ function viterbiSpans(head: EngineHead, path: number[], pathWord: number[]): Spa
   const dp: Float64Array[] = new Array(T);
   const bp: Int32Array[] = new Array(T);
   for (let t = 0; t < T; t++) {
+    if ((t & YIELD_MASK_FAST) === 0) yield;
     dp[t] = new Float64Array(NS).fill(NEG);
     bp[t] = new Int32Array(NS).fill(-1);
   }
   dp[0][0] = emit(0, 0);
   if (NS > 1) dp[0][1] = emit(0, 1);
   for (let t = 1; t < T; t++) {
+    if ((t & YIELD_MASK_SLOW) === 0) yield;
     for (let s = 0; s < NS; s++) {
       let best = NEG;
       let arg = -1;
@@ -325,6 +329,7 @@ function viterbiSpans(head: EngineHead, path: number[], pathWord: number[]): Spa
   const stateAt = new Int32Array(T);
   let s = endS;
   for (let t = T - 1; t >= 0; t--) {
+    if ((t & YIELD_MASK_FAST) === 0) yield;
     stateAt[t] = s;
     s = bp[t][s];
     if (s < 0 && t > 0) break;
@@ -348,7 +353,73 @@ function viterbiSpans(head: EngineHead, path: number[], pathWord: number[]): Spa
 
 // -- The engine entry points -------------------------------------------------
 
+/**
+ * The engine is written as steps that hand control back every few dozen
+ * frames. Run to the end in one go it is the plain synchronous engine; driven
+ * by `analyzeTakeAsync` it lets the app breathe between slices. The arithmetic
+ * is the same either way: a yield changes when the work runs, never what it
+ * computes.
+ */
+type Steps<T> = Generator<void, T, void>;
+
+// A yield every 32 frames of the forward and Viterbi passes (about 1 ms of work
+// on a phone) and every 256 frames of the plain copy loops.
+const YIELD_MASK_SLOW = 31;
+const YIELD_MASK_FAST = 255;
+
+/** Time slice before the async driver gives the event loop a turn. */
+const SLICE_MS = 8;
+
+const nowMs = (): number =>
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+
+/** The engine as steps, for a driver that decides when to pause. */
+export function analyzeTakeSteps(input: EngineInput): Steps<FeedbackResult> {
+  return analyzeSteps(input);
+}
+
+/** Runs the whole engine in one go: the original synchronous entry point. */
 export function analyzeTake(input: EngineInput): FeedbackResult {
+  const steps = analyzeSteps(input);
+  for (;;) {
+    const next = steps.next();
+    if (next.done) {
+      return next.value;
+    }
+  }
+}
+
+/**
+ * The same result as `analyzeTake`, computed in slices of about `sliceMs`; after
+ * each slice the event loop gets a turn (a macrotask), so a tap or a repaint
+ * never waits behind the whole analysis.
+ */
+export async function analyzeTakeAsync(
+  input: EngineInput,
+  options: { sliceMs?: number; shouldCancel?: () => boolean } = {},
+): Promise<FeedbackResult | null> {
+  const sliceMs = options.sliceMs ?? SLICE_MS;
+  const steps = analyzeSteps(input);
+  let sliceStart = nowMs();
+  for (;;) {
+    const next = steps.next();
+    if (next.done) {
+      return next.value;
+    }
+    if (nowMs() - sliceStart >= sliceMs) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (options.shouldCancel?.()) {
+        steps.return(undefined as never);
+        return null;
+      }
+      sliceStart = nowMs();
+    }
+  }
+}
+
+function* analyzeSteps(input: EngineInput): Steps<FeedbackResult> {
   const cal = JSON.parse(input.calibrationJson);
   const contextName = input.context;
   const ctx = cal.contexts[contextName] ? cal.contexts[contextName] : cal.contexts[cal.default_context];
@@ -378,16 +449,16 @@ export function analyzeTake(input: EngineInput): FeedbackResult {
 
   // Step 2/3: two heads and the path's likelihood on each.
   const headA = input.heads.log_probs;
-  const headB = input.heads.inter1_log_probs ? foldInter1(input.heads.inter1_log_probs) : undefined;
-  const llAP = headA ? ctcForward(headA, path) : 0;
-  const llBP = headB ? ctcForward(headB, path) : 0;
+  const headB = input.heads.inter1_log_probs ? yield* foldInter1(input.heads.inter1_log_probs) : undefined;
+  const llAP = headA ? yield* ctcForward(headA, path) : 0;
+  const llBP = headB ? yield* ctcForward(headB, path) : 0;
   const clipLo = ctx.fusion.clip[0];
   const clipHi = ctx.fusion.clip[1];
 
-  function evidence(cls: string, S: number[]): SiteClassEvidence | null {
+  function* evidence(cls: string, S: number[]): Steps<SiteClassEvidence | null> {
     if (!headA || !headB) return null;
-    const llrA = ctcForward(headA, S) - llAP;
-    const llrB = ctcForward(headB, S) - llBP;
+    const llrA = (yield* ctcForward(headA, S)) - llAP;
+    const llrB = (yield* ctcForward(headB, S)) - llBP;
     const a = ctx.fusion.a[cls] !== undefined ? ctx.fusion.a[cls] : ctx.fusion.a.default;
     let fused = a * llrA + (1 - a) * llrB;
     if (!isFinite(fused)) fused = clipLo;
@@ -403,7 +474,7 @@ export function analyzeTake(input: EngineInput): FeedbackResult {
 
   // Step 10: spans.
   const timing = input.heads.timing_log_probs;
-  const spanList = timing ? viterbiSpans(timing, path, pathWord) : [];
+  const spanList = timing ? yield* viterbiSpans(timing, path, pathWord) : [];
   const spanMap = new Map<number, Span>();
   for (const sp of spanList) spanMap.set(sp.unit, sp);
   const spans: number[][] = [];
@@ -423,7 +494,7 @@ export function analyzeTake(input: EngineInput): FeedbackResult {
     const best = new Map<string, SiteClassEvidence>();
     for (const alt of alts) {
       const S = path.slice(0, i).concat(alt.win, path.slice(i + win.length));
-      const ev = evidence(alt.cls, S);
+      const ev = yield* evidence(alt.cls, S);
       if (!ev) continue;
       ev.alternative = alt.win;
       ev.label = alt.label;
@@ -489,7 +560,7 @@ export function analyzeTake(input: EngineInput): FeedbackResult {
       for (const alt of alts) {
         if (alt.win.length === 0) continue;
         const S = path.slice(0, g.start).concat(alt.win, path.slice(g.end + 1));
-        const ev = evidence(alt.cls, S);
+        const ev = yield* evidence(alt.cls, S);
         if (!ev) continue;
         if (ev.fused > bestFused) {
           bestFused = ev.fused;

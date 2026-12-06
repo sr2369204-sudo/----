@@ -8,9 +8,10 @@ import type { RecitationScope } from '@/features/reader/services/recitation-queu
 import { toArabicNumberString } from '@/features/reader/services/mushaf-page-markup';
 import { useTheme } from '@/hooks/use-theme';
 
-import { analyzeTake, type EngineInput, type FeedbackResult } from '../feedback/engine';
+import { analyzeTakeAsync, type EngineInput, type FeedbackResult } from '../feedback/engine';
 import { referenceWordCount } from '../feedback/multi-ayah';
 import type { QuranLabWordReview } from '../feedback/recitation-review';
+import { createSerialQueue, createSessionGate, yieldToUi } from '../feedback/scheduling';
 import {
   cancelQuranLabTake,
   finishQuranLabTake,
@@ -44,7 +45,7 @@ type Props = {
   onAyahFeedback?: (ayahNumber: number, reviews: QuranLabWordReview[]) => void;
 };
 
-type Phase = 'idle' | 'listening' | 'analyzing';
+type Phase = 'idle' | 'starting' | 'listening' | 'analyzing';
 
 /** One ayah of the scope, with its place among the scope's words. */
 type AyahSlice = {
@@ -137,9 +138,21 @@ export function QuranLabTake({
   const phaseRef = useRef<Phase>('idle');
   const indexRef = useRef(0);
   const runIdRef = useRef(0);
+  // Which take may speak to the screen, and the one-at-a-time analysis queue.
+  const gateRef = useRef(createSessionGate());
+  const queueRef = useRef(
+    createSerialQueue((pending) => {
+      pendingAnalysesRef.current = pending;
+      setAnalysisCount(pending);
+      if (pending === 0) {
+        finishWhenAnalyzedRef.current();
+      }
+    }),
+  );
   const busyRef = useRef(false);
   const heardWordsRef = useRef(0);
   const pendingAnalysesRef = useRef(0);
+  const finishWhenAnalyzedRef = useRef<() => void>(() => undefined);
   const takesFinishedRef = useRef(false);
   const analysisErrorsRef = useRef(false);
   const graceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -202,7 +215,7 @@ export function QuranLabTake({
 
   useEffect(() => {
     const offChunks = observeQuranLabChunks((chunk) => {
-      if (phaseRef.current !== 'listening') {
+      if (phaseRef.current !== 'listening' || !gateRef.current.isLive()) {
         return;
       }
       // The SDK's own word split of the take so far is how much of the ayah was
@@ -222,7 +235,8 @@ export function QuranLabTake({
         setNote(message);
         return;
       }
-      if (phaseRef.current !== 'listening') {
+      // A late event from a take that already ended finds the gate closed.
+      if (phaseRef.current !== 'listening' || !gateRef.current.isLive()) {
         return;
       }
       if (event.type === 'speech_started') {
@@ -242,6 +256,15 @@ export function QuranLabTake({
       clearGrace();
     };
   }, [clearGrace, scheduleAyahEnd]);
+
+  // Leaving the screen drops any analysis still waiting and closes the gate.
+  useEffect(() => {
+    const gate = gateRef.current;
+    return () => {
+      gate.close();
+      runIdRef.current += 1;
+    };
+  }, []);
 
   async function buildInput(
     result: QuranLabTakeResult,
@@ -344,19 +367,28 @@ export function QuranLabTake({
     if (!runningRef.current) {
       return;
     }
-    phaseRef.current = 'listening';
-    setPhase('listening');
+    // Listening is declared only after the native side confirms the take began.
+    phaseRef.current = 'starting';
+    setPhase('starting');
     heardWordsRef.current = 0;
     setHeardWords(0);
+    const sessionId = gateRef.current.begin();
     const started = await startQuranLabTake();
     if (runId !== runIdRef.current || !runningRef.current) {
       return;
     }
     if (!started) {
+      gateRef.current.close();
       finishLoop(
         'تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.',
       );
+      return;
     }
+    if (!gateRef.current.open(sessionId)) {
+      return;
+    }
+    phaseRef.current = 'listening';
+    setPhase('listening');
   }
 
   async function analyzeFinishedAyah(
@@ -366,6 +398,12 @@ export function QuranLabTake({
     runId: number,
   ): Promise<void> {
     try {
+      // Let the tap that ended the ayah, and the next take opening, be drawn
+      // before any analysis work starts.
+      await yieldToUi();
+      if (runId !== runIdRef.current) {
+        return;
+      }
       const built = await withTimeout(buildInput(result, surah, ayah), ANALYSIS_TIMEOUT_MS);
       if (runId !== runIdRef.current) {
         return;
@@ -375,7 +413,13 @@ export function QuranLabTake({
         setNote(built?.error ?? 'تعذّر تجهيز مرجع الآية؛ لم نعرض حكمًا على التلاوة.');
         return;
       }
-      const feedback = analyzeTake(built.input);
+      // Sliced: the screen keeps drawing and answering taps while this runs.
+      const feedback = await analyzeTakeAsync(built.input, {
+        shouldCancel: () => runId !== runIdRef.current,
+      });
+      if (!feedback || runId !== runIdRef.current) {
+        return;
+      }
       if (feedback.words.length !== ayah.words.length) {
         analysisErrorsRef.current = true;
         setNote('تعذّر مطابقة نتيجة التحليل بكلمات الآية؛ لم نعرض حكمًا.');
@@ -386,12 +430,6 @@ export function QuranLabTake({
       if (runId === runIdRef.current) {
         analysisErrorsRef.current = true;
         setNote('تعذّر تشغيل التحليل؛ لم نعرض حكمًا على التلاوة.');
-      }
-    } finally {
-      if (runId === runIdRef.current) {
-        pendingAnalysesRef.current = Math.max(0, pendingAnalysesRef.current - 1);
-        setAnalysisCount(pendingAnalysesRef.current);
-        finishWhenAnalyzed();
       }
     }
   }
@@ -412,6 +450,8 @@ export function QuranLabTake({
     busyRef.current = true;
     const runId = runIdRef.current;
     clearGrace();
+    // This take stops speaking to the screen now; its late events are ignored.
+    gateRef.current.close();
     phaseRef.current = 'analyzing';
     setPhase('analyzing');
 
@@ -429,8 +469,6 @@ export function QuranLabTake({
       return;
     }
 
-    pendingAnalysesRef.current += 1;
-    setAnalysisCount(pendingAnalysesRef.current);
     onProgressRef.current?.(ayah.end);
 
     const nextIndex = indexRef.current + 1;
@@ -450,13 +488,16 @@ export function QuranLabTake({
       busyRef.current = false;
     }
 
-    void analyzeFinishedAyah(result, range.surah, ayah, runId);
+    // One analysis at a time, in the order the ayat were finished. The queue's
+    // count is what the screen shows.
+    void queueRef.current.enqueue(() => analyzeFinishedAyah(result, range.surah, ayah, runId));
   }
 
   useEffect(() => {
     completeAyahRef.current = () => {
       void completeAyah();
     };
+    finishWhenAnalyzedRef.current = finishWhenAnalyzed;
   });
 
   async function start(): Promise<void> {
@@ -472,8 +513,6 @@ export function QuranLabTake({
     setNote(null);
     runIdRef.current += 1;
     setHeardWords(0);
-    setAnalysisCount(0);
-    pendingAnalysesRef.current = 0;
     takesFinishedRef.current = false;
     analysisErrorsRef.current = false;
     indexRef.current = 0;
@@ -498,7 +537,8 @@ export function QuranLabTake({
   }
 
   function stop(): void {
-    if (phaseRef.current === 'listening') {
+    gateRef.current.close();
+    if (phaseRef.current === 'listening' || phaseRef.current === 'starting') {
       // The open take is the SDK's to close; the loop stops after this ayah.
       cancelQuranLabTake();
     }
@@ -519,7 +559,9 @@ export function QuranLabTake({
 
   const phaseLabel = busy
     ? 'جارٍ تجهيز التسميع…'
-    : phase === 'listening'
+    : phase === 'starting'
+      ? 'جارٍ تجهيز الاستماع…'
+      : phase === 'listening'
       ? current
         ? `جارٍ الاستماع للآية ${toArabicNumberString(current.number)}…`
         : 'جارٍ الاستماع…'
