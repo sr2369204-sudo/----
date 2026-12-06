@@ -711,7 +711,7 @@ html, body { height: auto; overflow-x: hidden; overflow-y: auto; -webkit-overflo
 }
 .page .lines {
   flex: 0 0 auto;
-  grid-template-rows: repeat(${sourceLineCount}, calc(var(--quran-rendered-font-size, var(--quran-font-size)) * 1.5));
+  grid-template-rows: repeat(${sourceLineCount}, var(--mushaf-row-height, calc(var(--quran-rendered-font-size, var(--quran-font-size)) * 1.6)));
 }
 @supports (width: 1cqi) {
   .page {
@@ -1522,6 +1522,45 @@ function fitMushafText() {
 }
 
 /**
+ * Row height for the scrolled (sideways) page, measured from the page itself.
+ *
+ * A row has to hold the tallest line's ink, not its font size: the QCF page
+ * font draws its vowels above and below the letters, so its own line box is
+ * shorter than what the reader sees and lines laid out on it touch. The ink
+ * height of the tallest line is measured from the loaded font, and the row is
+ * given a little air above and below it.
+ */
+const ROW_AIR_RATIO = 1.06;
+
+function fitRowHeight() {
+  if (!SCROLL_MODE || !linesElement) return;
+  const rows = [...linesElement.querySelectorAll(".line")];
+  const firstInner = rows[0] ? rows[0].querySelector(".line-inner") : null;
+  if (!firstInner) return;
+  const size = Number.parseFloat(getComputedStyle(firstInner).fontSize);
+  if (!Number.isFinite(size) || size <= 0) return;
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.font = size + "px " + getComputedStyle(firstInner).fontFamily;
+  let tallest = 0;
+  for (const row of rows) {
+    const inner = row.querySelector(".line-inner");
+    const text = inner ? (inner.textContent || "").trim() : "";
+    if (!text) continue;
+    const metrics = context.measureText(text);
+    const ink =
+      (metrics.actualBoundingBoxAscent || 0) + (metrics.actualBoundingBoxDescent || 0);
+    if (ink > tallest) tallest = ink;
+  }
+  if (tallest <= 0) return;
+  linesElement.style.setProperty(
+    "--mushaf-row-height",
+    Math.ceil(tallest * ROW_AIR_RATIO) + "px",
+  );
+}
+
+/**
  * Spreads every line that already covers most of the column over the full
  * column width.
  *
@@ -1581,6 +1620,7 @@ function signalPageReady() {
 // the visible font-size jump during page turns.
 function preparePage() {
   fitMushafText();
+  fitRowHeight();
   // The frames are measured against the final metrics of the page, so they are
   // redrawn once the fit has settled instead of tracking the intermediate ones.
   selectMushafElements(selectedIds);
@@ -1640,6 +1680,7 @@ window.addEventListener("resize", () => {
     refitScheduled = false;
     if (pageElement) pageElement.classList.remove("is-ready");
     fitMushafText();
+    fitRowHeight();
     selectMushafElements(selectedIds);
     selectRecitationAyah(recitationAyahId);
     selectRecitationWord(recitationWordId);
