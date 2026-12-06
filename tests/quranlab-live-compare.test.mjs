@@ -10,6 +10,7 @@ import {
   feedAligner,
   heardPath,
   heardWords,
+  isWordJudged,
   isWordWrong,
   lettersOfText,
   mapWords,
@@ -204,11 +205,41 @@ test('a long stall is forced forward rather than marking the page', () => {
   assert.equal(aligner.reached, 4);
 });
 
-test('a word nothing of was heard keeps the page ink, and the next word stays clean', () => {
+test('a word nothing of was heard is wrong when the words around it hold the place', () => {
+  // A tasmi3 that lets a skipped word through is not a test: he said the first
+  // word and the last one, and the middle word was never heard.
   const aligner = createAligner([BA, A, BAR, TA, I, BAR, SEEN, U, BAR]);
   feedAligner(aligner, [BA, SEEN]);
   assert.equal(aligner.reached, 3);
-  assert.deepEqual(alignerMarks(aligner), []);
+  assert.deepEqual(alignerMarks(aligner), [{ index: 1, kind: 'missing' }]);
+});
+
+test('a word said as another word is wrong even though extra sounds were heard', () => {
+  // Three consonants of the text, one of them heard, and a different word said
+  // in its place: fewer than half of it was covered, so it is not the word.
+  const aligner = createAligner([BA, A, BAR, SEEN, RA, NOON, BAR, MEEM, A, BAR]);
+  feedAligner(aligner, [BA, JEEM, MEEM, MEEM, 19, MEEM]);
+  assert.equal(isWordWrong(aligner, 1), true);
+  assert.equal(isWordWrong(aligner, 0), false);
+});
+
+test('a word left out at the start is red when his sounds begin at the next word', () => {
+  // He opened at the second word: the opening lines up with it sound for sound,
+  // so the first word is a word he did not say, not a place we lost.
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR, SEEN, U, BAR]);
+  feedAligner(aligner, [TA, SEEN], 0, true);
+  assert.equal(isWordWrong(aligner, 0), true);
+  assert.equal(isWordWrong(aligner, 1), false);
+  assert.equal(isWordWrong(aligner, 2), false);
+});
+
+test('a word is never painted while it is still being heard', () => {
+  const aligner = createAligner([BA, A, BAR, SEEN, U, RA, A, NOON, U, BAR]);
+  feedAligner(aligner, [BA, SEEN, RA], 0, false);
+  assert.equal(isWordJudged(aligner, 1), false);
+  feedAligner(aligner, [BA, SEEN, RA, NOON], 0, true);
+  assert.equal(isWordJudged(aligner, 1), true);
+  assert.equal(isWordWrong(aligner, 1), false);
 });
 
 test('an extra sound is dropped and never marks a word', () => {
@@ -277,14 +308,13 @@ const EIGHT = [
   JEEM, I, BAR, 7, A, BAR, 9, I, BAR, 11, A, BAR,
 ];
 
-test('a word the place was slow for never reddens the words after it', () => {
+test('a word the place was slow for is the only mark, and the words after it stay clean', () => {
   const aligner = createAligner(EIGHT);
   feedAligner(aligner, [BA, TA, MEEM, JEEM, 7, 9, 11]);
-  // The word nothing of was heard keeps the page's ink: it is a doubt, and a
-  // doubt is never a red word.
-  assert.deepEqual(alignerMarks(aligner), []);
-  // Every word after the lost one is lined up again and stays clean.
-  for (const w of [3, 4, 5, 6, 7]) assert.equal(isWordWrong(aligner, w), false);
+  // The word that was never heard is the mark; the place is not doubted, and
+  // every word after it lines up again and stays clean.
+  assert.deepEqual(alignerMarks(aligner), [{ index: 2, kind: 'missing' }]);
+  for (const w of [0, 1, 3, 4, 5, 6, 7]) assert.equal(isWordWrong(aligner, w), false);
 });
 
 test('two sounds that are not the text make a word red, a word heard as written does not', () => {

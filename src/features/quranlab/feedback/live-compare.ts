@@ -204,6 +204,10 @@ const RESYNC = 8;
 const BOUNDARY = 6;
 /** How many sounds before the scope he may say without moving the place. */
 const LEAD = 40;
+/** How many sounds are needed before the start of the take is placed. */
+const LEAD_DECIDE = 4;
+/** How many words of the scope the start may be placed past. */
+const LEAD_WORDS = 3;
 /** How many words in a row must be wrong before the place is doubted. */
 const RUN = 2;
 /** How many upcoming sounds are compared when looking for a better place. */
@@ -384,6 +388,22 @@ export function feedAligner(
   // has no consonant for, and a nasal spent blind as a substitution puts every
   // word after it a place out.
   const limit = final ? heard.length : heard.length - 1;
+  // Where the take begins is decided once, on the opening sounds rather than on
+  // one sound: he may open with an isti'adha or a basmala before the scope, or
+  // leave the scope's first word out, and either way the place has to begin
+  // where his sound begins. One sound is not evidence enough to move the place,
+  // so the decision waits for a few.
+  if (aligner.ei === 0 && aligner.lead === 0) {
+    if (limit - start < LEAD_DECIDE && !final) {
+      aligner.heard = start;
+      return;
+    }
+    const placed = placeStart(aligner, heard, start, limit);
+    aligner.ei = placed.path;
+    i = placed.heard;
+    aligner.lead = 1;
+    aligner.reached = reachedAt(aligner, aligner.ei);
+  }
   const note = (w: number, hit: boolean): void => {
     if (hit) {
       aligner.hits[w] += 1;
@@ -394,26 +414,6 @@ export function feedAligner(
   };
   while (i < limit && aligner.ei < path.length) {
     const sound = heard[i];
-    // What he says before the scope starts (a basmala, an isti'adha) is
-    // dropped without a mark: the place begins at the first word of the scope,
-    // never a word later. Decided once, and only when the first word of the
-    // scope is actually in there.
-    if (aligner.ei === 0 && aligner.lead === 0) {
-      aligner.lead = 1;
-      if (path[0] !== sound) {
-        let at = -1;
-        for (let k = 1; k <= LEAD && i + k < heard.length; k += 1) {
-          if (heard[i + k] === path[0]) {
-            at = k;
-            break;
-          }
-        }
-        if (at > 0) {
-          i += at;
-          continue;
-        }
-      }
-    }
     // An ayah boundary is where a stop at the end of the last ayah can leave
     // the sound a little ahead or behind: the place is nudged, never marked.
     if (aligner.boundaries.has(aligner.ei) && path[aligner.ei] !== sound) {
@@ -495,6 +495,53 @@ export function feedAligner(
   aligner.reached = reachedAt(aligner, aligner.ei);
 }
 
+/**
+ * Where the take begins: the sound of the stream and the place in the reference
+ * that line up best over the opening sounds.
+ *
+ * It allows for what he says before the scope (an isti'adha, a basmala) and for
+ * a word of the scope left out at the start. Moving the place past the scope's
+ * first word takes real evidence: the opening has to line up with a later word
+ * almost sound for sound, because reddening a word he did say is worse than
+ * passing one he did not.
+ */
+function placeStart(
+  aligner: Aligner,
+  heard: number[],
+  from: number,
+  end: number,
+): { heard: number; path: number } {
+  const path = aligner.path;
+  const starts: number[] = [0];
+  for (let w = 1; w < Math.min(aligner.wordEnd.length, LEAD_WORDS); w += 1) {
+    const at = aligner.wordEnd[w - 1];
+    if (at > 0 && at < path.length && !starts.includes(at)) starts.push(at);
+  }
+  let best = 0;
+  let bestSkip = 0;
+  let bestPath = 0;
+  for (const pathAt of starts) {
+    for (let skip = 0; skip <= LEAD && from + skip < end; skip += 1) {
+      const reach = Math.min(SPAN, end - from - skip, path.length - pathAt);
+      let matches = 0;
+      for (let k = 0; k < reach; k += 1) {
+        if (path[pathAt + k] === heard[from + skip + k]) matches += 1;
+      }
+      // Moving the place past a word of the scope takes an exact run: the
+      // opening has to be that word's sounds, sound for sound. Anything less is
+      // a coincidence of letters, and a word he did say must never pay for it.
+      if (pathAt > 0 && (matches < 3 || matches !== reach)) continue;
+      if (matches > best || (matches === best && matches > 0 && skip + pathAt < bestSkip + bestPath)) {
+        best = matches;
+        bestSkip = skip;
+        bestPath = pathAt;
+      }
+    }
+  }
+  if (best < 2) return { heard: from, path: 0 };
+  return { heard: from + bestSkip, path: bestPath };
+}
+
 /** How many words lie behind a place in the path. */
 function reachedAt(aligner: Aligner, ei: number): number {
   let reached = 0;
@@ -540,31 +587,98 @@ function tryResync(aligner: Aligner, heard: number[], from: number): boolean {
     aligner.ei += bestAt;
     aligner.resyncs += 1;
     aligner.reached = reachedAt(aligner, aligner.ei);
-    for (const word of run) aligner.diff[word] = 0;
+    for (const word of run) {
+      aligner.diff[word] = 0;
+      aligner.doubted[word] += 1;
+    }
     return true;
   }
   // Nothing lines up better: the place is not doubted any more, but a run this
   // long is not his recitation either, so those words keep the page's own ink.
-  for (const word of run) aligner.diff[word] = 0;
+  for (const word of run) {
+    aligner.diff[word] = 0;
+    aligner.doubted[word] += 1;
+  }
   return false;
 }
 
-/** Whether anything of a word was heard at all, so it can carry a colour. */
+/**
+ * Whether a word can carry a colour yet: its place in the text has been passed,
+ * so nothing more of it is coming.
+ *
+ * A word is not coloured while it is still being heard. Colouring it then means
+ * colouring it on half its sounds, which paints it green before the rest of it
+ * arrives, and a green that is never corrected is worse than no colour at all.
+ */
 export function isWordJudged(aligner: Aligner, index: number): boolean {
   if (index < 0 || index >= aligner.hits.length) return false;
-  return aligner.hits[index] > 0 || aligner.diff[index] > 0;
+  return index < aligner.reached;
 }
 
-/** Whether a word is clearly not the word in the text. */
+/** Whether a word of the text was heard exactly as written, at its own place. */
+function heardExactly(aligner: Aligner, index: number): boolean {
+  if (index < 0 || index >= aligner.hits.length) return false;
+  if (index >= aligner.reached) return false;
+  return (
+    aligner.wordSounds[index] > 0 &&
+    aligner.hits[index] === aligner.wordSounds[index] &&
+    aligner.diff[index] === 0 &&
+    aligner.doubted[index] === 0
+  );
+}
+
+/**
+ * Whether the place around a word can be trusted: the words next to it were
+ * heard exactly where the text has them, and the place itself was never
+ * doubted there. A place that has drifted produces no such neighbour, and a
+ * doubt is not a verdict, so a doubtful word keeps the page's own ink.
+ */
+function placeIsConfident(aligner: Aligner, index: number): boolean {
+  if (aligner.doubted[index] > 0) return false;
+  let exact = 0;
+  for (let w = 0; w < aligner.reached; w += 1) {
+    if (heardExactly(aligner, w)) exact += 1;
+  }
+  if (exact >= 2) return true;
+  for (let k = 1; k <= 2; k += 1) {
+    if (heardExactly(aligner, index - k) || heardExactly(aligner, index + k)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a word is not the word in the text.
+ *
+ * The place decides first. When the place is trusted, a word the text expects
+ * whose own consonants were not heard there is wrong, whether a different word
+ * was said in its place or nothing was said at all: a tasmi3 that lets a
+ * skipped word through is not a test. When the place is doubtful the word keeps
+ * the page's ink, because doubt is not a verdict.
+ *
+ * Inside a word he really said, one extra or one missing sound never marks it:
+ * a red needs either two sounds that differ from the text, or fewer than half of
+ * the word's consonants heard where the text has them.
+ */
 export function isWordWrong(aligner: Aligner, index: number): boolean {
   if (index < 0 || index >= aligner.hits.length) return false;
+  if (index >= aligner.reached) return false;
+  const sounds = aligner.wordSounds[index];
+  if (sounds === 0) return false;
+  const hits = aligner.hits[index];
   const diff = aligner.diff[index];
-  if (diff === 0) return false;
-  // A word is red only when it was heard and two of its sounds differ from the
-  // text. One differing sound never marks a word he said, and a word nothing of
-  // was heard is a doubt — the model may simply not have heard it — so it keeps
-  // the page's own ink. A word he read right is never called wrong.
-  return aligner.hits[index] > 0 && diff >= 2;
+  // Heard as written: never a mark, whatever came before it.
+  if (diff === 0 && hits === sounds) return false;
+  // Nothing of it was heard at all: a skipped word, or a word the model lost.
+  // It is wrong only when the words around it hold the place.
+  if (hits === 0 && aligner.consumed[index] === 0) {
+    return placeIsConfident(aligner, index);
+  }
+  // Fewer than half of its consonants were heard where the text has them.
+  if (hits * 2 < sounds) {
+    return placeIsConfident(aligner, index);
+  }
+  // The word was said, with two sounds out of place.
+  return hits > 0 && diff >= 2;
 }
 
 /** The marks the page paints for the words the sound has passed. */

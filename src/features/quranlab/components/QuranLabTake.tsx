@@ -70,6 +70,14 @@ function scopeRange(scope: RecitationScope): { surah: number; from: number; to: 
 /** How long a take may take to open before the screen stops waiting. */
 const START_TIMEOUT_MS = 20000;
 
+/**
+ * How long a silence ends the wait for the newest sound. The last sound of what
+ * he said is held back for the sound after it, and a silence means there is no
+ * next sound, so the word he just finished is revealed instead of staying
+ * hidden until he says another one.
+ */
+const SETTLE_AFTER_SILENCE_MS = 1100;
+
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise<T | null>((resolve) => {
     const timer = setTimeout(() => resolve(null), ms);
@@ -199,6 +207,10 @@ export function QuranLabTake({
   const progressRef = useRef(0);
   const stallRef = useRef(0);
   const lastSettledRef = useRef(-1);
+  /** The sounds heard so far, so a silence can settle the newest one. */
+  const soundsRef = useRef<number[]>([]);
+  /** Settles the newest sound after a silence, so the last word still appears. */
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const canAnalyze = !!range && wordCount > 0 && !!slices;
 
@@ -294,6 +306,52 @@ export function QuranLabTake({
     pageMapRef.current = flat.length > 0 ? flat : null;
   }, [ayahWords, ayahWordCounts, refReady]);
 
+  /**
+   * Moves the page on to the word he has reached, and only ever forward. If the
+   * place has not moved for a while the page still moves on by one word, so a
+   * take can never leave it blank.
+   */
+  function advance(aligner: Aligner): void {
+    const map = pageMapRef.current;
+    const reached = aligner.reached;
+    const lastWord = reached - 1;
+    const pageLast = map && lastWord >= 0 && lastWord < map.length ? map[lastWord] : lastWord;
+    let next = Math.min(pageLast + 1, wordCount);
+    if (next <= progressRef.current && stallRef.current >= 6) {
+      next = Math.min(progressRef.current + 1, wordCount);
+      stallRef.current = 0;
+    }
+    if (next > progressRef.current) {
+      progressRef.current = next;
+      onProgressRef.current?.(next);
+    }
+  }
+
+  /**
+   * The newest settled sound is held back during the take, because a sound is
+   * decided with the sound after it. A silence means there is no sound after it:
+   * it is settled now, so the last word he said appears instead of waiting for
+   * a next word that may never come.
+   */
+  function settle(): void {
+    const aligner = alignerRef.current;
+    const sounds = soundsRef.current;
+    if (!aligner || !sounds || sounds.length === 0) return;
+    feedAligner(aligner, sounds, aligner.heard, true);
+    publish(aligner);
+    advance(aligner);
+  }
+
+  /** Settles after this long without a new sound. */
+  function armSettle(): void {
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      if (phaseRef.current !== 'listening') return;
+      settle();
+    }, SETTLE_AFTER_SILENCE_MS);
+  }
+
   /** Paints the flat marks on the ayat they belong to. */
   function publish(aligner: Aligner): void {
     const current = slices;
@@ -370,6 +428,7 @@ export function QuranLabTake({
         return;
       }
       setSoundCount(sounds.length);
+      soundsRef.current = sounds;
       const aligner = alignerRef.current;
       if (!aligner) {
         return;
@@ -418,21 +477,11 @@ export function QuranLabTake({
           tokens: tokens.length,
         }),
       );
-      // A word appears only once the place has passed it, and the page is only
-      // ever asked to move forward. If the place has not moved for a while the
-      // page still moves on by one word, so a take can never leave it blank.
-      const map = pageMapRef.current;
-      const lastWord = reached - 1;
-      const pageLast = map && lastWord >= 0 && lastWord < map.length ? map[lastWord] : lastWord;
-      let next = Math.min(pageLast + 1, wordCount);
-      if (next <= progressRef.current && stallRef.current >= 6) {
-        next = Math.min(progressRef.current + 1, wordCount);
-        stallRef.current = 0;
-      }
-      if (next > progressRef.current) {
-        progressRef.current = next;
-        onProgressRef.current?.(next);
-      }
+      advance(aligner);
+      // The newest sound is waiting for the one after it. If he stops talking,
+      // there is no next sound, so the wait is ended by a silence instead: the
+      // last word he said must appear without him having to say another one.
+      armSettle();
     });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
@@ -445,6 +494,11 @@ export function QuranLabTake({
       }
       if (event.type === 'ended' && phaseRef.current === 'listening') {
         // The SDK closed the take by itself. Nothing restarts silently.
+        if (settleTimerRef.current) {
+          clearTimeout(settleTimerRef.current);
+          settleTimerRef.current = null;
+        }
+        settle();
         gateRef.current.close();
         phaseRef.current = 'idle';
         setPhase('idle');
@@ -478,6 +532,11 @@ export function QuranLabTake({
     stallRef.current = 0;
     lastSettledRef.current = -1;
     tokensRef.current = null;
+    soundsRef.current = [];
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
     settledRef.current = 0;
     setHeardCount(0);
     setMarkedCount(0);
@@ -542,6 +601,10 @@ export function QuranLabTake({
     onRunningChangeRef.current?.(false);
     // The take is over: everything the model settled is lined up, and every
     // word he never reached is marked now.
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
     const aligner = alignerRef.current;
     const tokens = tokensRef.current;
     if (aligner && tokens) {
@@ -551,6 +614,7 @@ export function QuranLabTake({
         feedAligner(aligner, sounds, aligner.heard, true);
       }
       publish(aligner);
+      advance(aligner);
     }
     if (range) {
       reportQuranLabRecited(range.surah, range.from, range.to);
@@ -564,6 +628,10 @@ export function QuranLabTake({
   useEffect(() => {
     const gate = gateRef.current;
     return () => {
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
       gate.close();
       runIdRef.current += 1;
       cancelQuranLabTake();
