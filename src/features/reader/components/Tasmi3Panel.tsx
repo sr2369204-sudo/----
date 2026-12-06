@@ -98,6 +98,8 @@ export function Tasmi3Panel({
   // True while Quran Lab is listening, so the floating control shows the same
   // stop state as the panel's own button.
   const [takeRunning, setTakeRunning] = useState(false);
+  // Both tones are his to silence; the switch sits in the sheet.
+  const [muted, setMuted] = useState(false);
 
   const stopTakeRef = useRef<(() => void) | null>(null);
   const [pan] = useState(() => new Animated.ValueXY());
@@ -385,6 +387,20 @@ export function Tasmi3Panel({
             </Text>
           </View>
 
+          {quranLabAvailable() && (
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityLabel="صوت التنبيه"
+              accessibilityState={{ checked: !muted }}
+              onPress={() => setMuted((value) => !value)}
+              style={({ pressed }) => [styles.toneRow, pressed && styles.pressed]}>
+              <View style={[styles.toneSwitch, muted && styles.toneSwitchOff]}>
+                <View style={[styles.toneKnob, muted && styles.toneKnobOff]} />
+              </View>
+              <Text style={[styles.toneLabel, { color: colors.textSecondary }]}>صوت التنبيه</Text>
+            </Pressable>
+          )}
+
           {!quranLabAvailable() && (
             <>
               <View
@@ -505,6 +521,7 @@ export function Tasmi3Panel({
               onProgress={onProgress}
               onAyahFeedback={onAyahFeedback}
               onRunningChange={handleTakeRunningChange}
+              muted={muted}
             />
           )}
           <Pressable
@@ -686,6 +703,20 @@ const styles = StyleSheet.create({
   },
   progressFill: { position: 'absolute', right: 0, height: 3, borderRadius: 2, backgroundColor: '#2F9B74' },
   progressMark: { position: 'absolute', width: 3, height: 9, borderRadius: 2, backgroundColor: '#C0492F' },
+  toneRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, alignSelf: 'flex-start' },
+  toneSwitch: {
+    width: 40,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(201,162,39,0.55)',
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    paddingHorizontal: 3,
+  },
+  toneSwitchOff: { backgroundColor: 'rgba(140,140,140,0.35)' },
+  toneKnob: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#F7F3E6', alignSelf: 'flex-end' },
+  toneKnobOff: { backgroundColor: '#CFCFCF', alignSelf: 'flex-start' },
+  toneLabel: { fontSize: 13 },
   notice: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, padding: 12 },
   noticeText: { flex: 1, fontSize: 13, lineHeight: 21, textAlign: 'right' },
   recordRing: { alignSelf: 'center', width: 96, height: 96, borderRadius: 48, borderWidth: 3, alignItems: 'center', justifyContent: 'center' },

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -53,6 +53,8 @@ type Props = {
   onRunningChange?: (running: boolean, stop?: () => void) => void;
   /** Publishes one ayah's word reviews so the reader can paint its words. */
   onAyahFeedback?: (ayahNumber: number, reviews: QuranLabWordReview[]) => void;
+  /** Silences both tones; the switch that sets it sits in the tasmi3 sheet. */
+  muted?: boolean;
 };
 
 type Phase = 'idle' | 'starting' | 'listening';
@@ -78,6 +80,18 @@ const START_TIMEOUT_MS = 20000;
  * hidden until he says another one.
  */
 const SETTLE_AFTER_SILENCE_MS = 1100;
+
+/**
+ * The two tones of a take. The start tone is played and finished *before* the
+ * microphone opens: on the build of 01a24b0a it played as the take opened the
+ * mic and the recorder lost capture, so nothing reached the model. The wrong
+ * tone is played only once capture has stopped, for the same reason.
+ */
+const START_TONE = require('../../../../assets/sounds/tasmi3-start.wav');
+const WRONG_TONE = require('../../../../assets/sounds/tasmi3-wrong.wav');
+/** How long each tone runs, so the take can wait it out before the mic opens. */
+const START_TONE_MS = 260;
+const WRONG_TONE_MS = 340;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise<T | null>((resolve) => {
@@ -152,6 +166,7 @@ export function QuranLabTake({
   onProgress,
   onRunningChange,
   onAyahFeedback,
+  muted = false,
 }: Props) {
   const colors = useTheme();
   const [phase, setPhase] = useState<Phase>('idle');
@@ -527,6 +542,24 @@ export function QuranLabTake({
     };
   }, [wordCount]);
 
+  const startTone = useAudioPlayer(START_TONE);
+  const wrongTone = useAudioPlayer(WRONG_TONE);
+  const mutedRef = useRef(muted);
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  /** One short tone. A tone is a courtesy: it must never break a take. */
+  function playTone(player: typeof startTone): void {
+    if (mutedRef.current) return;
+    try {
+      void player.seekTo(0);
+      player.play();
+    } catch {
+      // A tone that fails is not a reason to lose the take.
+    }
+  }
+
   async function start(): Promise<void> {
     if (!canAnalyze) {
       setNote(
@@ -575,6 +608,19 @@ export function QuranLabTake({
       setNote('لم يتم منح إذن الميكروفون. اسمح به من إعدادات التطبيق ثم أعد المحاولة.');
       return;
     }
+    if (runId !== runIdRef.current) {
+      return;
+    }
+    // The start tone goes first and is waited out, and only then is the session
+    // handed back to recording and the microphone opened. A tone that is still
+    // playing when capture starts takes the session from the recorder.
+    if (!mutedRef.current) {
+      playTone(startTone);
+      await new Promise<void>((resolve) => setTimeout(resolve, START_TONE_MS));
+    }
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(
+      () => undefined,
+    );
     if (runId !== runIdRef.current) {
       return;
     }
@@ -636,6 +682,20 @@ export function QuranLabTake({
     void finishQuranLabTake().catch(() => undefined);
     onReveal();
     setNote('انتهى التسميع. الكلمات المعلّمة بالأحمر هي ما لم يطابق النص.');
+    // Capture is over, so the session can go back to playback and the wrong tone
+    // can sound without ever sitting under the microphone.
+    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
+      () => undefined,
+    );
+    if (aligner) {
+      let flagged = 0;
+      for (let w = 0; w < aligner.hits.length; w += 1) {
+        if (isWordWrong(aligner, w)) flagged += 1;
+      }
+      if (flagged > 0) {
+        setTimeout(() => playTone(wrongTone), WRONG_TONE_MS);
+      }
+    }
   }
 
   // Leaving the screen closes the take.
