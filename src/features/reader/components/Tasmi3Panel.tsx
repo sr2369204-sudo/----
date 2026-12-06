@@ -37,6 +37,7 @@ import type { RecitationScope } from '@/features/reader/services/recitation-queu
 import { QuranLabTake } from '@/features/quranlab/components/QuranLabTake';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import { cancelQuranLabTake, quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
+import { useTasmi3DevStore } from '@/features/quranlab/state/tasmi3-dev-store';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -100,6 +101,10 @@ export function Tasmi3Panel({
   const [takeRunning, setTakeRunning] = useState(false);
   // Both tones are his to silence; the switch sits in the sheet.
   const [muted, setMuted] = useState(false);
+  const hydrateDeveloper = useTasmi3DevStore((state) => state.hydrate);
+  useEffect(() => {
+    void hydrateDeveloper(database);
+  }, [hydrateDeveloper, database]);
 
   const stopTakeRef = useRef<(() => void) | null>(null);
   const [pan] = useState(() => new Animated.ValueXY());

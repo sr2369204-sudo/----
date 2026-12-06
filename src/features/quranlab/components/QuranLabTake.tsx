@@ -1,7 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, Vibration } from 'react-native';
+import {
+  ActivityIndicator,
+  Animated,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  Vibration,
+} from 'react-native';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
@@ -25,6 +34,7 @@ import {
   type LiveToken,
 } from '../feedback/live-compare';
 import type { QuranLabWordReview } from '../feedback/recitation-review';
+import { useTasmi3DevStore } from '../state/tasmi3-dev-store';
 import { joinAyahUnits } from '../feedback/multi-ayah';
 import { createSessionGate } from '../feedback/scheduling';
 import {
@@ -569,6 +579,28 @@ export function QuranLabTake({
     };
   }, [wordCount]);
 
+  // The diagnostic box is for a developer, not for a reader: it is off until it
+  // is turned on in the settings screen.
+  const showDiagnostics = useTasmi3DevStore((state) => state.diagnostics) === true;
+  // A quiet halo behind the stop button, so a running take reads as running at a
+  // glance without a line of text saying so.
+  const pulse = useRef(new Animated.Value(0)).current;
+  const listening = phase === 'listening';
+  useEffect(() => {
+    if (!listening) {
+      pulse.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 1500, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 0, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [listening, pulse]);
+
   const startTone = useAudioPlayer(START_TONE);
   const mutedRef = useRef(muted);
   // The words already buzzed for, so a word that stays flagged never buzzes
@@ -752,26 +784,50 @@ export function QuranLabTake({
   return (
     <View style={[styles.section, { borderColor: colors.border }]}>
       <Text style={[styles.title, { color: colors.text }]}>الاستماع والتحليل (Quran Lab)</Text>
-      <View style={[styles.ring, { borderColor: running ? 'rgba(198,40,40,0.32)' : 'rgba(201,162,39,0.45)' }]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={running ? 'إيقاف التسميع' : 'بدء التسميع'}
-          disabled={busy || (!running && !canAnalyze)}
-          onPress={() => void (running ? stop() : start())}
-          style={({ pressed }) => [
-            styles.button,
-            { backgroundColor: running ? '#C62828' : '#C9A227' },
-            pressed && styles.pressed,
-            (busy || (!running && !canAnalyze)) && styles.disabled,
+      <View style={styles.ring}>
+        {running && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.halo,
+              {
+                opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.42, 0] }),
+                transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.55] }) }],
+              },
+            ]}
+          />
+        )}
+        <View
+          style={[
+            styles.ringInner,
+            running
+              ? { borderColor: 'rgba(198,40,40,0.55)' }
+              : { borderColor: 'rgba(201,162,39,0.55)' },
           ]}>
-          {busy ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Ionicons name={running ? 'stop' : 'mic'} size={30} color={running ? '#FFFFFF' : '#0B231A'} />
-          )}
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={running ? 'إيقاف التسميع' : 'بدء التسميع'}
+            disabled={busy || (!running && !canAnalyze)}
+            onPress={() => void (running ? stop() : start())}
+            style={({ pressed }) => [
+              styles.button,
+              running ? styles.buttonRecording : styles.buttonIdle,
+              pressed && styles.pressed,
+              (busy || (!running && !canAnalyze)) && styles.disabled,
+            ]}>
+            {busy ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Ionicons
+                name={running ? 'stop' : 'mic'}
+                size={running ? 26 : 30}
+                color={running ? '#FFFFFF' : '#0B231A'}
+              />
+            )}
+          </Pressable>
+        </View>
       </View>
-      <Text style={[styles.timer, { color: running ? '#C62828' : colors.textSecondary }]}>
+      <Text style={[styles.timer, { color: running ? colors.text : colors.textSecondary }]}>
         {phaseLabel}
       </Text>
 
@@ -781,7 +837,7 @@ export function QuranLabTake({
         </Text>
       )}
 
-      {running && (
+      {running && showDiagnostics && (
         <View style={[styles.live, { backgroundColor: colors.backgroundSelected }]}>
           <Text style={[styles.liveLabel, { color: colors.textSecondary }]}>
             {heardCount >= 1
@@ -843,7 +899,31 @@ export function QuranLabTake({
 const styles = StyleSheet.create({
   section: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12, gap: 8 },
   title: { fontSize: 13, fontWeight: '800', textAlign: 'right' },
-  ring: { alignSelf: 'center', borderWidth: 2, borderRadius: 999, padding: 6 },
+  ring: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
+  halo: {
+    position: 'absolute',
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    backgroundColor: 'rgba(198,40,40,0.55)',
+  },
+  ringInner: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buttonRecording: {
+    backgroundColor: '#C62828',
+    shadowColor: '#C62828',
+    shadowOpacity: 0.45,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+  },
+  buttonIdle: { backgroundColor: '#C9A227' },
   button: { width: 58, height: 58, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.8 },
   disabled: { opacity: 0.5 },
