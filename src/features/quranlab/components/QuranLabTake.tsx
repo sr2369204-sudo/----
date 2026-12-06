@@ -376,9 +376,15 @@ export function QuranLabTake({
       if (wrong) flagged += 1;
       const list = perAyah.get(slice.ayahNumber) ?? [];
       const letters = wrong ? wordLetters(aligner, word) : null;
+      // Green is a claim about a word he said, so it is only given to a word the
+      // model actually heard and matched. A word the place walked over, or one
+      // it had to doubt, is left plain: the take says nothing about it.
+      const heardIt = (aligner.consumed[word] ?? 0) > 0 && (aligner.doubted[word] ?? 0) === 0;
+      const state = wrong ? 'wrong' : heardIt ? 'ok' : 'plain';
       list.push({
         index: pageWord - slice.start,
         flagged: wrong,
+        state,
         reasons: wrong
           ? [aligner.hits[word] === 0 ? 'لم تُسمع هذه الكلمة' : 'كلمة مختلفة عمّا هو متوقع']
           : [],

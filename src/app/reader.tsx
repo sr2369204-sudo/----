@@ -706,7 +706,9 @@ export default function ReaderScreen() {
       const reviews = tasmi3Feedback[ayah.ayahNumber] ?? [];
       for (let index = 0; index < ayah.words.length; index += 1) {
         const review = reviews.find((entry) => entry.index === index);
-        if (review?.flagged) {
+        if (review?.state === 'plain') {
+          states.push('pending');
+        } else if (review?.flagged) {
           states.push('wrong');
         } else if (start + index < reached) {
           states.push('ok');

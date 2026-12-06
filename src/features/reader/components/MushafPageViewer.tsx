@@ -1351,6 +1351,8 @@ function setTasmi3Reveal(reveals) {
         ? review.reasons.filter((reason) => typeof reason === "string")
         : [];
       if (!element) continue;
+      const state = review.state === "plain" ? "plain" : review.flagged ? "wrong" : "ok";
+      if (state === "plain") continue;
       const status = review.flagged
         ? "موضع محتمل للمراجعة" + (reasons.length ? ": " + reasons.join("، ") : "")
         : "لم يرصد المحرك اختلافًا محتملًا";
