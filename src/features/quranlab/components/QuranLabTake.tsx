@@ -658,7 +658,7 @@ export function QuranLabTake({
   return (
     <View style={[styles.section, { borderColor: colors.border }]}>
       <Text style={[styles.title, { color: colors.text }]}>الاستماع والتحليل (Quran Lab)</Text>
-      <View style={[styles.ring, { borderColor: running ? 'rgba(198,40,40,0.32)' : 'rgba(201,151,60,0.38)' }]}>
+      <View style={[styles.ring, { borderColor: running ? 'rgba(198,40,40,0.32)' : 'rgba(201,162,39,0.45)' }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={running ? 'إيقاف التسميع' : 'بدء التسميع'}
@@ -666,14 +666,14 @@ export function QuranLabTake({
           onPress={() => void (running ? stop() : start())}
           style={({ pressed }) => [
             styles.button,
-            { backgroundColor: running ? '#C62828' : colors.primary },
+            { backgroundColor: running ? '#C62828' : '#C9A227' },
             pressed && styles.pressed,
             (busy || (!running && !canAnalyze)) && styles.disabled,
           ]}>
           {busy ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Ionicons name={running ? 'stop' : 'mic'} size={30} color="#FFFFFF" />
+            <Ionicons name={running ? 'stop' : 'mic'} size={30} color={running ? '#FFFFFF' : '#0B231A'} />
           )}
         </Pressable>
       </View>

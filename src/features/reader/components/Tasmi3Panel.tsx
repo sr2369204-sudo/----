@@ -35,16 +35,12 @@ import {
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
 import { QuranLabTake } from '@/features/quranlab/components/QuranLabTake';
-import { Tasmi3Card, type Tasmi3WordState } from '@/features/reader/components/Tasmi3Card';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import { cancelQuranLabTake, quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 
-/** The two tones of a take: one to open it, one for a word to look at. */
-const START_TONE = require('../../../../assets/sounds/tasmi3-start.wav');
-const WRONG_TONE = require('../../../../assets/sounds/tasmi3-wrong.wav');
 /** Folder inside the document directory that keeps the reader's own recordings. */
 const RECORDINGS_DIRECTORY = 'recordings';
 /** The panel lists only the newest takes it can show without crowding. */
@@ -59,7 +55,7 @@ type Props = {
   onProgress?: (word: number | null) => void;
   onAyahFeedback?: (ayahNumber: number, reviews: QuranLabWordReview[]) => void;
   /** The words of the scope, in order: passed, to look at, or not reached. */
-  wordStatus?: Tasmi3WordState[] | null;
+  wordStatus?: ('ok' | 'wrong' | 'pending')[] | null;
   /** How many words the page has uncovered so far. */
   reachedWord?: number | null;
   onHide: () => void;
@@ -102,12 +98,7 @@ export function Tasmi3Panel({
   // True while Quran Lab is listening, so the floating control shows the same
   // stop state as the panel's own button.
   const [takeRunning, setTakeRunning] = useState(false);
-  // The tones are his choice mid-take: a switch on the card silences both.
-  const [muted, setMuted] = useState(false);
-  const mutedRef = useRef(false);
-  const startTone = useAudioPlayer(START_TONE);
-  const wrongTone = useAudioPlayer(WRONG_TONE);
-  const wrongSeen = useRef(0);
+
   const stopTakeRef = useRef<(() => void) | null>(null);
   const [pan] = useState(() => new Animated.ValueXY());
   const panOffset = useRef({ x: 0, y: 0 });
@@ -315,43 +306,23 @@ export function Tasmi3Panel({
     onExit();
   }
 
-  /** One short tone, never louder than the voice he is reciting with. */
-  function playTone(player: typeof startTone): void {
-    if (mutedRef.current) return;
-    try {
-      void player.seekTo(0);
-      player.play();
-    } catch {
-      // A tone is a courtesy: it must never break a take.
-    }
-  }
-
   function handleTakeRunningChange(isRunning: boolean, stop?: () => void): void {
     setTakeRunning(isRunning);
     stopTakeRef.current = stop ?? null;
     if (isRunning) {
       setExpanded(false);
-      wrongSeen.current = 0;
-      playTone(startTone);
     }
   }
 
-  useEffect(() => {
-    mutedRef.current = muted;
-  }, [muted]);
-
-  // A word that needs a look gets one soft, low tone; a word that stays flagged
-  // never repeats it.
-  useEffect(() => {
-    const flagged = (wordStatus ?? []).filter((state) => state === 'wrong').length;
-    if (flagged > wrongSeen.current) {
-      wrongSeen.current = flagged;
-      playTone(wrongTone);
-    } else if (flagged < wrongSeen.current) {
-      wrongSeen.current = flagged;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the tone players are stable.
-  }, [wordStatus]);
+  // The line under the header: how far the take has gone, and where a word needs
+  // a look. It is the same thin line the rest of the app uses for progress.
+  const words = wordStatus ?? [];
+  const totalWords = words.length;
+  const passedWords = Math.max(0, Math.min(totalWords, reachedWord ?? 0));
+  const linePercent = totalWords > 0 ? Math.round((passedWords / totalWords) * 100) : 0;
+  const wrongMarks = words
+    .map((state, index) => (state === 'wrong' ? index : -1))
+    .filter((index) => index >= 0);
 
   if (!visible) {
     return null;
@@ -389,6 +360,21 @@ export function Tasmi3Panel({
               <Ionicons name="mic" size={20} color={colors.primary} />
             </View>
           </View>
+
+          {takeRunning && totalWords > 0 && (
+            <View style={styles.progress}>
+              <View style={[styles.progressFill, { width: `${linePercent}%` }]} />
+              {wrongMarks.map((index) => (
+                <View
+                  key={index}
+                  style={[
+                    styles.progressMark,
+                    { right: `${totalWords > 1 ? (index / (totalWords - 1)) * 100 : 0}%` },
+                  ]}
+                />
+              ))}
+            </View>
+          )}
 
           <View style={[styles.notice, { backgroundColor: colors.backgroundSelected }]}>
             <Ionicons name="eye-off-outline" size={20} color={colors.primary} />
@@ -533,19 +519,7 @@ export function Tasmi3Panel({
           </Pressable>
           {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       </View>
-      {isListening && quranLabAvailable() ? (
-        <View style={{ width: Math.min(screenWidth - 36, 420) }}>
-          <Tasmi3Card
-            words={wordStatus ?? []}
-            reached={reachedWord ?? 0}
-            scopeLabel={describeScope(scope)}
-            muted={muted}
-            onToggleMute={() => setMuted((value) => !value)}
-            onStop={() => stopTakeRef.current?.()}
-            onExit={() => void exitTasmi3()}
-          />
-        </View>
-      ) : isListening ? (
+      {isListening ? (
         <View style={styles.liveControls}>
           <Pressable
             accessibilityRole="button"
@@ -703,6 +677,15 @@ const styles = StyleSheet.create({
   headerIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 20, fontWeight: '900', textAlign: 'right' },
   subtitle: { marginTop: 4, fontSize: 13, textAlign: 'right' },
+  progress: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: 'rgba(201,162,39,0.22)',
+    overflow: 'hidden',
+    justifyContent: 'center',
+  },
+  progressFill: { position: 'absolute', right: 0, height: 3, borderRadius: 2, backgroundColor: '#2F9B74' },
+  progressMark: { position: 'absolute', width: 3, height: 9, borderRadius: 2, backgroundColor: '#C0492F' },
   notice: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, padding: 12 },
   noticeText: { flex: 1, fontSize: 13, lineHeight: 21, textAlign: 'right' },
   recordRing: { alignSelf: 'center', width: 96, height: 96, borderRadius: 48, borderWidth: 3, alignItems: 'center', justifyContent: 'center' },
