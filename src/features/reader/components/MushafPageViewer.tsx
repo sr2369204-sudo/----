@@ -57,6 +57,11 @@ type Props = {
    * possible on this phone.
    */
   fonts: Pick<CachedMushafPage, 'fontUri' | 'basmalaFontUri' | 'fontBase64' | 'basmalaFontBase64'>;
+  /**
+   * Sideways: lay the page out at the full width, which makes the text large,
+   * and let the reader scroll down through the page instead of seeing it whole.
+   */
+  scrollPage?: boolean;
   fontSize: number;
   markerScale?: number;
   showTajweed: boolean;
@@ -199,6 +204,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   page,
   fonts,
   fontSize,
+  scrollPage = false,
   markerScale = 1,
   showTajweed,
   isDark,
@@ -252,8 +258,9 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       showTajweed,
       isDark,
       tasmi3Active,
+      scrollPage,
     );
-  }, [fonts, fontsFromFile, fontSize, isDark, markerScale, page, showTajweed, tasmi3Active]);
+  }, [fonts, fontsFromFile, fontSize, isDark, markerScale, page, showTajweed, scrollPage, tasmi3Active]);
   // A stable source object prevents react-native-webview from reloading the
   // document on unrelated parent re-renders, which would flash and re-fit.
   const source = useMemo(
@@ -571,7 +578,8 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         onLoad={syncOverlays}
         onMessage={onNativeMessage}
         javaScriptEnabled
-        scrollEnabled={false}
+        scrollEnabled={scrollPage}
+        nestedScrollEnabled={scrollPage}
         style={styles.webView}
       />
     </View>
@@ -588,6 +596,7 @@ function createMushafHtml(
   showTajweed: boolean,
   isDark: boolean,
   tasmi3Active: boolean,
+  scrollPage: boolean,
 ): string {
   const sourceLineCount = Math.max(...page.lines.map((line) => line.lineNumber), 15);
   const rowOffset =
@@ -685,6 +694,31 @@ body {
     );
   }
 }
+${scrollPage ? `
+/* Sideways the page is wider than it is tall. It is laid out at the full
+   width, which sets the text size, so it runs taller than the screen and the
+   reader scrolls down through it instead of seeing the whole page at once. */
+html, body { height: auto; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.page {
+  position: relative;
+  left: auto;
+  top: auto;
+  transform: none;
+  height: auto;
+  max-width: none;
+  padding: 10px 12px 24px;
+  container-type: inline-size;
+}
+.page .lines {
+  flex: 0 0 auto;
+  grid-template-rows: repeat(${sourceLineCount}, var(--mushaf-row-height, calc(var(--quran-rendered-font-size, var(--quran-font-size)) * 1.6)));
+}
+@supports (width: 1cqi) {
+  .page {
+    --quran-font-size: min(${baseFontSize}px, 17cqi);
+  }
+}
+` : ''}
 .page-header {
   display: flex;
   flex: 0 0 17px;
@@ -1259,11 +1293,25 @@ let recitationAyahId = null;
 
 function selectRecitationAyah(id) {
   recitationAyahId = typeof id === "string" ? id : null;
+  const rects = recitationAyahId ? ayahFrameRects([recitationAyahId]) : [];
   renderFrameBoxes(
     document.getElementById("recitation-layer"),
-    recitationAyahId ? ayahFrameRects([recitationAyahId]) : [],
+    rects,
     "recitation-box",
   );
+  // Only part of the page is on screen when it is scrolled, so the verse being
+  // recited is brought into view instead of being followed off the screen.
+  if (SCROLL_MODE && rects.length > 0) {
+    const top = Math.min(...rects.map((rect) => rect.y));
+    const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
+    const margin = 24;
+    if (top < margin || bottom > window.innerHeight - margin) {
+      window.scrollTo({
+        top: Math.max(0, window.scrollY + top - window.innerHeight * 0.3),
+        behavior: "smooth",
+      });
+    }
+  }
 }
 window.selectRecitationAyah = selectRecitationAyah;
 
@@ -1623,6 +1671,45 @@ function fitMushafText() {
 }
 
 /**
+ * Row height for the scrolled (sideways) page, measured from the page itself.
+ *
+ * A row has to hold the tallest line's ink, not its font size: the QCF page
+ * font draws its vowels above and below the letters, so its own line box is
+ * shorter than what the reader sees and lines laid out on it touch. The ink
+ * height of the tallest line is measured from the loaded font, and the row is
+ * given a little air above and below it.
+ */
+const ROW_AIR_RATIO = 1.06;
+
+function fitRowHeight() {
+  if (!SCROLL_MODE || !linesElement) return;
+  const rows = [...linesElement.querySelectorAll(".line")];
+  const firstInner = rows[0] ? rows[0].querySelector(".line-inner") : null;
+  if (!firstInner) return;
+  const size = Number.parseFloat(getComputedStyle(firstInner).fontSize);
+  if (!Number.isFinite(size) || size <= 0) return;
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.font = size + "px " + getComputedStyle(firstInner).fontFamily;
+  let tallest = 0;
+  for (const row of rows) {
+    const inner = row.querySelector(".line-inner");
+    const text = inner ? (inner.textContent || "").trim() : "";
+    if (!text) continue;
+    const metrics = context.measureText(text);
+    const ink =
+      (metrics.actualBoundingBoxAscent || 0) + (metrics.actualBoundingBoxDescent || 0);
+    if (ink > tallest) tallest = ink;
+  }
+  if (tallest <= 0) return;
+  linesElement.style.setProperty(
+    "--mushaf-row-height",
+    Math.ceil(tallest * ROW_AIR_RATIO) + "px",
+  );
+}
+
+/**
  * Spreads every line that already covers most of the column over the full
  * column width.
  *
@@ -1700,6 +1787,7 @@ function layOutPage() {
   fittedWidth = pageElement.clientWidth;
   fittedHeight = pageElement.clientHeight;
   fitMushafText();
+  fitRowHeight();
   // The frames are measured against the final metrics of the page, so they are
   // redrawn once the fit has settled instead of tracking the intermediate ones.
   selectMushafElements(selectedIds);
@@ -1739,6 +1827,8 @@ function waitForBoxAndLayOut() {
 function preparePage() {
   waitForBoxAndLayOut();
 }
+
+const SCROLL_MODE = ${scrollPage ? 'true' : 'false'};
 
 const FONTS_FROM_FILE = ${fontsFromFile ? 'true' : 'false'};
 
@@ -1849,7 +1939,7 @@ document.body.addEventListener("pointerdown", (event) => {
       emitSelection(button, "longPress");
     }, 500);
   }
-  document.body.setPointerCapture(event.pointerId);
+  if (!SCROLL_MODE) document.body.setPointerCapture(event.pointerId);
   pointerStart = { x: event.clientX, y: event.clientY, time: Date.now() };
   isPanning = false;
   lastPostedDx = 0;
@@ -1864,14 +1954,14 @@ document.body.addEventListener("pointermove", (event) => {
     window.clearTimeout(longPressTimer);
     longPressTimer = null;
   }
-  if (!isPanning && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.1) {
+  if (!SCROLL_MODE && !isPanning && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.1) {
     isPanning = true;
     lastPostedDx = dx;
     postPageMessage({ type: "pan-start", x: event.clientX, y: event.clientY });
     postPageMessage({ type: "pan-update", dx: dx, dy: dy });
     return;
   }
-  if (isPanning && Math.abs(dx - lastPostedDx) >= PAN_UPDATE_THRESHOLD_PX) {
+  if (!SCROLL_MODE && isPanning && Math.abs(dx - lastPostedDx) >= PAN_UPDATE_THRESHOLD_PX) {
     lastPostedDx = dx;
     postPageMessage({ type: "pan-update", dx: dx, dy: dy });
   }

@@ -242,7 +242,10 @@ export default function ReaderScreen() {
   const [navAnimation] = useState(() => new Animated.Value(0));
   // JS-driven twin of navAnimation: size/radius can't run on the native driver.
   const [navGrow] = useState(() => new Animated.Value(0));
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  // Sideways, the page is a column in the middle of the screen and the empty
+  // margins either side of it are the same background the page sits on.
+  const isLandscape = windowWidth > windowHeight;
   const [navFullHeight, setNavFullHeight] = useState(96);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('none');
   const [ayahRepeatCount, setAyahRepeatCount] = useState(1);
@@ -2266,7 +2269,7 @@ export default function ReaderScreen() {
         </Link>
         </StaggerIn>
 
-        <StaggerIn anim={navAnimation} from={0.7} to={0.92} style={{ flex: 1 }}>
+        <StaggerIn anim={navAnimation} from={0.7} to={0.92} style={styles.navCenterSlot}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="الانتقال إلى موضع آخر"
@@ -2362,6 +2365,7 @@ export default function ReaderScreen() {
           prev2Page={prev2PageQuery.data ?? null}
           next2Page={next2PageQuery.data ?? null}
           fontSize={MUSHAF_FONT_SIZE}
+          scrollPage={isLandscape}
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
           showTajweed={showTajweed}
           isDark={isNightTheme}
@@ -3252,8 +3256,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+  navCenterSlot: {
+    flex: 1,
+    alignItems: 'center',
+  },
   navCenterInfo: {
     flex: 1,
+    // Held sideways the bar has room to spare; without a cap the box stretches
+    // into a wide empty pill across the middle of the screen.
+    maxWidth: 320,
     alignItems: 'center',
     justifyContent: 'center',
     marginHorizontal: 10,
