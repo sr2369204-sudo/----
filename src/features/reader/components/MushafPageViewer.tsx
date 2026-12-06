@@ -1636,10 +1636,28 @@ function signalPageReady() {
   postPageMessage({ type: "ready" });
 }
 
-// The fit runs once, while the page is still hidden, so the first visible paint
-// already carries the final metrics. Re-fitting after paint is what produced
-// the visible font-size jump during page turns.
-function preparePage() {
+/**
+ * Whether the page has a box to be measured in. The lines are fractions of the
+ * page's height, so a box with no size is not a small page: it is a page whose
+ * every row collapses to nothing, which gathers the whole text in a strip at the
+ * middle and can never be undone, because the fit runs once.
+ */
+function boxIsMeasured() {
+  return !!pageElement && pageElement.clientWidth > 0 && pageElement.clientHeight > 0;
+}
+
+/** The box size the page was last fitted to, so an unchanged box costs nothing. */
+let fittedWidth = 0;
+let fittedHeight = 0;
+
+/**
+ * Measures and lays the page out, and refuses to do it against a box that has no
+ * size. Returns whether the page is laid out.
+ */
+function layOutPage() {
+  if (!boxIsMeasured()) return false;
+  fittedWidth = pageElement.clientWidth;
+  fittedHeight = pageElement.clientHeight;
   fitMushafText();
   // The frames are measured against the final metrics of the page, so they are
   // redrawn once the fit has settled instead of tracking the intermediate ones.
@@ -1648,7 +1666,37 @@ function preparePage() {
   selectRecitationWord(recitationWordId);
   setTasmi3Reveal(tasmi3Reveal);
   renderTopicBandBoxes(topicBands);
-  signalPageReady();
+  return true;
+}
+
+/**
+ * Waits for the page to get a real box, then lays it out. A page that is asked
+ * to fit before it has a size is retried rather than fitted, because a fit
+ * against nothing is permanent.
+ */
+function waitForBoxAndLayOut() {
+  if (layOutPage()) {
+    signalPageReady();
+    return;
+  }
+  let attempts = 0;
+  const retry = () => {
+    if (pageReadySignalled) return;
+    if (layOutPage()) {
+      signalPageReady();
+      return;
+    }
+    attempts += 1;
+    if (attempts < 120) requestAnimationFrame(retry);
+  };
+  requestAnimationFrame(retry);
+}
+
+// The fit runs once, while the page is still hidden, so the first visible paint
+// already carries the final metrics. Re-fitting after paint is what produced
+// the visible font-size jump during page turns.
+function preparePage() {
+  waitForBoxAndLayOut();
 }
 
 const FONTS_FROM_FILE = ${fontsFromFile ? 'true' : 'false'};
@@ -1691,20 +1739,38 @@ if (document.fonts && document.fonts.ready) {
 // A viewport change (rotation, split screen) invalidates the fit. The page is
 // hidden for the recalculation so the new metrics are never painted as a jump.
 let refitScheduled = false;
-window.addEventListener("resize", () => {
+function scheduleRefit() {
   if (refitScheduled) return;
   refitScheduled = true;
   requestAnimationFrame(() => {
     refitScheduled = false;
+    // A box with no size is a layout in progress, not a new layout: the page is
+    // left exactly as it is and the next real size brings the refit.
+    if (!boxIsMeasured()) return;
+    if (
+      pageReadySignalled &&
+      pageElement.clientWidth === fittedWidth &&
+      pageElement.clientHeight === fittedHeight
+    ) {
+      return;
+    }
+    // Before the first fit, preparePage owns the layout: it runs once the fonts
+    // are ready, and it already waits for a real box.
+    if (!pageReadySignalled) return;
     if (pageElement) pageElement.classList.remove("is-ready");
-    fitMushafText();
-    selectMushafElements(selectedIds);
-    selectRecitationAyah(recitationAyahId);
-    selectRecitationWord(recitationWordId);
-    renderTopicBandBoxes(topicBands);
+    layOutPage();
     if (pageElement) pageElement.classList.add("is-ready");
   });
-});
+}
+window.addEventListener("resize", scheduleRefit);
+
+// The box can also change size without the viewport changing: a panel opening,
+// the keyboard, or a native call that makes the system re-lay the view out. The
+// observer is the reason a page that was fitted against a wrong size recovers
+// instead of staying broken until the document reloads.
+if (typeof ResizeObserver === "function" && pageElement) {
+  new ResizeObserver(() => scheduleRefit()).observe(pageElement);
+}
 
 let pointerStart = null;
 let isPanning = false;
