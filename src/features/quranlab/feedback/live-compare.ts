@@ -208,6 +208,8 @@ const LEAD = 40;
 const LEAD_DECIDE = 4;
 /** How many words of the scope the start may be placed past. */
 const LEAD_WORDS = 3;
+/** How many opening sounds settle that the take starts at the scope's start. */
+const LEAD_OPEN = 4;
 /** How many words in a row must be wrong before the place is doubted. */
 const RUN = 2;
 /** How many upcoming sounds are compared when looking for a better place. */
@@ -544,6 +546,18 @@ function placeStart(
   end: number,
 ): { heard: number; path: number } {
   const path = aligner.path;
+  // If the take opens with the scope's own first sounds, it starts at the scope's
+  // first word. Without this, a word repeated at the very start can look like
+  // something he said before the scope, and the whole page reads one word late.
+  const opening = Math.min(LEAD_OPEN, end - from, path.length);
+  let opensClean = opening > 0;
+  for (let k = 0; k < opening; k += 1) {
+    if (path[k] !== heard[from + k]) {
+      opensClean = false;
+      break;
+    }
+  }
+  if (opensClean) return { heard: from, path: 0 };
   const starts: number[] = [0];
   for (let w = 1; w < Math.min(aligner.wordEnd.length, LEAD_WORDS); w += 1) {
     const at = aligner.wordEnd[w - 1];
@@ -626,7 +640,7 @@ function resumeAt(aligner: Aligner, heard: number[], from: number, end: number):
   const path = aligner.path;
   for (let j = from + 1; j < end; j += 1) {
     const span = Math.min(REPEAT_RESUME, end - j, path.length - aligner.ei);
-    if (span < REPEAT_RESUME) break;
+    if (span < 2) break;
     let k = 0;
     while (k < span && path[aligner.ei + k] === heard[j + k]) k += 1;
     if (k === span) return j;
