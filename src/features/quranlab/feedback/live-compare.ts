@@ -737,14 +737,25 @@ function reachedAt(aligner: Aligner, ei: number): number {
  * sounds he said for it, so a word he needs to look at can be shown beside what
  * the model heard him say.
  */
-export function wordLetters(aligner: Aligner, word: number): { expected: string; heard: string } {
+export function wordLetters(aligner: Aligner, word: number): {
+  expected: string;
+  heard: string;
+  /** How many sounds the word has in the reference. */
+  expectedCount: number;
+  /** How many sounds of it the model actually spent on it. */
+  heardCount: number;
+} {
   const end = aligner.wordEnd[word] ?? 0;
   const start = word > 0 ? (aligner.wordEnd[word - 1] ?? 0) : 0;
   const letters = (ids: number[]): string =>
     ids.map((id) => TOKEN_LETTERS[id] ?? '').join('');
+  const expectedIds = aligner.path.slice(start, end);
+  const heardIds = aligner.heardOf[word] ?? [];
   return {
-    expected: letters(aligner.path.slice(start, end)),
-    heard: letters(aligner.heardOf[word] ?? []),
+    expected: letters(expectedIds),
+    heard: letters(heardIds),
+    expectedCount: expectedIds.length,
+    heardCount: heardIds.length,
   };
 }
 

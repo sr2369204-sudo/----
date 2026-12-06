@@ -962,6 +962,7 @@ body.tasmi3-hidden-page .word.tasmi3-revealed {
 #tasmi3-word-pop .tasmi3-pop-label { color: #9fbfae; }
 #tasmi3-word-pop .tasmi3-pop-value { color: #f1ecdd; font-weight: 700; }
 #tasmi3-word-pop .tasmi3-pop-row.heard .tasmi3-pop-value { color: #e8c9a8; }
+#tasmi3-word-pop .tasmi3-pop-row.count .tasmi3-pop-value { color: #d8cfa8; font-weight: 500; }
 #tasmi3-word-pop .tasmi3-pop-close {
   align-self: flex-start;
   padding: 6px 14px;
@@ -1329,6 +1330,8 @@ function setTasmi3Reveal(reveals) {
     element.removeAttribute("title");
     element.removeAttribute("data-tasmi3-expected");
     element.removeAttribute("data-tasmi3-heard");
+    element.removeAttribute("data-tasmi3-expected-count");
+    element.removeAttribute("data-tasmi3-heard-count");
   });
   hideTasmi3WordPop();
   if (!tasmi3Reveal) return;
@@ -1367,6 +1370,12 @@ function setTasmi3Reveal(reveals) {
         if (typeof review.heard === "string") {
           element.setAttribute("data-tasmi3-heard", review.heard);
         }
+        if (Number.isInteger(review.expectedCount)) {
+          element.setAttribute("data-tasmi3-expected-count", String(review.expectedCount));
+        }
+        if (Number.isInteger(review.heardCount)) {
+          element.setAttribute("data-tasmi3-heard-count", String(review.heardCount));
+        }
       }
       element.setAttribute(
         "aria-label",
@@ -1385,6 +1394,35 @@ window.setTasmi3Reveal = setTasmi3Reveal;
  * its place. It reads nothing but the attributes the take already set, and it
  * writes them with textContent, never as markup.
  */
+const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+
+/** A count in the app's own digits. */
+function arabicNumber(value) {
+  return String(value)
+    .split("")
+    .map((digit) => ARABIC_DIGITS[Number(digit)] ?? digit)
+    .join("");
+}
+
+/** "أربعة أحرف", "حرفين", "حرف" — the shape the count takes in Arabic. */
+function lettersWord(count, accusative) {
+  if (count === 1) return accusative ? "حرفًا واحدًا" : "حرف";
+  if (count === 2) return "حرفين";
+  if (count <= 10) return arabicNumber(count) + " أحرف";
+  return arabicNumber(count) + " حرفًا";
+}
+
+/**
+ * How much of the word reached the model, in one line he can act on: how many
+ * of the word's sounds it heard, out of how many. A word it heard nothing of
+ * says so plainly instead of showing an empty string.
+ */
+function howMuchWasHeard(heardCount, expectedCount) {
+  if (!heardCount) return "لم يسمع من هذه الكلمة شيئًا";
+  if (!expectedCount) return "سمع " + lettersWord(heardCount, true);
+  return "سمع " + lettersWord(heardCount, true) + " من " + lettersWord(expectedCount, false);
+}
+
 function hideTasmi3WordPop() {
   const pop = document.getElementById("tasmi3-word-pop");
   if (pop) pop.hidden = true;
@@ -1409,6 +1447,8 @@ function showTasmi3WordPop(element) {
   const expected =
     label.split("،")[0].trim() || element.getAttribute("data-tasmi3-expected") || "";
   const heard = element.getAttribute("data-tasmi3-heard") || "";
+  const heardCount = Number(element.getAttribute("data-tasmi3-heard-count") || heard.length || 0);
+  const expectedCount = Number(element.getAttribute("data-tasmi3-expected-count") || 0);
   pop.textContent = "";
   const row = (label, value, kind) => {
     const line = document.createElement("div");
@@ -1424,7 +1464,8 @@ function showTasmi3WordPop(element) {
     pop.appendChild(line);
   };
   row("الكلمة", expected, "expected");
-  row("ما سمعه التطبيق", heard || "لم يسمع هذه الكلمة", "heard");
+  row("الحروف", howMuchWasHeard(heardCount, expectedCount), "count");
+  if (heardCount > 0) row("ما سمعه التطبيق", heard, "heard");
   const close = document.createElement("button");
   close.type = "button";
   close.className = "tasmi3-pop-close";

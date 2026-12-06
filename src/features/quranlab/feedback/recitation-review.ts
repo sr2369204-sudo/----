@@ -12,4 +12,7 @@ export type QuranLabWordReview = {
   expected?: string;
   /** What the model heard him say for it, in the same letters. */
   heard?: string;
+  /** How many sounds the word has, and how many of them the model spent on it. */
+  expectedCount?: number;
+  heardCount?: number;
 };

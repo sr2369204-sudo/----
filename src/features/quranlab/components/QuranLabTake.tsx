@@ -96,6 +96,11 @@ const START_TONE = require('../../../../assets/sounds/tasmi3-start.wav');
 const START_TONE_MS = 260;
 /** One short, quiet buzz for a word to look at. */
 const WRONG_BUZZ_MS = 35;
+/**
+ * How long to wait before buzzing again. Several words can be flagged in one
+ * pass, and three buzzes in a row read as an alarm rather than as "look here".
+ */
+const BUZZ_GAP_MS = 700;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise<T | null>((resolve) => {
@@ -398,7 +403,9 @@ export function QuranLabTake({
         // the microphone, so it can fire now, while he is still reciting.
         if (!buzzedRef.current.has(word)) {
           buzzedRef.current.add(word);
-          if (!mutedRef.current) {
+          const now = Date.now();
+          if (!mutedRef.current && now - lastBuzzRef.current >= BUZZ_GAP_MS) {
+            lastBuzzRef.current = now;
             try {
               Vibration.vibrate(WRONG_BUZZ_MS);
             } catch {
@@ -423,6 +430,8 @@ export function QuranLabTake({
           : [],
         expected: letters?.expected,
         heard: letters?.heard,
+        expectedCount: letters?.expectedCount,
+        heardCount: letters?.heardCount,
       });
       perAyah.set(slice.ayahNumber, list);
     }
@@ -565,6 +574,7 @@ export function QuranLabTake({
   // The words already buzzed for, so a word that stays flagged never buzzes
   // twice and only a newly flagged word is felt.
   const buzzedRef = useRef<Set<number>>(new Set());
+  const lastBuzzRef = useRef(0);
   useEffect(() => {
     mutedRef.current = muted;
   }, [muted]);
@@ -596,6 +606,7 @@ export function QuranLabTake({
     const runId = runIdRef.current;
     heardWordsRef.current = 0;
     buzzedRef.current.clear();
+    lastBuzzRef.current = 0;
     progressRef.current = 0;
     stallRef.current = 0;
     lastSettledRef.current = -1;
