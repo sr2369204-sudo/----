@@ -464,7 +464,10 @@ export function feedAligner(
       continue;
     }
     // Two sounds in a row that line up further on: he is somewhere else in the
-    // text and what is between was not heard.
+    // text and what is between was not heard. The words he jumped over are not a
+    // doubt: the place is not lost, he simply did not say them, and each one is
+    // judged on the sounds it actually got. A word whose only sound is the one
+    // that opens the next word is a word he left out, not a word he said.
     if (i + 1 < heard.length) {
       const next = heard[i + 1];
       let jump = -1;
@@ -475,11 +478,9 @@ export function feedAligner(
         }
       }
       if (jump > 0) {
-        for (let r = 0; r < jump; r += 1) {
-          note(aligner.word[aligner.ei + r], false);
-          aligner.doubted[aligner.word[aligner.ei + r]] += 1;
-        }
+        for (let r = 0; r < jump; r += 1) note(aligner.word[aligner.ei + r], false);
         aligner.ei += jump;
+        aligner.reached = reachedAt(aligner, aligner.ei);
         continue;
       }
     }

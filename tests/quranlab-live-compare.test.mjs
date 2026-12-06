@@ -233,6 +233,21 @@ test('a word left out at the start is red when his sounds begin at the next word
   assert.equal(isWordWrong(aligner, 2), false);
 });
 
+test('a word he left out is red even when its only sound opens the next word', () => {
+  // وَٱلْفَتْحُ then وَرَأَيْتَ: the و that opens وَرَأَيْتَ was heard while the
+  // place was still in وَٱلْفَتْحُ. That word has one sound of six, and the
+  // place jumped over it, so it is a word he did not say.
+  const aligner = createAligner([
+    BA, A, BAR,
+    TA, I, SEEN, U, JEEM, A, MEEM, I, NOON, A, SEEN, I, BAR,
+    RA, A, MEEM, I, BAR,
+  ]);
+  feedAligner(aligner, [BA, TA, RA, MEEM]);
+  assert.equal(isWordWrong(aligner, 1), true);
+  assert.equal(isWordWrong(aligner, 0), false);
+  assert.equal(isWordWrong(aligner, 2), false);
+});
+
 test('a word is never painted while it is still being heard', () => {
   const aligner = createAligner([BA, A, BAR, SEEN, U, RA, A, NOON, U, BAR]);
   feedAligner(aligner, [BA, SEEN, RA], 0, false);
