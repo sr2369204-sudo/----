@@ -591,3 +591,34 @@ test('the reference path carries a word\'s long vowel and not the assimilated la
   assert.deepEqual(JSON.parse(wordLetters(a, 1).detail).e, ['ل', 'ا', 'ه']);
   assert.deepEqual(JSON.parse(wordLetters(a, 3).detail).e, ['ر', 'ح', 'ي', 'م']);
 });
+
+// A missing long vowel makes the word red whatever the percentage (his rule).
+const QAALA = [28, A, 22, 34, 24, A, BAR];
+const sayQaala = (sounds) => {
+  const aligner = createAligner([BA, A, BAR, ...QAALA]);
+  feedAligner(aligner, [BA, ...sounds], 0, true);
+  return aligner;
+};
+
+test('وقال: with the alif heard it is green, without it it is red', () => {
+  const heardAlif = sayQaala([28, 22, 34, 24]);
+  assert.equal(heardAlif.wordSounds[1], 4);
+  assert.equal(isWordWrong(heardAlif, 1), false);
+  assert.equal(isWordConfirmed(heardAlif, 1), true);
+  const noAlif = sayQaala([28, 22, 24]);
+  assert.equal(noAlif.hits[1], 3);
+  assert.equal(isWordWrong(noAlif, 1), true);
+  assert.equal(isWordConfirmed(noAlif, 1), false);
+});
+
+test('a missing letter that is not a long vowel stays green at 75 percent', () => {
+  const a = say([3, 13, 25, 24, 34, 27, 11, 7, 25, 34, 26, 11, 7, 35]);
+  assert.equal(verdict(a, 3), 'green');
+});
+
+test('the basmala said exactly is green and nonsense is never green', () => {
+  const a = say([3, 13, 25, 24, 34, 27, 11, 7, 25, 34, 26, 11, 7, 35, 25]);
+  assert.deepEqual([0, 1, 2, 3].map((w) => verdict(a, w)), ['green', 'green', 'green', 'green']);
+  const nonsense = say([19, 12, 5, 9, 28, 14, 6, 20, 15, 8, 2, 16]);
+  for (let w = 0; w < nonsense.reached; w += 1) assert.notEqual(verdict(nonsense, w), 'green');
+});

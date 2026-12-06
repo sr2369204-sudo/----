@@ -321,6 +321,8 @@ export type Aligner = {
   extra: number[];
   /** Every sound heard inside a word, in order: [sound, kind, expected sound]. Kind 1 matched, 2 a different sound, 3 an extra one. */
   seq: [number, number, number][][];
+  /** Per path sound: whether it was heard as written at its place. */
+  hitAt: boolean[];
   /** The `path` index each ayah of the scope starts at. */
   boundaries: Set<number>;
   /** The next expected sound to line up. */
@@ -393,6 +395,7 @@ export function createAligner(units: number[], ayahWordCounts?: number[]): Align
     doubted: new Array(words.length).fill(0),
     extra: new Array(words.length).fill(0),
     seq: words.map(() => []),
+    hitAt: new Array(path.length).fill(false),
     boundaries,
     ei: 0,
     reached: 0,
@@ -412,6 +415,7 @@ export function resetAligner(aligner: Aligner): void {
   aligner.doubted.fill(0);
   aligner.extra.fill(0);
   for (const list of aligner.seq) list.length = 0;
+  aligner.hitAt.fill(false);
   aligner.ei = 0;
   aligner.reached = 0;
   aligner.lastMatched = -1;
@@ -509,6 +513,7 @@ export function feedAligner(
     }
     if (path[aligner.ei] === sound || taaMarbuta(aligner, aligner.ei, sound)) {
       note(aligner.word[aligner.ei], true);
+      aligner.hitAt[aligner.ei] = true;
       aligner.consumed[aligner.word[aligner.ei]] += 1;
       aligner.heardOf[aligner.word[aligner.ei]].push(sound);
       aligner.seq[aligner.word[aligner.ei]].push([sound, 1, path[aligner.ei]]);
@@ -888,6 +893,16 @@ function heardExactly(aligner: Aligner, index: number): boolean {
 }
 
 /** Letters of the word heard at their place, less the extra sounds put in among them. */
+/** Whether a long vowel of the word's pronounced path was not heard. */
+function longVowelMissing(aligner: Aligner, index: number): boolean {
+  const end = aligner.wordEnd[index] ?? 0;
+  const start = index > 0 ? (aligner.wordEnd[index - 1] ?? 0) : 0;
+  for (let at = start; at < end; at += 1) {
+    if (isLongVowel(aligner.path[at]) && !aligner.hitAt[at]) return true;
+  }
+  return false;
+}
+
 function matchedLetters(aligner: Aligner, index: number): number {
   return Math.max(0, aligner.hits[index] - aligner.extra[index]);
 }
@@ -902,6 +917,7 @@ export function isWordConfirmed(aligner: Aligner, index: number): boolean {
   if (index >= aligner.reached) return false;
   const sounds = aligner.wordSounds[index];
   if (sounds === 0 || aligner.consumed[index] === 0) return false;
+  if (longVowelMissing(aligner, index)) return false;
   return matchedLetters(aligner, index) * 4 >= sounds * 3;
 }
 
@@ -938,6 +954,7 @@ export function isWordWrong(aligner: Aligner, index: number): boolean {
   // Nothing was heard for the word: it carries no colour at all.
   if (aligner.consumed[index] === 0) return false;
   // Sounds were heard at its place: green from 75% of its letters, red below.
+  if (longVowelMissing(aligner, index)) return true;
   return matchedLetters(aligner, index) * 4 < sounds * 3;
 }
 
