@@ -1398,10 +1398,16 @@ function showTasmi3WordPop(element) {
     pop.setAttribute("role", "dialog");
     document.body.appendChild(pop);
   }
-  // The word itself is read from the page, so it is the mushaf's own text with
-  // its vowels; the model's letters are only used for what he said.
+  // The button's own text is the page font's glyph code, not letters: it only
+  // looks like a word inside the mushaf font, and anywhere else it renders as a
+  // fragment. The word is read from the button's aria-label instead, which is the
+  // mushaf's own Uthmani text with its vowels.
+  const label =
+    element.getAttribute("data-tasmi3-original-label") ||
+    element.getAttribute("aria-label") ||
+    "";
   const expected =
-    (element.textContent || "").trim() || element.getAttribute("data-tasmi3-expected") || "";
+    label.split("،")[0].trim() || element.getAttribute("data-tasmi3-expected") || "";
   const heard = element.getAttribute("data-tasmi3-heard") || "";
   pop.textContent = "";
   const row = (label, value, kind) => {
