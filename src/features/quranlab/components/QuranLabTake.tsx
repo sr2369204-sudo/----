@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, Vibration } from 'react-native';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
@@ -82,16 +82,20 @@ const START_TIMEOUT_MS = 20000;
 const SETTLE_AFTER_SILENCE_MS = 1100;
 
 /**
- * The two tones of a take. The start tone is played and finished *before* the
- * microphone opens: on the build of 01a24b0a it played as the take opened the
- * mic and the recorder lost capture, so nothing reached the model. The wrong
- * tone is played only once capture has stopped, for the same reason.
+ * The opening tone of a take. It is played and finished *before* the microphone
+ * opens: on the build of 01a24b0a it played as the take opened the mic and the
+ * recorder lost capture, so nothing reached the model.
+ *
+ * A word that needs a look is signalled with a short vibration instead of a
+ * sound, because a vibration never enters the microphone stream: it can fire the
+ * moment the word is flagged, while he is still reciting, which a tone could not
+ * do without its own sound landing in the model's stream.
  */
 const START_TONE = require('../../../../assets/sounds/tasmi3-start.wav');
-const WRONG_TONE = require('../../../../assets/sounds/tasmi3-wrong.wav');
-/** How long each tone runs, so the take can wait it out before the mic opens. */
+/** How long the opening tone runs, so the take can wait it out before the mic. */
 const START_TONE_MS = 260;
-const WRONG_TONE_MS = 340;
+/** One short, quiet buzz for a word to look at. */
+const WRONG_BUZZ_MS = 35;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise<T | null>((resolve) => {
@@ -388,7 +392,21 @@ export function QuranLabTake({
       const slice = current.find((s) => pageWord >= s.start && pageWord < s.start + s.count);
       if (!slice) continue;
       const wrong = isWordWrong(aligner, word);
-      if (wrong) flagged += 1;
+      if (wrong) {
+        flagged += 1;
+        // A word that needs a look is felt, not heard: a vibration never reaches
+        // the microphone, so it can fire now, while he is still reciting.
+        if (!buzzedRef.current.has(word)) {
+          buzzedRef.current.add(word);
+          if (!mutedRef.current) {
+            try {
+              Vibration.vibrate(WRONG_BUZZ_MS);
+            } catch {
+              // A buzz that fails is not a reason to lose the take.
+            }
+          }
+        }
+      }
       const list = perAyah.get(slice.ayahNumber) ?? [];
       const letters = wrong ? wordLetters(aligner, word) : null;
       // Green is a claim about a word he said, so it is only given to a word the
@@ -543,8 +561,10 @@ export function QuranLabTake({
   }, [wordCount]);
 
   const startTone = useAudioPlayer(START_TONE);
-  const wrongTone = useAudioPlayer(WRONG_TONE);
   const mutedRef = useRef(muted);
+  // The words already buzzed for, so a word that stays flagged never buzzes
+  // twice and only a newly flagged word is felt.
+  const buzzedRef = useRef<Set<number>>(new Set());
   useEffect(() => {
     mutedRef.current = muted;
   }, [muted]);
@@ -575,6 +595,7 @@ export function QuranLabTake({
     runIdRef.current += 1;
     const runId = runIdRef.current;
     heardWordsRef.current = 0;
+    buzzedRef.current.clear();
     progressRef.current = 0;
     stallRef.current = 0;
     lastSettledRef.current = -1;
@@ -687,15 +708,7 @@ export function QuranLabTake({
     void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
       () => undefined,
     );
-    if (aligner) {
-      let flagged = 0;
-      for (let w = 0; w < aligner.hits.length; w += 1) {
-        if (isWordWrong(aligner, w)) flagged += 1;
-      }
-      if (flagged > 0) {
-        setTimeout(() => playTone(wrongTone), WRONG_TONE_MS);
-      }
-    }
+
   }
 
   // Leaving the screen closes the take.

@@ -390,14 +390,14 @@ export function Tasmi3Panel({
           {quranLabAvailable() && (
             <Pressable
               accessibilityRole="switch"
-              accessibilityLabel="صوت التنبيه"
+              accessibilityLabel="تنبيه التسميع"
               accessibilityState={{ checked: !muted }}
               onPress={() => setMuted((value) => !value)}
               style={({ pressed }) => [styles.toneRow, pressed && styles.pressed]}>
               <View style={[styles.toneSwitch, muted && styles.toneSwitchOff]}>
                 <View style={[styles.toneKnob, muted && styles.toneKnobOff]} />
               </View>
-              <Text style={[styles.toneLabel, { color: colors.textSecondary }]}>صوت التنبيه</Text>
+              <Text style={[styles.toneLabel, { color: colors.textSecondary }]}>التنبيه</Text>
             </Pressable>
           )}
 
