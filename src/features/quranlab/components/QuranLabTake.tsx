@@ -9,10 +9,13 @@ import { toArabicNumberString } from '@/features/reader/services/mushaf-page-mar
 import { useTheme } from '@/hooks/use-theme';
 
 import {
-  compareWords,
-  expectedWords,
-  heardWords,
+  alignerMarks,
+  createAligner,
+  feedAligner,
+  heardPath,
   liveReviews,
+  resetAligner,
+  type Aligner,
   type LiveMark,
   type LiveToken,
 } from '../feedback/live-compare';
@@ -101,6 +104,8 @@ export function QuranLabTake({
   const [heardCount, setHeardCount] = useState(0);
   const [markedCount, setMarkedCount] = useState(0);
   const [settledCount, setSettledCount] = useState(0);
+  const [soundCount, setSoundCount] = useState(0);
+  const [refReady, setRefReady] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [modelPct, setModelPct] = useState<number | null>(null);
 
@@ -133,7 +138,9 @@ export function QuranLabTake({
     });
   }, [ayahWordCounts]);
 
-  const expectedRef = useRef<number[][] | null>(null);
+  // The expected units of the whole scope, and the aligner built from them.
+  const refUnitsRef = useRef<number[] | null>(null);
+  const alignerRef = useRef<Aligner | null>(null);
   const tokensRef = useRef<LiveToken[] | null>(null);
   const settledRef = useRef(0);
   const heardWordsRef = useRef(0);
@@ -161,7 +168,9 @@ export function QuranLabTake({
   // the scope, not to a take: starting a take must not cancel it.
   const refGenRef = useRef(0);
   useEffect(() => {
-    expectedRef.current = null;
+    refUnitsRef.current = null;
+    alignerRef.current = null;
+    setRefReady(false);
     if (!range) {
       return;
     }
@@ -171,7 +180,7 @@ export function QuranLabTake({
     refGenRef.current += 1;
     const gen = refGenRef.current;
     const load = async () => {
-      const all: number[][] = [];
+      const all: number[] = [];
       for (let ayah = from; ayah <= to; ayah += 1) {
         const units = await quranLabReferenceUnits(surah, ayah);
         if (gen !== refGenRef.current) {
@@ -180,11 +189,16 @@ export function QuranLabTake({
         if (!units?.length) {
           return;
         }
-        all.push(...expectedWords(units));
+        // The reference carries the word boundary between words, so the words
+        // of the scope come from it and never from the heard stream.
+        all.push(...units);
       }
-      if (gen === refGenRef.current) {
-        expectedRef.current = all;
+      if (gen !== refGenRef.current) {
+        return;
       }
+      refUnitsRef.current = all;
+      alignerRef.current = createAligner(all);
+      setRefReady(alignerRef.current !== null);
     };
     void load().catch(() => undefined);
     return () => {
@@ -193,7 +207,7 @@ export function QuranLabTake({
   }, [range?.surah, range?.from, range?.to]);
 
   /** Paints the flat marks on the ayat they belong to. */
-  function publish(marks: LiveMark[], final: boolean): void {
+  function publish(marks: LiveMark[], final: boolean, reached: number): void {
     const current = slices;
     if (!current) {
       return;
@@ -204,10 +218,13 @@ export function QuranLabTake({
         .filter((mark) => mark.index >= slice.start && mark.index < slice.start + slice.count)
         .map((mark) => ({ ...mark, index: mark.index - slice.start }));
       flagged += local.length;
-      if (local.length > 0 || final) {
+      const heardHere = Math.max(0, Math.min(slice.count, reached - slice.start));
+      if (local.length > 0 || heardHere > 0 || final) {
         onAyahFeedbackRef.current?.(
           slice.ayahNumber,
-          liveReviews(slice.count, local),
+          // Every word he has passed gets a verdict: green where it matched,
+          // red where it did not.
+          liveReviews(final ? slice.count : heardHere, local),
         );
       }
     }
@@ -245,18 +262,39 @@ export function QuranLabTake({
       tokensRef.current = tokens;
       settledRef.current = Number.isInteger(chunk.settled) ? chunk.settled : 0;
       setSettledCount(settledRef.current);
-      const heard = heardWords(tokens, settledRef.current, false);
-      if (!heard || heard.length <= heardWordsRef.current) {
+      // The settled sounds, consonants only: what the comparison reads. The
+      // decoded stream has no word boundary in it, so words come from the
+      // reference and the sounds are lined up against it.
+      const sounds = heardPath(tokens, settledRef.current);
+      if (!sounds) {
         return;
       }
-      heardWordsRef.current = heard.length;
-      setHeardCount(heard.length);
-      // The page follows the sound whether or not the reference has arrived.
-      onProgressRef.current?.(Math.min(heard.length, wordCount));
-      const expected = expectedRef.current;
-      if (expected) {
-        publish(compareWords(expected, heard, false), false);
+      setSoundCount(sounds.length);
+      const aligner = alignerRef.current;
+      if (!aligner) {
+        // The reference has not arrived yet: the page still follows the sound,
+        // roughly and a little behind, but nothing is judged.
+        const guess = Math.min(wordCount, Math.floor(sounds.length / 6));
+        if (guess > heardWordsRef.current) {
+          heardWordsRef.current = guess;
+          setHeardCount(guess);
+          onProgressRef.current?.(guess);
+        }
+        return;
       }
+      if (sounds.length < aligner.heard) {
+        resetAligner(aligner);
+      }
+      feedAligner(aligner, sounds);
+      const reached = aligner.reached;
+      if (reached <= heardWordsRef.current) {
+        return;
+      }
+      heardWordsRef.current = reached;
+      setHeardCount(reached);
+      // The page follows the sound whether or not the reference has arrived.
+      onProgressRef.current?.(Math.min(reached, wordCount));
+      publish(alignerMarks(aligner), false, reached);
     });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
@@ -302,6 +340,14 @@ export function QuranLabTake({
     settledRef.current = 0;
     setHeardCount(0);
     setMarkedCount(0);
+    setSoundCount(0);
+    const units = refUnitsRef.current;
+    if (units) {
+      alignerRef.current = createAligner(units);
+      setRefReady(alignerRef.current !== null);
+    } else {
+      alignerRef.current = null;
+    }
     let granted = false;
     try {
       const permission = await requestRecordingPermissionsAsync();
@@ -350,14 +396,19 @@ export function QuranLabTake({
     phaseRef.current = 'idle';
     setPhase('idle');
     onRunningChangeRef.current?.(false);
-    // The take is over: whatever was never heard is marked now.
-    const expected = expectedRef.current;
+    // The take is over: everything the model settled is lined up, and every
+    // word he never reached is marked now.
+    const aligner = alignerRef.current;
     const tokens = tokensRef.current;
-    if (expected && tokens) {
-      const final = heardWords(tokens, settledRef.current, true);
-      if (final) {
-        publish(compareWords(expected, final, true), true);
+    if (aligner && tokens) {
+      const sounds = heardPath(tokens, tokens.length);
+      if (sounds) {
+        if (sounds.length < aligner.heard) {
+          resetAligner(aligner);
+        }
+        feedAligner(aligner, sounds);
       }
+      publish(alignerMarks(aligner), true, aligner.reached);
     }
     if (range) {
       reportQuranLabRecited(range.surah, range.from, range.to);
@@ -386,8 +437,8 @@ export function QuranLabTake({
         : 'جارٍ تجهيز الاستماع…'
       : running
         ? heardCount >= 1
-          ? `جارٍ الاستماع… سمع ${toArabicNumberString(heardCount)} كلمة`
-          : `جارٍ الاستماع… لم يسمع كلمة بعد (ثبّت ${toArabicNumberString(settledCount)} رمزًا)`
+          ? `جارٍ الاستماع… سمع ${toArabicNumberString(heardCount)} من ${toArabicNumberString(wordCount)} كلمة`
+          : `جارٍ الاستماع… لم يبلغ كلمة بعد (رموز ${toArabicNumberString(settledCount)}، حروف ${toArabicNumberString(soundCount)}، نص ${refReady ? '✓' : '✗'})`
         : 'اضغط لبدء التسميع';
 
   return (

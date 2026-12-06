@@ -172,3 +172,193 @@ export function liveReviews(
   }
   return reviews;
 }
+
+// -- The unit path: words from the reference, never from the heard stream ----
+//
+// The model's decoded stream is the sounds it heard, in the 38-token
+// vocabulary: the word boundary is a token of that vocabulary, but the decoded
+// tokens carry no word boundary at all (a whole Al-Fatiha take settles as a
+// flat run of sounds). Splitting the heard stream at word bars therefore never
+// produced a single word, however long he recited.
+//
+// The reference is where the words are: `model.reference` gives an ayah's units
+// with the word boundary between words, so every expected unit knows its word.
+// The heard stream is lined up against that path instead, and a word's verdict
+// follows from the units of that word: every one heard as written is green, a
+// different sound or a missing one is red. Nothing here needs the heard stream
+// to be split at all.
+
+/** The ikhfa nasal is read as a noon: a ghunna never marks a word. */
+const NASAL = 30;
+const NOON = 26;
+/** How far an expected unit may be skipped and still count as a missing letter. */
+const MAX_DEL = 3;
+/** How many heard sounds may be extra and still be dropped silently. */
+const MAX_INS = 3;
+/** How far ahead two heard sounds may line up again after a lost place. */
+const RESYNC = 8;
+
+function normalise(id: number): number {
+  return id === NASAL ? NOON : id;
+}
+
+/** A sound the comparison reads: a consonant of the model's vocabulary. */
+export function isSoundUnit(id: number): boolean {
+  return Number.isInteger(id) && id >= CONS_LO && id <= NASAL;
+}
+
+/**
+ * The sounds the model has settled so far, in order, as consonants only. Vowels
+ * and word bars are dropped: the comparison is on the word itself.
+ */
+export function heardPath(tokens: LiveToken[] | null, settled: number): number[] | null {
+  if (!Array.isArray(tokens)) return null;
+  const end =
+    Number.isInteger(settled) && settled > 0 ? Math.min(settled, tokens.length) : tokens.length;
+  const out: number[] = [];
+  for (let i = 0; i < end; i += 1) {
+    const token = tokens[i];
+    const id =
+      token && typeof token === 'object' ? (token as { id?: unknown }).id : undefined;
+    if (typeof id !== 'number' || !Number.isInteger(id)) return null;
+    if (isSoundUnit(id)) out.push(normalise(id));
+  }
+  return out;
+}
+
+export type Aligner = {
+  /** The expected sounds of the scope, in order. */
+  path: number[];
+  /** The word of the scope each expected sound belongs to. */
+  word: number[];
+  /** For each word, the index in `path` just after its last sound. */
+  wordEnd: number[];
+  /** How many of each word's sounds were heard as written. */
+  matched: number[];
+  /** Whether a word heard something wrong: a different sound or a missing one. */
+  flagged: boolean[];
+  /** The next expected sound to line up. */
+  ei: number;
+  /** How many words are behind the sound and can be judged. */
+  reached: number;
+  /** How many heard sounds have been lined up. */
+  heard: number;
+};
+
+/** The path of the whole scope, with the word of every expected sound. */
+export function createAligner(units: number[]): Aligner | null {
+  const words = expectedWords(Array.isArray(units) ? units : []);
+  const path: number[] = [];
+  const word: number[] = [];
+  words.forEach((unitsOfWord, index) => {
+    for (const u of unitsOfWord) {
+      if (!isSoundUnit(u)) continue;
+      path.push(normalise(u));
+      word.push(index);
+    }
+  });
+  if (path.length === 0) return null;
+  const wordEnd: number[] = new Array(words.length).fill(0);
+  for (let i = 0; i < path.length; i += 1) wordEnd[word[i]] = i + 1;
+  for (let w = 1; w < wordEnd.length; w += 1) {
+    if (wordEnd[w] < wordEnd[w - 1]) wordEnd[w] = wordEnd[w - 1];
+  }
+  return {
+    path,
+    word,
+    wordEnd,
+    matched: new Array(words.length).fill(0),
+    flagged: new Array(words.length).fill(false),
+    ei: 0,
+    reached: 0,
+    heard: 0,
+  };
+}
+
+/** Puts an aligner back to the start, keeping the path it was built from. */
+export function resetAligner(aligner: Aligner): void {
+  aligner.matched.fill(0);
+  aligner.flagged.fill(false);
+  aligner.ei = 0;
+  aligner.reached = 0;
+  aligner.heard = 0;
+}
+
+/**
+ * Lines the newly settled sounds up with the expected path. One pass, forward
+ * only: the sounds come in the order he recited them, so the place never moves
+ * back. A word is judged only once the sound has passed its last sound.
+ */
+export function feedAligner(aligner: Aligner, heard: number[], from = aligner.heard): void {
+  const path = aligner.path;
+  let i = Math.max(0, Math.min(Number.isInteger(from) ? from : 0, heard.length));
+  while (i < heard.length && aligner.ei < path.length) {
+    const sound = heard[i];
+    if (path[aligner.ei] === sound) {
+      aligner.matched[aligner.word[aligner.ei]] += 1;
+      aligner.ei += 1;
+      i += 1;
+      continue;
+    }
+    // A sound of the text he did not say: the word has a missing letter.
+    let skipped = 0;
+    for (let d = 1; d <= MAX_DEL && aligner.ei + d < path.length; d += 1) {
+      if (path[aligner.ei + d] === sound) {
+        skipped = d;
+        break;
+      }
+    }
+    if (skipped > 0) {
+      for (let d = 0; d < skipped; d += 1) aligner.flagged[aligner.word[aligner.ei + d]] = true;
+      aligner.ei += skipped;
+      continue;
+    }
+    // Sounds the text does not have here: dropped, never a mark of their own.
+    let extra = 0;
+    for (let k = 1; k <= MAX_INS && i + k < heard.length; k += 1) {
+      if (heard[i + k] === path[aligner.ei]) {
+        extra = k;
+        break;
+      }
+    }
+    if (extra > 0) {
+      i += extra;
+      continue;
+    }
+    // Two sounds in a row that line up further on: he is somewhere else in the
+    // text and what is between was not heard. The place moves on.
+    if (i + 1 < heard.length) {
+      const next = heard[i + 1];
+      let jump = -1;
+      for (let r = 1; r <= RESYNC && aligner.ei + r + 1 < path.length; r += 1) {
+        if (path[aligner.ei + r] === sound && path[aligner.ei + r + 1] === next) {
+          jump = r;
+          break;
+        }
+      }
+      if (jump > 0) {
+        for (let r = 0; r < jump; r += 1) aligner.flagged[aligner.word[aligner.ei + r]] = true;
+        aligner.ei += jump;
+        continue;
+      }
+    }
+    // A different sound where the text has this one.
+    aligner.flagged[aligner.word[aligner.ei]] = true;
+    aligner.ei += 1;
+    i += 1;
+  }
+  aligner.heard = aligner.ei >= path.length ? heard.length : i;
+  while (aligner.reached < aligner.wordEnd.length && aligner.wordEnd[aligner.reached] <= aligner.ei) {
+    aligner.reached += 1;
+  }
+}
+
+/** The marks the page paints for the words the sound has passed. */
+export function alignerMarks(aligner: Aligner): LiveMark[] {
+  const marks: LiveMark[] = [];
+  for (let w = 0; w < aligner.reached; w += 1) {
+    if (!aligner.flagged[w]) continue;
+    marks.push({ index: w, kind: aligner.matched[w] === 0 ? 'missing' : 'sub' });
+  }
+  return marks;
+}

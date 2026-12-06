@@ -2,11 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  alignerMarks,
   compareWords,
   consonants,
+  createAligner,
   expectedWords,
+  feedAligner,
+  heardPath,
   heardWords,
   liveReviews,
+  resetAligner,
 } from '../src/features/quranlab/feedback/live-compare.ts';
 
 // Token ids: 1 = word bar, 2..29 = consonants, 31..36 = vowels.
@@ -132,4 +137,64 @@ test('the expected words come from the reference, split at the bars', () => {
     [TA, I],
   ]);
   assert.deepEqual(consonants([BA, A, TA]), [BA, TA]);
+});
+
+// -- The unit path: the words come from the reference, not from the heard stream
+
+test('the decoded stream has no word boundary, and sounds still come out', () => {
+  // Exactly what a take settles as: sounds only, not one word bar in the run.
+  const sounds = heardPath(tokensOf([BA, A, SEEN, I, MEEM, A]), 6);
+  assert.deepEqual(sounds, [BA, SEEN, MEEM]);
+});
+
+test('a correct recitation reaches every word and marks none', () => {
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR, SEEN, U, BAR]);
+  feedAligner(aligner, [BA, TA, SEEN]);
+  assert.equal(aligner.reached, 3);
+  assert.deepEqual(alignerMarks(aligner), []);
+});
+
+test('a missing letter inside a word marks that word only', () => {
+  const aligner = createAligner([BA, TA, BAR, SEEN, U, BAR]);
+  feedAligner(aligner, [BA, SEEN]);
+  assert.deepEqual(alignerMarks(aligner), [{ index: 0, kind: 'sub' }]);
+});
+
+test('a skipped word is marked missing and the next word stays clean', () => {
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR, SEEN, U, BAR]);
+  feedAligner(aligner, [BA, SEEN]);
+  assert.equal(aligner.reached, 3);
+  assert.deepEqual(alignerMarks(aligner), [{ index: 1, kind: 'missing' }]);
+});
+
+test('an extra sound is dropped and never marks a word', () => {
+  const aligner = createAligner([BA, A, BAR, SEEN, U, BAR]);
+  feedAligner(aligner, [BA, TA, SEEN]);
+  assert.deepEqual(alignerMarks(aligner), []);
+});
+
+test('a word is judged only once the sound has passed it', () => {
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR]);
+  feedAligner(aligner, [BA]);
+  assert.equal(aligner.reached, 1);
+  assert.deepEqual(alignerMarks(aligner), []);
+});
+
+test('feeding the same sounds twice changes nothing', () => {
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR]);
+  const sounds = [BA, TA];
+  feedAligner(aligner, sounds);
+  const reached = aligner.reached;
+  feedAligner(aligner, sounds);
+  assert.equal(aligner.reached, reached);
+  assert.deepEqual(alignerMarks(aligner), []);
+});
+
+test('a reset puts the aligner back to the start of the same path', () => {
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR]);
+  feedAligner(aligner, [BA, TA]);
+  resetAligner(aligner);
+  assert.equal(aligner.reached, 0);
+  assert.equal(aligner.heard, 0);
+  assert.deepEqual(alignerMarks(aligner), []);
 });
