@@ -100,6 +100,7 @@ export function QuranLabTake({
   const [busy, setBusy] = useState(false);
   const [heardCount, setHeardCount] = useState(0);
   const [markedCount, setMarkedCount] = useState(0);
+  const [settledCount, setSettledCount] = useState(0);
   const [note, setNote] = useState<string | null>(null);
   const [modelPct, setModelPct] = useState<number | null>(null);
 
@@ -136,7 +137,7 @@ export function QuranLabTake({
   const tokensRef = useRef<LiveToken[] | null>(null);
   const settledRef = useRef(0);
   const heardWordsRef = useRef(0);
-  const lastWordCountRef = useRef(-1);
+  const lastSettledRef = useRef(-1);
 
   const canAnalyze = !!range && wordCount > 0 && !!slices;
 
@@ -219,12 +220,18 @@ export function QuranLabTake({
         return;
       }
       // Parsing the token list is the only cost here, so it is done only when
-      // the model has moved on by a word.
-      const words = Number.isInteger(chunk.wordCount) ? chunk.wordCount : -1;
-      if (words === lastWordCountRef.current) {
+      // the take has moved on. The settled token count is the field every build
+      // of the native module sends; `wordCount` only exists in newer ones, so it
+      // can never be the key here.
+      const settledNow = Number.isInteger(chunk.settled)
+        ? chunk.settled
+        : typeof chunk.tokens === 'string'
+          ? chunk.tokens.length
+          : -1;
+      if (settledNow === lastSettledRef.current) {
         return;
       }
-      lastWordCountRef.current = words;
+      lastSettledRef.current = settledNow;
       let tokens: LiveToken[] | null = null;
       try {
         const parsed = typeof chunk.tokens === 'string' ? JSON.parse(chunk.tokens) : null;
@@ -237,6 +244,7 @@ export function QuranLabTake({
       }
       tokensRef.current = tokens;
       settledRef.current = Number.isInteger(chunk.settled) ? chunk.settled : 0;
+      setSettledCount(settledRef.current);
       const heard = heardWords(tokens, settledRef.current, false);
       if (!heard || heard.length <= heardWordsRef.current) {
         return;
@@ -289,7 +297,7 @@ export function QuranLabTake({
     runIdRef.current += 1;
     const runId = runIdRef.current;
     heardWordsRef.current = 0;
-    lastWordCountRef.current = -1;
+    lastSettledRef.current = -1;
     tokensRef.current = null;
     settledRef.current = 0;
     setHeardCount(0);
@@ -379,7 +387,7 @@ export function QuranLabTake({
       : running
         ? heardCount >= 1
           ? `جارٍ الاستماع… سمع ${toArabicNumberString(heardCount)} كلمة`
-          : 'جارٍ الاستماع… لم يسمع كلمة بعد'
+          : `جارٍ الاستماع… لم يسمع كلمة بعد (ثبّت ${toArabicNumberString(settledCount)} رمزًا)`
         : 'اضغط لبدء التسميع';
 
   return (
