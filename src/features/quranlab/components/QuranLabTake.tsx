@@ -198,6 +198,9 @@ export function QuranLabTake({
   const [heardText, setHeardText] = useState('');
   const [note, setNote] = useState<string | null>(null);
   const [modelPct, setModelPct] = useState<number | null>(null);
+  // 'checking' until the model is confirmed on the phone; a download in progress
+  // is not a failure, so the take cannot start and no error is shown for it.
+  const [modelState, setModelState] = useState<'checking' | 'ready' | 'failed'>('checking');
   const [diag, setDiag] = useState('');
 
   const phaseRef = useRef<Phase>('idle');
@@ -262,7 +265,13 @@ export function QuranLabTake({
         return;
       }
       setModelPct(Math.min(100, Math.round((done / total) * 100)));
-    }).catch(() => undefined);
+    })
+      .then((ok) => {
+        if (live) setModelState(ok ? 'ready' : 'failed');
+      })
+      .catch(() => {
+        if (live) setModelState('failed');
+      });
     return () => {
       live = false;
     };
@@ -623,6 +632,9 @@ export function QuranLabTake({
   }
 
   async function start(): Promise<void> {
+    if (modelState === 'checking') {
+      return;
+    }
     if (!canAnalyze) {
       setNote(
         range
@@ -669,6 +681,7 @@ export function QuranLabTake({
     }
     if (!granted) {
       setBusy(false);
+      onReveal();
       setNote('لم يتم منح إذن الميكروفون. اسمح به من إعدادات التطبيق ثم أعد المحاولة.');
       return;
     }
@@ -690,7 +703,6 @@ export function QuranLabTake({
     }
     // A tasmi3 take hides the page: a word appears only once the place has
     // passed it, then it is tinted green or red.
-    onHide();
     phaseRef.current = 'starting';
     setPhase('starting');
     const sessionId = gateRef.current.begin();
@@ -707,9 +719,13 @@ export function QuranLabTake({
       phaseRef.current = 'idle';
       setPhase('idle');
       onRunningChangeRef.current?.(false);
+      // A failed start must leave the page readable.
+      onReveal();
       setNote('تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.');
       return;
     }
+    // A tasmi3 take hides the page only once the take has really started.
+    onHide();
     phaseRef.current = 'listening';
     setPhase('listening');
     onRunningChangeRef.current?.(true, stop);
@@ -769,7 +785,10 @@ export function QuranLabTake({
   }, []);
 
   const running = phase === 'listening';
-  const phaseLabel = busy
+  const modelLoading = modelState === 'checking';
+  const phaseLabel = modelLoading
+    ? 'بيتنزّل النموذج، استنى شوية'
+    : busy
     ? 'جارٍ تجهيز التسميع…'
     : phase === 'starting'
       ? modelPct !== null && modelPct < 100
@@ -807,13 +826,13 @@ export function QuranLabTake({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={running ? 'إيقاف التسميع' : 'بدء التسميع'}
-            disabled={busy || (!running && !canAnalyze)}
+            disabled={modelLoading || busy || (!running && !canAnalyze)}
             onPress={() => void (running ? stop() : start())}
             style={({ pressed }) => [
               styles.button,
               running ? styles.buttonRecording : styles.buttonIdle,
               pressed && styles.pressed,
-              (busy || (!running && !canAnalyze)) && styles.disabled,
+              (modelLoading || busy || (!running && !canAnalyze)) && styles.disabled,
             ]}>
             {busy ? (
               <ActivityIndicator color="#FFFFFF" />
@@ -831,9 +850,22 @@ export function QuranLabTake({
         {phaseLabel}
       </Text>
 
+      {modelLoading && (
+        <View
+          accessibilityRole="progressbar"
+          style={[styles.modelBox, { borderColor: colors.border, backgroundColor: colors.backgroundSelected }]}>
+          <Text style={[styles.modelPct, { color: colors.text }]}>
+            {modelPct !== null ? `${toArabicNumberString(modelPct)}٪` : '…'}
+          </Text>
+          <View style={styles.modelTrack}>
+            <View style={[styles.modelFill, { width: `${modelPct ?? 0}%` }]} />
+          </View>
+        </View>
+      )}
+
       {!ayahWords?.length && (
         <Text style={[styles.note, { color: colors.textSecondary }]}>
-          نص المقطع غير متاح حاليًا، لذلك لن يبدأ التحليل.
+          بيتجهّز نص المقطع، استنى لحظة.
         </Text>
       )}
 
@@ -940,6 +972,10 @@ const styles = StyleSheet.create({
   heardText: { fontSize: 13, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' },
   diagBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, padding: 8, gap: 4 },
   diag: { fontSize: 11, lineHeight: 16, textAlign: 'left', writingDirection: 'ltr' },
+  modelBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 10, gap: 8, alignItems: 'center' },
+  modelPct: { fontSize: 18, fontWeight: '800' },
+  modelTrack: { alignSelf: 'stretch', height: 6, borderRadius: 3, backgroundColor: 'rgba(201,162,39,0.25)', overflow: 'hidden' },
+  modelFill: { height: 6, backgroundColor: '#C9A227' },
   note: { fontSize: 12, lineHeight: 20, textAlign: 'center' },
   disclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'center' },
 });
