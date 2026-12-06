@@ -202,10 +202,8 @@ const MAX_INS = 3;
 const RESYNC = 8;
 /** How far the place may be nudged at an ayah boundary. */
 const BOUNDARY = 6;
-/** How many sounds in a row may differ before the place is forced forward. */
-const STALL = 3;
-/** How far ahead a forced move looks for the sound being heard. */
-const STALL_LOOK = 12;
+/** How many sounds before the scope he may say without moving the place. */
+const LEAD = 40;
 
 function normalise(id: number): number {
   return id === NASAL ? NOON : id;
@@ -268,8 +266,8 @@ export type Aligner = {
   lastMatched: number;
   /** How many heard sounds have been lined up. */
   heard: number;
-  /** How many sounds in a row have differed. */
-  stall: number;
+  /** Whether the start of the take has been placed (0 undecided, 1 decided). */
+  lead: number;
 };
 
 /** The path of the whole scope, with the word of every expected sound. */
@@ -325,7 +323,7 @@ export function createAligner(units: number[], ayahWordCounts?: number[]): Align
     reached: 0,
     lastMatched: -1,
     heard: 0,
-    stall: 0,
+    lead: 0,
   };
 }
 
@@ -337,7 +335,7 @@ export function resetAligner(aligner: Aligner): void {
   aligner.reached = 0;
   aligner.lastMatched = -1;
   aligner.heard = 0;
-  aligner.stall = 0;
+  aligner.lead = 0;
 }
 
 /**
@@ -347,7 +345,11 @@ export function resetAligner(aligner: Aligner): void {
  */
 export function feedAligner(aligner: Aligner, heard: number[], from = aligner.heard): void {
   const path = aligner.path;
-  let i = Math.max(0, Math.min(Number.isInteger(from) ? from : 0, heard.length));
+  const start = Number.isInteger(from) ? Math.max(0, from) : 0;
+  // Nothing new to line up, and a shorter list than what is already lined up is
+  // never a reason to move the place back.
+  if (heard.length <= start) return;
+  let i = start;
   const note = (w: number, hit: boolean): void => {
     if (hit) {
       aligner.hits[w] += 1;
@@ -358,6 +360,26 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
   };
   while (i < heard.length && aligner.ei < path.length) {
     const sound = heard[i];
+    // What he says before the scope starts (a basmala, an isti'adha) is
+    // dropped without a mark: the place begins at the first word of the scope,
+    // never a word later. Decided once, and only when the first word of the
+    // scope is actually in there.
+    if (aligner.ei === 0 && aligner.lead === 0) {
+      aligner.lead = 1;
+      if (path[0] !== sound) {
+        let at = -1;
+        for (let k = 1; k <= LEAD && i + k < heard.length; k += 1) {
+          if (heard[i + k] === path[0]) {
+            at = k;
+            break;
+          }
+        }
+        if (at > 0) {
+          i += at;
+          continue;
+        }
+      }
+    }
     // An ayah boundary is where a stop at the end of the last ayah can leave
     // the sound a little ahead or behind: the place is nudged, never marked.
     if (aligner.boundaries.has(aligner.ei) && path[aligner.ei] !== sound) {
@@ -370,26 +392,12 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
       }
       if (forward > 0) {
         i += forward;
-        aligner.stall = 0;
-        continue;
-      }
-      let behind = -1;
-      for (let k = 1; k <= BOUNDARY && aligner.ei + k < path.length; k += 1) {
-        if (path[aligner.ei + k] === sound) {
-          behind = k;
-          break;
-        }
-      }
-      if (behind > 0) {
-        aligner.ei += behind;
-        aligner.stall = 0;
         continue;
       }
     }
     if (path[aligner.ei] === sound) {
       note(aligner.word[aligner.ei], true);
       aligner.ei += 1;
-      aligner.stall = 0;
       i += 1;
       continue;
     }
@@ -404,7 +412,6 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
     if (skipped > 0) {
       for (let d = 0; d < skipped; d += 1) note(aligner.word[aligner.ei + d], false);
       aligner.ei += skipped;
-      aligner.stall = 0;
       continue;
     }
     // Sounds the text does not have here: dropped, never a mark of their own.
@@ -417,7 +424,6 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
     }
     if (extra > 0) {
       i += extra;
-      aligner.stall = 0;
       continue;
     }
     // Two sounds in a row that line up further on: he is somewhere else in the
@@ -434,29 +440,11 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
       if (jump > 0) {
         for (let r = 0; r < jump; r += 1) note(aligner.word[aligner.ei + r], false);
         aligner.ei += jump;
-        aligner.stall = 0;
-        continue;
-      }
-    }
-    // Several sounds in a row that differ: the place is forced forward to the
-    // sound being heard rather than marking the rest of the page.
-    if (aligner.stall >= STALL) {
-      let forced = -1;
-      for (let k = 1; k <= STALL_LOOK && aligner.ei + k < path.length; k += 1) {
-        if (path[aligner.ei + k] === sound) {
-          forced = k;
-          break;
-        }
-      }
-      if (forced > 0) {
-        aligner.ei += forced;
-        aligner.stall = 0;
         continue;
       }
     }
     // A different sound where the text has this one.
     note(aligner.word[aligner.ei], false);
-    aligner.stall += 1;
     aligner.ei += 1;
     i += 1;
   }
@@ -464,6 +452,12 @@ export function feedAligner(aligner: Aligner, heard: number[], from = aligner.he
   while (aligner.reached < aligner.wordEnd.length && aligner.wordEnd[aligner.reached] <= aligner.ei) {
     aligner.reached += 1;
   }
+}
+
+/** Whether anything of a word was heard at all, so it can carry a colour. */
+export function isWordJudged(aligner: Aligner, index: number): boolean {
+  if (index < 0 || index >= aligner.hits.length) return false;
+  return aligner.hits[index] > 0 || aligner.diff[index] > 0;
 }
 
 /** Whether a word is clearly not the word in the text. */
@@ -489,4 +483,29 @@ export function alignerMarks(aligner: Aligner): LiveMark[] {
 /** How far the page should be revealed: every word he has clearly reached. */
 export function alignerProgress(aligner: Aligner): number {
   return Math.max(aligner.reached, aligner.lastMatched + 1);
+}
+
+/**
+ * The reviews of one ayah's words for the page: a word only gets a colour once
+ * something of it was heard, so a word he never reached stays plain ink.
+ */
+export function wordReviewsFor(
+  aligner: Aligner,
+  start: number,
+  count: number,
+): { index: number; flagged: boolean; reasons: string[] }[] {
+  const reviews: { index: number; flagged: boolean; reasons: string[] }[] = [];
+  for (let k = 0; k < count; k += 1) {
+    const word = start + k;
+    if (!isWordJudged(aligner, word)) continue;
+    const flagged = isWordWrong(aligner, word);
+    reviews.push({
+      index: k,
+      flagged,
+      reasons: flagged
+        ? [aligner.hits[word] === 0 ? 'لم تُسمع هذه الكلمة' : 'كلمة مختلفة عمّا هو متوقع']
+        : [],
+    });
+  }
+  return reviews;
 }

@@ -9,16 +9,13 @@ import { toArabicNumberString } from '@/features/reader/services/mushaf-page-mar
 import { useTheme } from '@/hooks/use-theme';
 
 import {
-  alignerMarks,
   alignerProgress,
   createAligner,
   expectedWords,
   feedAligner,
   heardPath,
-  liveReviews,
-  resetAligner,
+  wordReviewsFor,
   type Aligner,
-  type LiveMark,
   type LiveToken,
 } from '../feedback/live-compare';
 import type { QuranLabWordReview } from '../feedback/recitation-review';
@@ -40,6 +37,7 @@ type Props = {
   ayahWords: string[] | null;
   /** How many words each ayah of the scope has, in order. */
   ayahWordCounts: number[] | null;
+  /** Clears the previous take's marks before a new one starts. */
   onHide: () => void;
   onReveal: () => void;
   /** How far the recitation has reached, in words of the flat list. */
@@ -147,6 +145,7 @@ export function QuranLabTake({
   const tokensRef = useRef<LiveToken[] | null>(null);
   const settledRef = useRef(0);
   const heardWordsRef = useRef(0);
+  const progressRef = useRef(0);
   const lastSettledRef = useRef(-1);
 
   const canAnalyze = !!range && wordCount > 0 && !!slices;
@@ -173,7 +172,6 @@ export function QuranLabTake({
   useEffect(() => {
     refUnitsRef.current = null;
     alignerRef.current = null;
-    setRefReady(false);
     if (!range) {
       return;
     }
@@ -189,6 +187,9 @@ export function QuranLabTake({
         const units = await quranLabReferenceUnits(surah, ayah);
         if (gen !== refGenRef.current) {
           return;
+        }
+        if (ayah === from) {
+          setRefReady(false);
         }
         if (!units?.length) {
           return;
@@ -213,25 +214,19 @@ export function QuranLabTake({
   }, [range?.surah, range?.from, range?.to]);
 
   /** Paints the flat marks on the ayat they belong to. */
-  function publish(marks: LiveMark[], final: boolean, reached: number): void {
+  function publish(aligner: Aligner): void {
     const current = slices;
     if (!current) {
       return;
     }
     let flagged = 0;
     for (const slice of current) {
-      const local = marks
-        .filter((mark) => mark.index >= slice.start && mark.index < slice.start + slice.count)
-        .map((mark) => ({ ...mark, index: mark.index - slice.start }));
-      flagged += local.length;
-      const heardHere = Math.max(0, Math.min(slice.count, reached - slice.start));
-      if (local.length > 0 || heardHere > 0 || final) {
-        onAyahFeedbackRef.current?.(
-          slice.ayahNumber,
-          // Every word he has passed gets a verdict: green where it matched,
-          // red where it did not.
-          liveReviews(final ? Math.max(heardHere, 0) : heardHere, local),
-        );
+      const reviews = wordReviewsFor(aligner, slice.start, slice.count);
+      flagged += reviews.filter((review) => review.flagged).length;
+      // A word nothing of was heard keeps the page's own ink: only what was
+      // judged is tinted, green where it matched and red where it did not.
+      if (reviews.length > 0) {
+        onAyahFeedbackRef.current?.(slice.ayahNumber, reviews);
       }
     }
     setMarkedCount(flagged);
@@ -278,30 +273,23 @@ export function QuranLabTake({
       setSoundCount(sounds.length);
       const aligner = alignerRef.current;
       if (!aligner) {
-        // The reference has not arrived yet: the page still follows the sound,
-        // roughly and a little behind, but nothing is judged.
-        const guess = Math.min(wordCount, Math.floor(sounds.length / 6));
-        if (guess > heardWordsRef.current) {
-          heardWordsRef.current = guess;
-          setHeardCount(guess);
-          onProgressRef.current?.(guess);
-        }
         return;
       }
-      if (sounds.length < aligner.heard) {
-        resetAligner(aligner);
-      }
+      // The sounds only ever grow, so a shorter list than what is already lined
+      // up carries nothing new: the place never moves back.
       feedAligner(aligner, sounds);
       const reached = aligner.reached;
-      if (reached <= heardWordsRef.current) {
-        return;
+      if (reached > heardWordsRef.current) {
+        heardWordsRef.current = reached;
+        setHeardCount(reached);
       }
-      heardWordsRef.current = reached;
-      setHeardCount(reached);
-      // The page follows the sound, and follows it as far as any word of it was
-      // clearly heard, so a place that is briefly out of step never freezes it.
-      onProgressRef.current?.(Math.min(alignerProgress(aligner), wordCount));
-      publish(alignerMarks(aligner), false, reached);
+      publish(aligner);
+      // The page follows the sound, and is only ever asked to move forward.
+      const next = Math.min(Math.max(alignerProgress(aligner), reached), wordCount);
+      if (next > progressRef.current) {
+        progressRef.current = next;
+        onProgressRef.current?.(next);
+      }
     });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
@@ -342,6 +330,7 @@ export function QuranLabTake({
     runIdRef.current += 1;
     const runId = runIdRef.current;
     heardWordsRef.current = 0;
+    progressRef.current = 0;
     lastSettledRef.current = -1;
     tokensRef.current = null;
     settledRef.current = 0;
@@ -370,7 +359,10 @@ export function QuranLabTake({
     if (runId !== runIdRef.current) {
       return;
     }
+    // A new take starts clean, and the whole page stays visible in its own ink:
+    // nothing is hidden, and a word is only tinted once it has been judged.
     onHide();
+    onReveal();
     phaseRef.current = 'starting';
     setPhase('starting');
     const sessionId = gateRef.current.begin();
@@ -410,12 +402,9 @@ export function QuranLabTake({
     if (aligner && tokens) {
       const sounds = heardPath(tokens, tokens.length);
       if (sounds) {
-        if (sounds.length < aligner.heard) {
-          resetAligner(aligner);
-        }
         feedAligner(aligner, sounds);
       }
-      publish(alignerMarks(aligner), true, aligner.reached);
+      publish(aligner);
     }
     if (range) {
       reportQuranLabRecited(range.surah, range.from, range.to);

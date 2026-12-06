@@ -10,6 +10,7 @@ import {
   feedAligner,
   heardPath,
   heardWords,
+  wordReviewsFor,
   liveReviews,
   resetAligner,
 } from '../src/features/quranlab/feedback/live-compare.ts';
@@ -234,5 +235,32 @@ test('a reset puts the aligner back to the start of the same path', () => {
   resetAligner(aligner);
   assert.equal(aligner.reached, 0);
   assert.equal(aligner.heard, 0);
+  assert.deepEqual(alignerMarks(aligner), []);
+});
+
+test('a shorter sound list never moves the place back', () => {
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR, SEEN, U, BAR]);
+  feedAligner(aligner, [BA, TA, SEEN]);
+  const reached = aligner.reached;
+  const heard = aligner.heard;
+  feedAligner(aligner, [BA]);
+  assert.equal(aligner.reached, reached);
+  assert.equal(aligner.heard, heard);
+  assert.deepEqual(alignerMarks(aligner), []);
+});
+
+test('a word nothing of was heard keeps the page ink', () => {
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR, SEEN, U, BAR]);
+  feedAligner(aligner, [BA]);
+  const reviews = wordReviewsFor(aligner, 0, 3);
+  assert.deepEqual(reviews.map((r) => r.index), [0]);
+  assert.equal(reviews[0].flagged, false);
+});
+
+test('what he says before the scope never shifts the place', () => {
+  const aligner = createAligner([BA, A, BAR, TA, I, BAR]);
+  // An isti'adha and a basmala before the first word of the scope.
+  feedAligner(aligner, [2, 27, 24, 7, 25, 11, 7, 25, 26, 11, 7, 25, BA, TA]);
+  assert.equal(aligner.reached, 2);
   assert.deepEqual(alignerMarks(aligner), []);
 });
