@@ -2874,6 +2874,8 @@ export default function ReaderScreen() {
           colors={colors}
           reciters={reciters}
           reciterId={reciterId}
+          rewayah={rewayah}
+          onSelectRewayah={selectRewayah}
           onSelect={selectReciter}
           onClose={() => setReciterPickerOpen(false)}
         />

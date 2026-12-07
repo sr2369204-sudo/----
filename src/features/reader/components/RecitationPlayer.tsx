@@ -611,6 +611,14 @@ type ReciterPickerProps = {
   /** Heading of the sheet; the settings download asks for a sheikh. */
   title?: string;
   subtitle?: string;
+  /**
+   * The riwaya the list belongs to. When given, the sheet opens with the same
+   * riwaya row the settings carry, so the reading can be changed without
+   * leaving the player: the list follows it at once and the reciter settles on
+   * the one that riwaya plays.
+   */
+  rewayah?: Rewayah;
+  onSelectRewayah?: (rewayah: Rewayah) => void;
 };
 
 export function ReciterPickerDialog({
@@ -622,6 +630,8 @@ export function ReciterPickerDialog({
   onClose,
   title = 'اختر القارئ',
   subtitle,
+  rewayah,
+  onSelectRewayah,
 }: ReciterPickerProps) {
   const orderedReciters = sortRecitersForDisplay(reciters);
   const pickerScroll = useScrollToSelected(false, reciterId);
@@ -664,6 +674,36 @@ export function ReciterPickerDialog({
             </View>
             <OrnamentDivider colors={colors} />
           </View>
+
+          {rewayah !== undefined && onSelectRewayah !== undefined && (
+            <View style={styles.pickerRewayahRow}>
+              {REWAYAH_OPTIONS.map((option) => {
+                const selected = rewayah === option.value;
+                return (
+                  <Pressable
+                    key={option.value}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => onSelectRewayah(option.value)}
+                    style={[
+                      styles.riwayaChoice,
+                      {
+                        backgroundColor: selected ? `${colors.primary}14` : colors.background,
+                        borderColor: selected ? colors.primary : colors.border,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.riwayaChoiceText,
+                        { color: selected ? colors.primary : colors.text },
+                      ]}>
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
 
           <ScrollView
             ref={pickerScroll.scrollRef}
@@ -1521,6 +1561,12 @@ function toArabicDigits(value: number): string {
 }
 
 const styles = StyleSheet.create({
+  pickerRewayahRow: {
+    flexDirection: 'row-reverse',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
   riwayaRow: {
     flexDirection: 'row-reverse',
     gap: 8,
