@@ -6,7 +6,7 @@ export type ShubaDiffLookup = (
   surahNumber: number,
   ayahNumber: number,
   position: number,
-) => readonly [string, string] | null;
+) => readonly [string, string, string] | null;
 
 /**
  * Builds the Mushaf line rows for one page.
@@ -112,7 +112,7 @@ export function renderMushafLinesHtml(
           // back to the host for the text.
           const diff = shubaDiff?.(word.surahNumber, word.ayahNumber, word.position) ?? null;
           const diffAttrs = diff
-            ? ` data-pos="${word.position}" data-hafs="${escapeHtml(diff[0])}" data-shuba="${escapeHtml(diff[1])}"`
+            ? ` data-pos="${word.position}" data-hafs="${escapeHtml(diff[0])}" data-shuba="${escapeHtml(diff[1])}" data-shuba-kind="${escapeHtml(diff[2])}"`
             : '';
           return `<button type="button" class="word${rubClass}" data-surah="${word.surahNumber}" data-ayah="${word.ayahNumber}" id="word-${word.id}" data-kind="word" data-word-id="${word.id}"${diffAttrs} aria-label="${escapeHtml(word.textUthmani)}، كلمة ${word.position} من الآية ${word.ayahNumber}">${word.codeV2}</button>`;
         } else {

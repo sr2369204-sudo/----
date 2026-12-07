@@ -1048,6 +1048,16 @@ body.shuba-diff-on .word[data-hafs].shuba-diff-active {
   font-size: 11px;
   color: ${isDark ? '#9fbfae' : '#6c7d76'};
 }
+#shuba-diff-pop .shuba-diff-kind {
+  display: inline-block;
+  margin-bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  background: rgba(41, 98, 158, 0.12);
+  color: ${isDark ? '#a9cdf2' : '#29629e'};
+}
+#shuba-diff-pop .shuba-diff-kind:empty { display: none; }
 #shuba-diff-pop .shuba-diff-row {
   display: flex;
   align-items: center;
@@ -1732,6 +1742,7 @@ function showShubaDiffPop(element) {
     pop.setAttribute("aria-label", "\u0627\u0644\u0627\u062e\u062a\u0644\u0627\u0641 \u0645\u0639 \u0631\u0648\u0627\u064a\u0629 \u0634\u0639\u0628\u0629");
     pop.innerHTML =
       '<div class="shuba-diff-title">\u0627\u0644\u0627\u062e\u062a\u0644\u0627\u0641 \u0645\u0639 \u0631\u0648\u0627\u064a\u0629 \u0634\u0639\u0628\u0629</div>' +
+      '<div class="shuba-diff-kind" data-kind="kind"></div>' +
       '<div class="shuba-diff-row"><span class="shuba-diff-tag">\u062d\u0641\u0635</span><span class="shuba-diff-text" data-reading="hafs"></span></div>' +
       '<div class="shuba-diff-row"><span class="shuba-diff-tag shuba">\u0634\u0639\u0628\u0629</span><span class="shuba-diff-text" data-reading="shuba"></span></div>';
     document.body.appendChild(pop);
@@ -1741,6 +1752,7 @@ function showShubaDiffPop(element) {
   element.classList.add("shuba-diff-active");
   pop.querySelector('[data-reading="hafs"]').textContent = shubaDiffText(element.dataset.hafs);
   pop.querySelector('[data-reading="shuba"]').textContent = shubaDiffText(element.dataset.shuba);
+  pop.querySelector('[data-kind="kind"]').textContent = element.dataset.shubaKind || "";
   pop.hidden = false;
   const rect = element.getBoundingClientRect();
   const width = pop.offsetWidth;

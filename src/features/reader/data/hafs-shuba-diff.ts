@@ -3,7 +3,7 @@
  * the KFGQPC Shuba text, with both readings as they are printed.
  *
  * `assets/shuba/hafs-shuba-diff.json` holds `surah:ayah -> word position ->
- * [hafs, shuba]`: 140 words in 127 ayat over the whole mushaf. The word
+ * {h, s, k}`: the two readings and how they differ (`حرف`, `إمالة`, `إدغام`). The word
  * position is the printed position inside its ayah, the same number the page
  * carries on every word, so a word can be matched without loading the page's
  * text twice.
@@ -13,14 +13,25 @@
  * would mark whole pages instead of the words that are written differently.
  */
 
-export type ShubaDiffWord = readonly [hafs: string, shuba: string];
+/** How the two readings differ on that word. */
+export type ShubaDiffKind = 'حرف' | 'إمالة' | 'إدغام';
+
+export type ShubaDiffWord = readonly [hafs: string, shuba: string, kind: ShubaDiffKind];
+
+type StoredWord = { h: string; s: string; k: ShubaDiffKind };
 
 const DATA = require('../../../../assets/shuba/hafs-shuba-diff.json') as {
-  v: Record<string, Record<string, ShubaDiffWord>>;
+  v: number;
+  items: Record<string, Record<string, StoredWord>>;
 };
 
-/** `surah:ayah` -> word position -> the two readings of that word. */
-export const HAFS_SHUBA_DIFF: Readonly<Record<string, Record<string, ShubaDiffWord>>> = DATA.v;
+function asDiffWord(stored: StoredWord | undefined): ShubaDiffWord | null {
+  if (!stored) return null;
+  return [stored.h, stored.s, stored.k];
+}
+
+/** `surah:ayah` -> word position -> the two readings of that word and the kind. */
+export const HAFS_SHUBA_DIFF: Readonly<Record<string, Record<string, StoredWord>>> = DATA.items;
 
 /** The two readings of one word, or null when both mushafs write it the same. */
 export function shubaDiffWord(
@@ -29,7 +40,7 @@ export function shubaDiffWord(
   position: number,
 ): ShubaDiffWord | null {
   const ayah = HAFS_SHUBA_DIFF[`${surahNumber}:${ayahNumber}`];
-  return ayah ? ayah[String(position)] ?? null : null;
+  return ayah ? asDiffWord(ayah[String(position)]) : null;
 }
 
 /**
