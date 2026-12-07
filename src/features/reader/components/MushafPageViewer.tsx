@@ -699,6 +699,11 @@ ${scrollPage ? `
    width, which sets the text size, so it runs taller than the screen and the
    reader scrolls down through it instead of seeing the whole page at once. */
 html, body { height: auto; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+/* Only vertical panning belongs to the scroller. A sideways drag is left to the
+   page's own reporting, which is what turns to the next page; with plain
+   touch-action the scroller claims the drag, the pointer stream is cancelled,
+   and no turn is ever reported. */
+body { touch-action: pan-y; }
 .page {
   position: relative;
   left: auto;
@@ -2071,6 +2076,9 @@ document.body.addEventListener("pointerdown", (event) => {
       emitSelection(button, "longPress");
     }, 500);
   }
+  // Sideways the page scrolls, so the pointer is left to the scroller; the
+  // horizontal drag is still reported from the move events below, which is what
+  // turns the page there.
   if (!SCROLL_MODE) document.body.setPointerCapture(event.pointerId);
   pointerStart = { x: event.clientX, y: event.clientY, time: Date.now() };
   isPanning = false;
@@ -2086,14 +2094,14 @@ document.body.addEventListener("pointermove", (event) => {
     window.clearTimeout(longPressTimer);
     longPressTimer = null;
   }
-  if (!SCROLL_MODE && !isPanning && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.1) {
+  if (!isPanning && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.1) {
     isPanning = true;
     lastPostedDx = dx;
     postPageMessage({ type: "pan-start", x: event.clientX, y: event.clientY });
     postPageMessage({ type: "pan-update", dx: dx, dy: dy });
     return;
   }
-  if (!SCROLL_MODE && isPanning && Math.abs(dx - lastPostedDx) >= PAN_UPDATE_THRESHOLD_PX) {
+  if (isPanning && Math.abs(dx - lastPostedDx) >= PAN_UPDATE_THRESHOLD_PX) {
     lastPostedDx = dx;
     postPageMessage({ type: "pan-update", dx: dx, dy: dy });
   }
