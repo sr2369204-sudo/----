@@ -200,7 +200,13 @@ export default function ReaderScreen() {
     let cancelled = false;
     loadSelection(database)
       .then((stored) => {
-        if (!cancelled && stored) {
+        // Only fill in an empty selection: a pick made while the database was
+        // still opening must win over what was stored before.
+        if (
+          !cancelled &&
+          stored &&
+          useReaderSelectionStore.getState().selection === null
+        ) {
           useReaderSelectionStore.getState().restoreSelection(stored);
         }
       })
