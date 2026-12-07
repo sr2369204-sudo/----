@@ -18,7 +18,12 @@ import {
 import { SeekBar } from '@/components/ui/seek-bar';
 import { Spacing } from '@/constants/theme';
 import { ReciterAvatar } from '@/features/quran/components/reciter-avatar';
-import type { QuranReciter, RecitationTrack } from '@/features/quran/services/content-provider';
+import {
+  REWAYAH_OPTIONS,
+  type QuranReciter,
+  type RecitationTrack,
+  type Rewayah,
+} from '@/features/quran/services/content-provider';
 import type { QuranSurahSummary } from '@/features/quran/types';
 import {
   getAvailableAyahRepeatCounts,
@@ -717,6 +722,9 @@ type ScopeDialogProps = {
   onClose: () => void;
   chapterOnly: boolean;
   ayahSeek?: boolean;
+  /** The reading the reciter list belongs to, and how to change it. */
+  rewayah?: Rewayah;
+  onSelectRewayah?: (rewayah: Rewayah) => void;
   /** Which button opened the dialog: the player or tasmi3 (memorisation check). */
   intent?: 'play' | 'tasmi3';
 };
@@ -739,6 +747,8 @@ export function RecitationScopeDialog({
   onClose,
   chapterOnly,
   ayahSeek = false,
+  rewayah,
+  onSelectRewayah,
   intent = 'play',
 }: ScopeDialogProps) {
   const isTasmi3 = intent === 'tasmi3';
@@ -847,6 +857,41 @@ export function RecitationScopeDialog({
           <View style={styles.dialogContent}>
             {!isTasmi3 && (
               <>
+            {rewayah !== undefined && onSelectRewayah !== undefined && (
+              <>
+                <View style={styles.sectionLabelRow}>
+                  <View style={[styles.sectionBullet, { backgroundColor: colors.accent }]} />
+                  <Text style={[styles.sectionLabel, { color: colors.text }]}>الرواية</Text>
+                </View>
+                <View style={styles.riwayaRow}>
+                  {REWAYAH_OPTIONS.map((option) => {
+                    const selected = rewayah === option.value;
+                    return (
+                      <Pressable
+                        key={option.value}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => onSelectRewayah(option.value)}
+                        style={[
+                          styles.riwayaChoice,
+                          {
+                            backgroundColor: selected ? `${colors.primary}14` : colors.background,
+                            borderColor: selected ? colors.primary : colors.border,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.riwayaChoiceText,
+                            { color: selected ? colors.primary : colors.text },
+                          ]}>
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            )}
             <View style={styles.sectionLabelRow}>
               <View style={[styles.sectionBullet, { backgroundColor: colors.accent }]} />
               <Text style={[styles.sectionLabel, { color: colors.text }]}>اختر القارئ</Text>
@@ -1315,6 +1360,23 @@ function toArabicDigits(value: number): string {
 }
 
 const styles = StyleSheet.create({
+  riwayaRow: {
+    flexDirection: 'row-reverse',
+    gap: 8,
+    marginBottom: 10,
+  },
+  riwayaChoice: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  riwayaChoiceText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
   wrap: {
     position: 'absolute',
     left: Spacing.three,

@@ -54,11 +54,14 @@ import { SqliteAnnotationRepository } from '@/features/annotations/repositories/
 import type { Highlight, SavedWord } from '@/features/annotations/types';
 import {
   ContentUnavailableError,
+  DEFAULT_SHUBAH_RECITER_ID,
   hasAyahTimings,
   isFullSurahReciter,
+  isShubahReciter,
   quranContentProvider,
   type AyahWordTiming,
   type RecitationTrack,
+  type Rewayah,
 } from '@/features/quran/services/content-provider';
 import {
   loadFullSurahAyahTimings,
@@ -110,6 +113,7 @@ import {
 } from '@/features/reader/services/reading-progress';
 import {
   DEFAULT_READER_TOOLBAR_SHAPE,
+  DEFAULT_RECITER_ID,
   isReaderToolbarShape,
   useReaderPreferencesStore,
 } from '@/features/reader/state/reader-preferences-store';
@@ -1816,6 +1820,29 @@ export default function ReaderScreen() {
       });
   }, [database, queryClient, savedWords]);
 
+  // The riwaya is chosen inside the recitation dialog; the reader keeps the
+  // store and the database in step and moves to a reciter of that riwaya.
+  const selectRewayah = useCallback((nextRewayah: Rewayah) => {
+    const preferences = useReaderPreferencesStore.getState();
+    const nextReciterId =
+      nextRewayah === 'shubah'
+        ? (isShubahReciter(preferences.reciterId)
+            ? preferences.reciterId
+            : DEFAULT_SHUBAH_RECITER_ID)
+        : (isShubahReciter(preferences.reciterId)
+            ? DEFAULT_RECITER_ID
+            : preferences.reciterId);
+    preferences.setPreferences(preferences.themePreference, nextReciterId, nextRewayah);
+    saveSetting(database, 'recitation.riwaya', nextRewayah).catch((error: unknown) => {
+      setRecitationError(friendlyError(error, 'تعذر حفظ الرواية المختارة.'));
+    });
+    if (nextReciterId !== preferences.reciterId) {
+      saveSetting(database, 'reciterId', String(nextReciterId)).catch((error: unknown) => {
+        setRecitationError(friendlyError(error, 'تعذر حفظ القارئ المختار.'));
+      });
+    }
+  }, [database]);
+
   const selectReciter = useCallback((nextReciterId: number) => {
     const preferences = useReaderPreferencesStore.getState();
     preferences.setPreferences(preferences.themePreference, nextReciterId);
@@ -2769,6 +2796,8 @@ export default function ReaderScreen() {
           onTasmi3={startTasmi3}
           chapterOnly={scopeIntent === 'play' && isFullSurahReciter(reciterId)}
           ayahSeek={hasAyahTimings(reciterId)}
+          rewayah={rewayah}
+          onSelectRewayah={selectRewayah}
           onClose={() => {
             setScopeDialogOpen(false);
             setRecitationError(null);

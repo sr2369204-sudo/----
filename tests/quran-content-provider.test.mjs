@@ -831,6 +831,18 @@ test('lists featured mp3quran reciters from the v3 CDN list and refuses surahs t
             ],
           },
           {
+            id: 217,
+            name: 'بندر بليلة',
+            moshaf: [{
+              id: 217,
+              moshaf_type: 11,
+              name: 'حفص عن عاصم - مرتل',
+              server: 'https://cdn.mp3quran.net/audio/bandar-baleela/r1/',
+              surah_total: 114,
+              surah_list: '1,2,3',
+            }],
+          },
+          {
             id: 5,
             name: 'قارئ غير مختار',
             moshaf: [{
@@ -857,7 +869,12 @@ test('lists featured mp3quran reciters from the v3 CDN list and refuses surahs t
 
   const provider = new QuranComContentProvider();
   const reciters = await provider.getReciters();
-  assert.ok(reciters.some((reciter) => reciter.id === -253 && reciter.name === 'إسلام صبحي'));
+  // A featured reciter whose surah files carry ayah timings can start at any
+  // ayah, so it is listed.
+  assert.ok(reciters.some((reciter) => reciter.id === -217 && reciter.name === 'بندر بليلة'));
+  // A featured reciter with neither per-ayah files nor timings plays the surah
+  // from its beginning only, so the list leaves it out.
+  assert.ok(!reciters.some((reciter) => reciter.id === -253));
   assert.ok(!reciters.some((reciter) => reciter.id === -5));
 
   // The Hafs murtal moshaf (type 11) wins over the Warsh one listed first.

@@ -135,7 +135,7 @@ export const SHUBAH_RECITERS: readonly ShubahReciter[] = [
 ];
 
 /** The line the reciter lists print under a Shubah name. */
-export const SHUBAH_STYLE = 'رواية شعبة عن عاصم';
+export const SHUBAH_STYLE = 'رواية شعبة عن عاصم · سورة كاملة';
 
 /** The Shubah reciter a reader starts on when they switch to that riwaya. */
 export const DEFAULT_SHUBAH_RECITER_ID = -(SHUBAH_RECITER_ID_OFFSET + 1);
@@ -699,9 +699,18 @@ export class QuranComContentProvider implements QuranContentProvider {
         throw error;
       }
     }
+    // Only reciters that can play an ayah on its own stay in the list: one
+    // file per ayah, or a whole-surah file with ayah timings that start it at
+    // any ayah. A reciter with neither plays the surah from its beginning and
+    // nothing else, which readers asked not to have.
+    const ayahCapableReciters = mp3QuranReciters.filter(
+      (reciter) =>
+        reciter.id === MAHER_MP3QURAN_RECITER_ID ||
+        MP3QURAN_TIMING_READ_IDS[reciter.id] !== undefined,
+    );
     return [
       ...playableReciters,
-      ...mp3QuranReciters.map((reciter) => ({
+      ...ayahCapableReciters.map((reciter) => ({
         id: -reciter.id,
         name: reciter.name,
         style: 'تلاوة السورة كاملة',
