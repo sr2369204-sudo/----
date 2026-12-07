@@ -9,6 +9,10 @@ import { WebView } from 'react-native-webview';
 
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
 import { SHUBA_FONT_SRC } from '@/features/reader/assets/shuba-font-base64';
+import {
+  ShubaJumpSheet,
+  type ShubaSurahEntry,
+} from '@/features/reader/components/shuba-jump-sheet';
 import { SURAH_HEADER_ART_URI } from '@/features/reader/assets/surah-header-art';
 import {
   buildShubaPageHtml,
@@ -32,11 +36,26 @@ import { useIsDarkTheme, useTheme } from '@/hooks/use-theme';
 const SHUBA_MUSHAF: ShubaMushaf = require('../../assets/shuba/shuba-mushaf.json');
 const LAST_PAGE_KEY = 'shuba.lastPage';
 
+/**
+ * Every surah with the page it opens on, taken from the pages themselves so the
+ * list cannot drift from the printed division.
+ */
+const SHUBA_SURAHS: ShubaSurahEntry[] = (() => {
+  const seen = new Map<number, ShubaSurahEntry>();
+  for (const page of SHUBA_MUSHAF.pages) {
+    for (const surah of page.s) {
+      if (!seen.has(surah.n)) seen.set(surah.n, { n: surah.n, name: surah.name, page: page.n });
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => a.n - b.n);
+})();
+
 export default function ShubaScreen() {
   const colors = useTheme();
   const isDark = useIsDarkTheme();
   const database = useSQLiteContext();
   const [pageNumber, setPageNumber] = useState(1);
+  const [jumpOpen, setJumpOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -121,7 +140,14 @@ export default function ShubaScreen() {
             سورة {surahNames} · الجزء {toArabicDigits(page.j)}
           </Text>
         </View>
-        <View style={styles.headerButton} />
+        <Pressable
+          onPress={() => setJumpOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="الانتقال إلى صفحة أو سورة"
+          hitSlop={12}
+          style={styles.headerButton}>
+          <Ionicons name="list-outline" size={22} color={colors.text} />
+        </Pressable>
       </View>
 
       <Text style={[styles.note, { color: colors.textSecondary }]}>
@@ -154,9 +180,15 @@ export default function ShubaScreen() {
           style={[styles.navButton, { borderColor: colors.border, opacity: pageNumber <= 1 ? 0.4 : 1 }]}>
           <Ionicons name="chevron-forward" size={20} color={colors.text} />
         </Pressable>
-        <Text style={[styles.pageLabel, { color: colors.textSecondary }]}>
-          {toArabicDigits(page.n)} / {toArabicDigits(SHUBA_MUSHAF.pages.length)}
-        </Text>
+        <Pressable
+          onPress={() => setJumpOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="الانتقال إلى صفحة أو سورة"
+          style={styles.pageLabelButton}>
+          <Text style={[styles.pageLabel, { color: colors.textSecondary }]}>
+            {toArabicDigits(page.n)} / {toArabicDigits(SHUBA_MUSHAF.pages.length)}
+          </Text>
+        </Pressable>
         <Pressable
           onPress={() => goTo(pageNumber + 1)}
           disabled={pageNumber >= SHUBA_MUSHAF.pages.length}
@@ -172,6 +204,15 @@ export default function ShubaScreen() {
           <Ionicons name="chevron-back" size={20} color={colors.text} />
         </Pressable>
       </View>
+
+      <ShubaJumpSheet
+        visible={jumpOpen}
+        surahs={SHUBA_SURAHS}
+        totalPages={SHUBA_MUSHAF.pages.length}
+        currentPage={page.n}
+        onClose={() => setJumpOpen(false)}
+        onJump={goTo}
+      />
     </SafeAreaView>
   );
 }
@@ -215,4 +256,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pageLabel: { fontSize: TypeScale.label, fontVariant: ['tabular-nums'] },
+  pageLabelButton: { paddingVertical: Spacing.one, paddingHorizontal: Spacing.two },
 });
