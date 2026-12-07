@@ -266,9 +266,8 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       showTajweed,
       isDark,
       tasmi3Active,
-      scrollPage,
     );
-  }, [fonts, fontsFromFile, fontSize, isDark, markerScale, page, showTajweed, scrollPage, tasmi3Active]);
+  }, [fonts, fontsFromFile, fontSize, isDark, markerScale, page, showTajweed, tasmi3Active]);
   // A stable source object prevents react-native-webview from reloading the
   // document on unrelated parent re-renders, which would flash and re-fit.
   const source = useMemo(
@@ -636,7 +635,6 @@ function createMushafHtml(
   showTajweed: boolean,
   isDark: boolean,
   tasmi3Active: boolean,
-  scrollPage: boolean,
 ): string {
   const sourceLineCount = Math.max(...page.lines.map((line) => line.lineNumber), 15);
   const rowOffset =
@@ -721,6 +719,33 @@ body {
   opacity: 0;
   touch-action: manipulation;
 }
+/* The page stays hidden until its fit has settled. This ring shows only when
+   that wait outlasts a couple of frames, so a fast layout stays silent and a
+   slow one says the page is on its way instead of showing a blank sheet. */
+body::after {
+  content: "";
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border-radius: 50%;
+  border: 2px solid ${isDark ? 'rgba(197, 182, 144, 0.22)' : 'rgba(138, 112, 61, 0.22)'};
+  border-top-color: ${isDark ? 'rgba(197, 182, 144, 0.8)' : 'rgba(138, 112, 61, 0.8)'};
+  animation: mushaf-wait 0.9s linear infinite;
+  opacity: 0;
+  transition: opacity 100ms ease;
+  pointer-events: none;
+  z-index: 9;
+}
+html:not(.page-ready) body::after {
+  opacity: 1;
+  transition-delay: 200ms;
+}
+@keyframes mushaf-wait {
+  to { transform: rotate(360deg); }
+}
 .page.is-ready {
   opacity: 1;
 }
@@ -734,17 +759,18 @@ body {
     );
   }
 }
-${scrollPage ? `
 /* Sideways the page is wider than it is tall. It is laid out at the full
    width, which sets the text size, so it runs taller than the screen and the
-   reader scrolls down through it instead of seeing the whole page at once. */
-html, body { height: auto; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+   reader scrolls down through it instead of seeing the whole page at once.
+   The mode is a class on the document, not a different document: turning the
+   phone re-lays this page out instead of loading it again. */
+html.scroll-mode, html.scroll-mode body { height: auto; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 /* Only vertical panning belongs to the scroller. A sideways drag is left to the
    page's own reporting, which is what turns to the next page; with plain
    touch-action the scroller claims the drag, the pointer stream is cancelled,
    and no turn is ever reported. */
-body { touch-action: pan-y; }
-.page {
+html.scroll-mode body { touch-action: pan-y; }
+html.scroll-mode .page {
   position: relative;
   left: auto;
   top: auto;
@@ -754,16 +780,15 @@ body { touch-action: pan-y; }
   padding: 10px 12px 24px;
   container-type: inline-size;
 }
-.page .lines {
+html.scroll-mode .page .lines {
   flex: 0 0 auto;
   grid-template-rows: repeat(${sourceLineCount}, var(--mushaf-row-height, calc(var(--quran-rendered-font-size, var(--quran-font-size)) * 1.6)));
 }
 @supports (width: 1cqi) {
-  .page {
+  html.scroll-mode .page {
     --quran-font-size: min(${baseFontSize}px, 17cqi);
   }
 }
-` : ''}
 .page-header {
   display: flex;
   flex: 0 0 17px;
@@ -2095,6 +2120,7 @@ function signalPageReady() {
   if (pageReadySignalled) return;
   pageReadySignalled = true;
   if (pageElement) pageElement.classList.add("is-ready");
+  document.documentElement.classList.add("page-ready");
   postPageMessage({ type: "ready" });
 }
 
@@ -2162,7 +2188,27 @@ function preparePage() {
   waitForBoxAndLayOut();
 }
 
-const SCROLL_MODE = ${scrollPage ? 'true' : 'false'};
+let SCROLL_MODE = false;
+
+/**
+ * Sideways the page runs taller than the screen and the reader scrolls through
+ * it; upright the whole page is fitted to the screen. The mode follows the
+ * document's own box, so turning the phone re-lays this page out instead of
+ * rebuilding it: a rebuild is what left the reader watching a blank page that
+ * kept re-drawing itself.
+ */
+function applyViewportScrollMode() {
+  const wanted = window.innerWidth > window.innerHeight;
+  if (wanted === SCROLL_MODE) return false;
+  SCROLL_MODE = wanted;
+  document.documentElement.classList.toggle("scroll-mode", wanted);
+  // A page that was scrolled down would otherwise open halfway in the fitted
+  // view, with the top of the page above the screen.
+  if (!wanted) window.scrollTo(0, 0);
+  return true;
+}
+
+applyViewportScrollMode();
 
 const FONTS_FROM_FILE = ${fontsFromFile ? 'true' : 'false'};
 
@@ -2209,10 +2255,14 @@ function scheduleRefit() {
   refitScheduled = true;
   requestAnimationFrame(() => {
     refitScheduled = false;
+    // The box also decides the mode, so a rotation flips it here, on the
+    // document already on screen.
+    const modeChanged = applyViewportScrollMode();
     // A box with no size is a layout in progress, not a new layout: the page is
     // left exactly as it is and the next real size brings the refit.
     if (!boxIsMeasured()) return;
     if (
+      !modeChanged &&
       pageReadySignalled &&
       pageElement.clientWidth === fittedWidth &&
       pageElement.clientHeight === fittedHeight
@@ -2222,9 +2272,11 @@ function scheduleRefit() {
     // Before the first fit, preparePage owns the layout: it runs once the fonts
     // are ready, and it already waits for a real box.
     if (!pageReadySignalled) return;
+    document.documentElement.classList.remove("page-ready");
     if (pageElement) pageElement.classList.remove("is-ready");
     layOutPage();
     if (pageElement) pageElement.classList.add("is-ready");
+    document.documentElement.classList.add("page-ready");
   });
 }
 window.addEventListener("resize", scheduleRefit);
