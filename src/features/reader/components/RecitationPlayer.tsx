@@ -1335,9 +1335,6 @@ function getArabicReciterName(reciter: QuranReciter): string {
     168: 'محمد صديق المنشاوي — أطفال',
     173: 'مشاري راشد العفاسي — بث مباشر',
     92: 'ياسر الدوسري',
-    178: 'إبراهيم الدوسري',
-    217: 'بندر بليلة',
-    253: 'إسلام صبحي',
     102: 'ماهر المعيقلي',
   };
   if (namesById[Math.abs(reciter.id)]) {
@@ -1351,8 +1348,6 @@ function getArabicReciterName(reciter: QuranReciter): string {
   if (name.includes('sudais')) return 'عبد الرحمن السديس';
   if (name.includes('shuraim')) return 'سعود الشريم';
   if (name.includes('dosari')) return 'ياسر الدوسري';
-  if (name.includes('swayed') || name.includes('suwayed')) return 'أيمن سويد';
-  if (name.includes('sobhi')) return 'إسلام صبحي';
   if (name.includes('massad') || name.includes('masad')) return 'عبد الرحمن مسعد';
   return reciter.name;
 }

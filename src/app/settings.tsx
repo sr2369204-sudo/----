@@ -79,9 +79,6 @@ const ArabicReciterNames: Record<number, string> = {
   168: 'محمد صديق المنشاوي — أطفال',
   173: 'مشاري راشد العفاسي — بث مباشر',
   92: 'ياسر الدوسري',
-  178: 'إبراهيم الدوسري',
-  217: 'بندر بليلة',
-  253: 'إسلام صبحي',
   102: 'ماهر المعيقلي',
 };
 
@@ -463,7 +460,7 @@ export default function SettingsScreen() {
           معاني الكلمات القرآنية من مركز تفسير للدراسات القرآنية (Tafsir Center for Quranic Studies, https://tafsir.net)، بترخيص CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). جرى اختيار المعنى الخاص بكل كلمة وضبط ترتيبها مع نص المصحف في التطبيق دون تغيير في نص المعنى سوى حذف علامات التنسيق غير المرئية.
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
-          ملفات تلاوة ياسر الدوسري وإبراهيم الدوسري وبندر بليلة وإسلام صبحي وماهر المعيقلي، وتوقيتات الآيات المستخدمة لتتبع الآية أثناء التلاوة، من موقع mp3quran.net.
+          ملفات تلاوة ياسر الدوسري وماهر المعيقلي من موقع everyayah.com، وباقي القراء وملفاتهم وتوقيتات الآيات من موقع quran.com.
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
           {'تلاوة رواية شعبة عن عاصم للقارئ صابر عبد الحكم من موقع way2quran.com، وتوقيتات آياتها من Qur\'anic Universal Audio الصادر عن QUD Technologies (https://qud.dev)، مستخدمة داخل التطبيق بموجب ترخيص QUA Dataset License 1.0، ولا تُعرض للتحميل. Credit: QUD Technologies - Qur\'anic Universal Audio (https://qud.dev).'}
