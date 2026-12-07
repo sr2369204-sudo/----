@@ -20,6 +20,10 @@ import {
   getWordAudioStats,
   type WordAudioProgress,
 } from '@/features/reader/services/word-audio-offline';
+import {
+  wordAudioPercent,
+  wordAudioRatio,
+} from '@/features/reader/services/word-audio-progress';
 import { SurahChooseDialog } from '@/features/settings/components/surah-choose-dialog';
 import { formatMegabytes, toArabicNumbers } from '@/features/settings/utils/format';
 import { useTheme } from '@/hooks/use-theme';
@@ -106,15 +110,12 @@ export function WordAudioCard() {
 
   const runningTotal = progress?.total ?? 0;
   const runningDone = progress?.done ?? 0;
-  const percent =
-    running !== null
-      ? runningTotal > 0
-        ? Math.round((runningDone / runningTotal) * 100)
-        : 0
-      : allWords > 0
-        ? Math.round((stats.files / allWords) * 100)
-        : 0;
-  const storedPercent = allWords > 0 ? Math.round((stats.files / allWords) * 100) : 0;
+  const storedRatio = allWords > 0 ? Math.min(1, stats.files / allWords) : 0;
+  const storedPercent = Math.round(storedRatio * 100);
+  // While a download runs the ring follows the words that have landed, and the
+  // fraction is kept so the arc moves with every word, not once a percent.
+  const ratio = running !== null ? wordAudioRatio(progress) : storedRatio;
+  const percent = running !== null ? wordAudioPercent(progress) : storedPercent;
 
   return (
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -131,7 +132,7 @@ export function WordAudioCard() {
       </View>
 
       <View style={styles.progressRow}>
-        <ProgressRing percent={percent} colors={colors} />
+        <ProgressRing ratio={ratio} percent={percent} colors={colors} />
         <View style={styles.progressCopy}>
           <Text style={[styles.progressTitle, { color: colors.text }]}>
             {running ?? 'المحمّل'}
@@ -145,7 +146,7 @@ export function WordAudioCard() {
             <View
               style={[
                 styles.fill,
-                { backgroundColor: colors.accent, width: `${Math.min(100, Math.max(0, percent))}%` },
+                { backgroundColor: colors.accent, width: `${Math.min(100, Math.max(0, ratio * 100))}%` },
               ]}
             />
           </View>
@@ -201,9 +202,11 @@ export function WordAudioCard() {
 
 /** The big gold ring: the share of the word audio that is on the device. */
 function ProgressRing({
+  ratio,
   percent,
   colors,
 }: {
+  ratio: number;
   percent: number;
   colors: ReturnType<typeof useTheme>;
 }) {
@@ -212,12 +215,12 @@ function ProgressRing({
   const radius = (size - strokeWidth) / 2 - 1;
   const center = size / 2;
   const circumference = 2 * Math.PI * radius;
-  const clamped = Math.min(100, Math.max(0, percent));
-  const fill = useSharedValue(clamped / 100);
+  const clamped = Math.min(1, Math.max(0, ratio));
+  const fill = useSharedValue(clamped);
 
   useEffect(() => {
-    fill.value = withTiming(clamped / 100, {
-      duration: 500,
+    fill.value = withTiming(clamped, {
+      duration: 240,
       easing: Easing.out(Easing.cubic),
       reduceMotion: ReduceMotion.System,
     });
@@ -231,7 +234,7 @@ function ProgressRing({
     <View
       accessibilityRole="progressbar"
       accessibilityLabel="نسبة صوت الكلمات المحمّل"
-      accessibilityValue={{ min: 0, max: 100, now: clamped }}
+      accessibilityValue={{ min: 0, max: 100, now: percent }}
       style={styles.ring}>
       <Svg width={size} height={size}>
         <Circle
@@ -255,7 +258,7 @@ function ProgressRing({
           animatedProps={fillProps}
         />
       </Svg>
-      <Text style={[styles.ringText, { color: colors.accent }]}>{`${toArabicNumbers(clamped)}٪`}</Text>
+      <Text style={[styles.ringText, { color: colors.accent }]}>{`${toArabicNumbers(percent)}٪`}</Text>
     </View>
   );
 }
