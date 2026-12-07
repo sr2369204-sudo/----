@@ -1097,10 +1097,11 @@ body.tasmi3-hidden-page .word.tasmi3-revealed {
    which ayah is sounding through a very light wash behind its words. */
 .recitation-box {
   border: 0;
-  /* Soft gold glow that fades in on each new ayah, so the light seems to move
-     from ayah to ayah. Opacity-only animation keeps it light on old phones. */
-  background: ${isDark ? 'rgba(226, 190, 90, 0.13)' : 'rgba(201, 150, 30, 0.14)'};
-  box-shadow: 0 0 14px ${isDark ? 'rgba(226, 190, 90, 0.28)' : 'rgba(201, 150, 30, 0.30)'};
+  /* Soft blue glow in the same family as the word box, fading in on each new
+     ayah, so the light seems to move from ayah to ayah. Opacity-only animation
+     keeps it light on old phones. */
+  background: ${isDark ? 'rgba(122, 180, 235, 0.18)' : 'rgba(41, 98, 158, 0.16)'};
+  box-shadow: 0 0 14px ${isDark ? 'rgba(122, 180, 235, 0.24)' : 'rgba(41, 98, 158, 0.22)'};
   animation: recitation-glow-in 420ms ease-out;
 }
 @keyframes recitation-glow-in {
