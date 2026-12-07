@@ -1,9 +1,13 @@
 /**
  * Where each ayah starts and ends inside the whole-surah recording of
  * رواية شعبة عن عاصم, recited by صابر عبد الحكم, that the app streams from
- * way2quran (`.../saber-abdel-hakam/shubah-an-asim/NNN.mp3`).
+ * mp3quran (`cdn.mp3quran.net/audio/saber-abdulhakam/r7/NNN.mp3`).
  *
- * Measured on those exact files. Source: Qur'anic Universal Audio (QUD)
+ * Measured on the same recording as way2quran's copy
+ * (`media.way2quran.com/saber-abdel-hakam/shubah-an-asim`), which carries only
+ * 44 of the 114 surahs; the two copies were compared sample by sample and run
+ * at the same speed, so these spans hold for the mp3quran files the app
+ * streams. Source: Qur'anic Universal Audio (QUD)
  * v5.1.0 verse timings for the same recording, QUD Technologies,
  * https://qud.dev, used under the QUA Dataset License 1.0: §6(a) allows an
  * application to use the data to power its features as long as it does not

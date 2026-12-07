@@ -90,9 +90,16 @@ export type ShubahReciter = {
 
 /**
  * The reciters offered for شعبة عن عاصم. One recording qualifies today: صابر
- * عبد الحكم, all 114 surahs, one file per surah on way2quran, with the ayah
- * timings of those same files shipped inside the app. It was checked on
- * 7 Dec 2026: 6236 ayahs, every one inside the surah file it belongs to.
+ * عبد الحكم, all 114 surahs, one file per surah on mp3quran, with the ayah
+ * timings of that same recording shipped inside the app. It was checked on
+ * 7 Dec 2026: 6236 ayahs, every one inside the surah file it belongs to, and
+ * all 114 files answering a request.
+ *
+ * The folder is mp3quran's `saber-abdulhakam/r7`, not way2quran's
+ * `shubah-an-asim` the timings were measured on: the two are the same
+ * performance (checked sample by sample), but way2quran serves only 44 of the
+ * 114 surahs — سورة ٦ و٣١ إلى ٩٩ answer 404 there — so a download of one of
+ * those surahs failed with nothing to play. mp3quran carries the full Mushaf.
  *
  * Other whole-surah recordings were left out: with no timings an ayah can
  * neither be started nor followed in them.
@@ -101,7 +108,7 @@ export const SHUBAH_RECITERS: readonly ShubahReciter[] = [
   {
     id: -(SHUBAH_RECITER_ID_OFFSET + 1),
     name: 'صابر عبد الحكم',
-    server: 'https://media.way2quran.com/saber-abdel-hakam/shubah-an-asim',
+    server: 'https://cdn.mp3quran.net/audio/saber-abdulhakam/r7',
     timings: 'bundled',
   },
 ];

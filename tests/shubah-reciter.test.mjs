@@ -24,8 +24,8 @@ test('the Shubah list holds the one recording that carries ayah timings', () => 
   assert.equal(reciter.name, 'صابر عبد الحكم');
   assert.equal(
     reciter.server,
-    'https://media.way2quran.com/saber-abdel-hakam/shubah-an-asim',
-    'the folder whose files the bundled timings were measured on',
+    'https://cdn.mp3quran.net/audio/saber-abdulhakam/r7',
+    'the folder that carries the whole Mushaf of this recording',
   );
   assert.ok(!reciter.server.endsWith('/'), 'the folder is stored without a trailing slash');
   assert.equal(reciter.timings, 'bundled');
