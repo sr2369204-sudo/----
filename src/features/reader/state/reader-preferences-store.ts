@@ -4,6 +4,9 @@ import {
   DEFAULT_HAFS_RECITER_ID,
   type Rewayah,
 } from '@/features/quran/services/content-provider';
+import { DEFAULT_REWAYAH } from '@/features/reader/state/rewayah-default';
+
+export { DEFAULT_REWAYAH };
 
 /**
  * `dark` paints the app dark but keeps the Mushaf page light, while `night`
@@ -47,7 +50,6 @@ type ReaderPreferencesState = {
 };
 
 export const DEFAULT_RECITER_ID = DEFAULT_HAFS_RECITER_ID;
-export const DEFAULT_REWAYAH: Rewayah = 'hafs';
 
 export const useReaderPreferencesStore = create<ReaderPreferencesState>((set) => ({
   themePreference: 'system',

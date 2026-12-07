@@ -33,14 +33,11 @@ import { prefetchQuranLabModel } from '@/features/quranlab/services/quranlab-nat
 import { useOfflineDownloadStore } from '@/features/reader/state/offline-download-store';
 import {
   DEFAULT_RECITER_ID,
-  DEFAULT_REWAYAH,
   useReaderPreferencesStore,
   type ThemePreference,
 } from '@/features/reader/state/reader-preferences-store';
-import {
-  isRewayah,
-  reciterForRewayah,
-} from '@/features/quran/services/content-provider';
+import { resolveSavedRewayah } from '@/features/reader/state/rewayah-default';
+import { reciterForRewayah } from '@/features/quran/services/content-provider';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 // Every screen is laid out by hand (right-to-left rows, fixed arrows), so the
@@ -192,8 +189,9 @@ function AppLayout() {
         const parsedReciter =
           savedReciterValue === undefined ? DEFAULT_RECITER_ID : Number(savedReciterValue);
         const savedRewayah = settings.get('recitation.riwaya');
-        const rewayah =
-          savedRewayah !== undefined && isRewayah(savedRewayah) ? savedRewayah : DEFAULT_REWAYAH;
+        // حفص unless the reader has chosen another reading: a fresh install, and
+        // any value the app cannot read, opens on حفص.
+        const rewayah = resolveSavedRewayah(savedRewayah);
         // Each setting falls back on its own so one stale value can never
         // discard the other; a saved reciter id is valid as long as it is a
         // non-zero integer, since full-surah reciters use negative ids.

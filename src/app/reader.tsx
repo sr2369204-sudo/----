@@ -2643,18 +2643,14 @@ export default function ReaderScreen() {
         />
       )}
 
-      {/* The marks are on: the pill names them and turns them off again without
-          making him open the bar. */}
-      {showShubaDiff && !recitationQueue && !tasmi3Session && (
-        <PopPill
-          visible={navVisible}
-          expanded
-          bottom={insets.bottom + 82}
-          label="الاختلافات مع شعبة · إخفاء"
-          colors={colors}
-          onPress={toggleShubaDiff}
-        />
-      )}
+      {/* The شعبة difference marks have no floating pill at the bottom any more:
+          محمد asked for it to be gone from the screen. The marks themselves, and
+          the button in the navbar that turns them on and off, stay. To bring the
+          pill back, render this again:
+          {showShubaDiff && !recitationQueue && !tasmi3Session && (
+            <PopPill visible={navVisible} expanded bottom={insets.bottom + 82}
+              label="الاختلافات مع شعبة · إخفاء" colors={colors} onPress={toggleShubaDiff} />
+          )} */}
 
       {!recitationQueue && !tasmi3Session && (
         <Animated.View
