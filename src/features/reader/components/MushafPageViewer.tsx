@@ -15,6 +15,8 @@ import type {
   ShubaWordAudioTarget,
 } from '@/features/reader/hooks/use-shuba-word-audio';
 import { SHUBA_SUBSET_FONT_SRC } from '@/features/reader/assets/shuba-subset-font-base64';
+import { shubaDiffFontRules, shubaSubsetFontFace } from '@/features/reader/services/shuba-diff-font';
+import { shubaSubsetFontUri } from '@/features/reader/services/shuba-font-file';
 import {
   buildHighlightElements,
   getMushafPageCenteringOffset,
@@ -290,6 +292,17 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   const fontsFromFile =
     !fontFilesFailed && Platform.OS !== 'web' && fonts.fontUri !== null &&
     (fonts.basmalaFontUri !== null || page.basmalaWords === null);
+  // The Shuba font travels as a file beside the page font, so the card's
+  // @font-face points at that file and the font is there before the card is
+  // ever opened. The bundled copy stands in when the file could not be written,
+  // and it is the only route on the web.
+  const shubaFontSrc = useMemo(
+    () =>
+      Platform.OS === 'web'
+        ? SHUBA_SUBSET_FONT_SRC
+        : shubaSubsetFontUri() ?? SHUBA_SUBSET_FONT_SRC,
+    [],
+  );
   // Reload only when memorisation starts or exits, so the concealment class is
   // present before the WebView's first paint instead of waiting for injection.
   const html = useMemo(() => {
@@ -307,8 +320,19 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       showTajweed,
       isDark,
       tasmi3Active,
+      shubaFontSrc,
     );
-  }, [fonts, fontsFromFile, fontSize, isDark, markerScale, page, showTajweed, tasmi3Active]);
+  }, [
+    fonts,
+    fontsFromFile,
+    fontSize,
+    isDark,
+    markerScale,
+    page,
+    shubaFontSrc,
+    showTajweed,
+    tasmi3Active,
+  ]);
   // A stable source object prevents react-native-webview from reloading the
   // document on unrelated parent re-renders, which would flash and re-fit.
   const source = useMemo(
@@ -536,32 +560,16 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [topicBands]);
 
-  // Keyed by the document: a page reload for any other reason (a size change, a
-  // tajweed toggle) is handed the font again, and a page turn is not.
-  const shubaFontDocumentRef = useRef<string | null>(null);
   const syncShubaDiff = useCallback(() => {
-    const withFont = showShubaDiff && shubaFontDocumentRef.current !== html;
-    if (withFont) {
-      shubaFontDocumentRef.current = html;
-    }
     if (Platform.OS === 'web') {
       const frame = iframeRef.current?.contentWindow;
       frame?.postMessage({ source: 'mushaf-page-parent', shubaDiff: showShubaDiff }, '*');
-      if (withFont) {
-        frame?.postMessage(
-          { source: 'mushaf-page-parent', shubaFont: SHUBA_SUBSET_FONT_SRC },
-          '*',
-        );
-      }
     } else {
-      const fontCall = withFont
-        ? `window.setShubaFont?.(${JSON.stringify(SHUBA_SUBSET_FONT_SRC)}); `
-        : '';
       webViewRef.current?.injectJavaScript(
-        `${fontCall}window.setShubaDiff?.(${JSON.stringify(showShubaDiff)}); true;`,
+        `window.setShubaDiff?.(${JSON.stringify(showShubaDiff)}); true;`,
       );
     }
-  }, [html, showShubaDiff]);
+  }, [showShubaDiff]);
 
   const syncOverlays = useCallback(() => {
     syncSelectedElement();
@@ -747,6 +755,7 @@ function createMushafHtml(
   showTajweed: boolean,
   isDark: boolean,
   tasmi3Active: boolean,
+  shubaFontSrc: string,
 ): string {
   const sourceLineCount = Math.max(...page.lines.map((line) => line.lineNumber), 15);
   const rowOffset =
@@ -781,6 +790,7 @@ ${basmalaFontSrc ? `@font-face {
   src: url("${basmalaFontSrc}") format("woff2");
   font-display: block;
 }` : ''}
+${shubaSubsetFontFace(shubaFontSrc)}
 @font-palette-values --QcfLight {
   font-family: "QcfTajweedPage";
   base-palette: 0;
@@ -1224,21 +1234,11 @@ body.shuba-diff-on .word[data-hafs].shuba-diff-active {
   background: rgba(14, 122, 87, 0.14);
   color: ${isDark ? '#7fe0bb' : '#0e7a57'};
 }
-#shuba-diff-pop .shuba-diff-text[data-reading="shuba"] {
-  font-family: "ShubaSubset", "Noto Naskh Arabic", serif;
-}
 #shuba-diff-pop .shuba-diff-tag.shuba {
   background: rgba(41, 98, 158, 0.16);
   color: ${isDark ? '#a9cdf2' : '#29629e'};
 }
-#shuba-diff-pop .shuba-diff-text {
-  font-family: system-ui, -apple-system, "Noto Naskh Arabic", serif;
-  font-size: 21px;
-  line-height: 1.6;
-  flex: 1 1 auto;
-  min-width: 0;
-  color: ${isDark ? '#f2ead8' : '#12211c'};
-}
+${shubaDiffFontRules(isDark)}
 /* The listen button closes the شعبة line, at its far edge: the word reads
    undisturbed beside its tag, and the button is a fixed last thing on the row.
    It carries no data-kind: a press on it is a sound, never a selection. */
@@ -2003,17 +2003,8 @@ function showShubaDiffPop(element) {
   paintShubaListen();
 }
 
-// The Shuba font is 183 KB of base64. It is handed to the page only while the
-// difference marks are on, and only once per document, so a page that never
-// shows them never carries it and a page turn costs nothing extra.
-window.setShubaFont = function (src) {
-  if (!src || document.getElementById("shuba-subset-font")) return;
-  const style = document.createElement("style");
-  style.id = "shuba-subset-font";
-  style.textContent = '@font-face { font-family: "ShubaSubset"; src: url("' + src + '") format("truetype"); font-display: block; }';
-  document.head.appendChild(style);
-};
-
+// The Shuba font is named by the document itself (see shubaDiffFontRules): the
+// card never asks the page for it, so a page turn cannot lose it.
 window.setShubaDiff = function (on) {
   document.body.classList.toggle("shuba-diff-on", !!on);
   if (!on) hideShubaDiffPop();
@@ -2756,9 +2747,6 @@ window.addEventListener("message", (event) => {
     }
     if (event.data.shubaDiff !== undefined) {
       setShubaDiff(event.data.shubaDiff);
-    }
-    if (event.data.shubaFont !== undefined) {
-      setShubaFont(event.data.shubaFont);
     }
     if (event.data.shubaWordAudio !== undefined) {
       window.setShubaWordAudio(event.data.shubaWordAudio);
