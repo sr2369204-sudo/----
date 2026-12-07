@@ -14,7 +14,7 @@
  */
 
 /** How the two readings differ on that word. */
-export type ShubaDiffKind = 'حرف' | 'إمالة' | 'إدغام';
+export type ShubaDiffKind = 'حرف' | 'إمالة' | 'إدغام' | 'تشكيل';
 
 export type ShubaDiffWord = readonly [hafs: string, shuba: string, kind: ShubaDiffKind];
 

@@ -10,6 +10,7 @@ import type { MushafPage } from '@/features/quran/types';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import { shubaDiffWord } from '@/features/reader/data/hafs-shuba-diff';
+import { SHUBA_SUBSET_FONT_SRC } from '@/features/reader/assets/shuba-subset-font-base64';
 import {
   buildHighlightElements,
   getMushafPageCenteringOffset,
@@ -1031,6 +1032,11 @@ body.shuba-diff-on .word[data-hafs].shuba-diff-active {
     rgba(41, 98, 158, 0) 76%
   );
 }
+@font-face {
+  font-family: "ShubaSubset";
+  src: url("${SHUBA_SUBSET_FONT_SRC}") format("truetype");
+  font-display: block;
+}
 #shuba-diff-pop {
   position: fixed;
   z-index: 70;
@@ -1071,6 +1077,9 @@ body.shuba-diff-on .word[data-hafs].shuba-diff-active {
   font-size: 10.5px;
   background: rgba(14, 122, 87, 0.14);
   color: ${isDark ? '#7fe0bb' : '#0e7a57'};
+}
+#shuba-diff-pop .shuba-diff-text[data-reading="shuba"] {
+  font-family: "ShubaSubset", "Noto Naskh Arabic", serif;
 }
 #shuba-diff-pop .shuba-diff-tag.shuba {
   background: rgba(41, 98, 158, 0.16);
