@@ -144,6 +144,12 @@ type Props = {
    * with a veil instead of letting the reader watch the page rearrange.
    */
   onRefitChange?: (refitting: boolean) => void;
+  /**
+   * A request from the host to lay the page out again, because the phone was
+   * turned. It carries the mode the host wants, so the page never has to read
+   * an orientation from a viewport that may still be reporting the old size.
+   */
+  relayoutRequest?: { token: number; scrollMode: boolean } | null;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -239,6 +245,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   onBackgroundPress,
   onReady,
   onRefitChange,
+  relayoutRequest,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -572,6 +579,28 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   );
 
   useEffect(syncSelectedElement, [syncSelectedElement]);
+
+  // The host asks for a re-layout when the phone is turned. Nothing here waits
+  // for a resize event the WebView may never deliver.
+  useEffect(() => {
+    if (!relayoutRequest) {
+      return;
+    }
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(
+        {
+          source: 'mushaf-page-parent',
+          relayout: true,
+          scrollMode: relayoutRequest.scrollMode,
+        },
+        '*',
+      );
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.relayoutMushafPage?.(${relayoutRequest.scrollMode}); true;`,
+      );
+    }
+  }, [relayoutRequest]);
 
   useEffect(syncRecitationAyah, [syncRecitationAyah]);
 
@@ -2215,8 +2244,7 @@ let SCROLL_MODE = false;
  * rebuilding it: a rebuild is what left the reader watching a blank page that
  * kept re-drawing itself.
  */
-function applyViewportScrollMode() {
-  const wanted = window.innerWidth > window.innerHeight;
+function setScrollMode(wanted) {
   if (wanted === SCROLL_MODE) return false;
   SCROLL_MODE = wanted;
   document.documentElement.classList.toggle("scroll-mode", wanted);
@@ -2226,7 +2254,55 @@ function applyViewportScrollMode() {
   return true;
 }
 
-applyViewportScrollMode();
+/** The mode the host last named, or null while the page decides for itself. */
+let hostScrollMode = null;
+
+/**
+ * The orientation to lay out for. Once the host has named it, that answer is
+ * the one used: a WebView can go on reporting the size it had before the turn,
+ * and a page that re-decides from that viewport would undo the host's re-layout
+ * and come back fitted to the wrong shape.
+ */
+function viewportScrollMode() {
+  if (hostScrollMode !== null) return hostScrollMode;
+  return window.innerWidth > window.innerHeight;
+}
+
+setScrollMode(viewportScrollMode());
+
+/**
+ * Lays the page out again, on the host's word. The host knows the phone was
+ * turned; a WebView does not always report that as a resize, and a page that is
+ * never told keeps the size it was fitted to on the other side of the turn: the
+ * text stays huge, overflows the column and the rest of the page is left empty.
+ * The host names the mode too, so the page never guesses it from a viewport
+ * that may still be reporting the old size.
+ */
+function relayoutNow(scrollMode) {
+  if (typeof scrollMode === "boolean") hostScrollMode = scrollMode;
+  const modeChanged = setScrollMode(viewportScrollMode());
+  if (!boxIsMeasured() || !pageReadySignalled) {
+    postPageMessage({ type: "refit-end" });
+    return;
+  }
+  if (
+    !modeChanged &&
+    pageElement.clientWidth === fittedWidth &&
+    pageElement.clientHeight === fittedHeight
+  ) {
+    postPageMessage({ type: "refit-end" });
+    return;
+  }
+  postPageMessage({ type: "refit-start" });
+  document.documentElement.classList.remove("page-ready");
+  if (pageElement) pageElement.classList.remove("is-ready");
+  layOutPage();
+  if (pageElement) pageElement.classList.add("is-ready");
+  document.documentElement.classList.add("page-ready");
+  postPageMessage({ type: "refit-end" });
+}
+
+window.relayoutMushafPage = relayoutNow;
 
 const FONTS_FROM_FILE = ${fontsFromFile ? 'true' : 'false'};
 
@@ -2275,7 +2351,7 @@ function scheduleRefit() {
     refitScheduled = false;
     // The box also decides the mode, so a rotation flips it here, on the
     // document already on screen.
-    const modeChanged = applyViewportScrollMode();
+    const modeChanged = setScrollMode(viewportScrollMode());
     // A box with no size is a layout in progress, not a new layout: the page is
     // left exactly as it is and the next real size brings the refit.
     if (!boxIsMeasured()) return;
@@ -2496,6 +2572,9 @@ window.addEventListener("message", (event) => {
     }
     if (event.data.topicBands !== undefined) {
       applyTopicBands(event.data.topicBands);
+    }
+    if (event.data.relayout) {
+      window.relayoutMushafPage?.(event.data.scrollMode);
     }
   }
 });

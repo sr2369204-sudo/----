@@ -303,19 +303,58 @@ export default function ReaderScreen() {
   // Sideways, the page is a column in the middle of the screen and the empty
   // margins either side of it are the same background the page sits on.
   const isLandscape = windowWidth > windowHeight;
-  // Turning the phone re-lays the page out. The veil covers that work: it comes
-  // up with the size change and lifts as soon as the page says it has settled,
-  // so the reader never watches the page rearrange itself under his hand.
+  // Turning the phone re-lays the page out. The reader asks the page to lay
+  // itself out again on the new box, and asks twice more while the phone is
+  // still resizing: a WebView can keep reporting the old size for a moment, and
+  // a page fitted to the old box is the page that comes back huge with the rest
+  // of it left empty. The veil covers that work and lifts when the last of
+  // those re-layouts reports back, so it follows the page being ready instead of
+  // a timer.
   const [pageRefitting, setPageRefitting] = useState(false);
   const [rotationVeilVisible, setRotationVeilVisible] = useState(false);
-  const lastOrientation = useRef(isLandscape);
+  const [relayoutRequest, setRelayoutRequest] = useState<{
+    token: number;
+    scrollMode: boolean;
+  } | null>(null);
+  const relayoutToken = useRef(0);
+  const outstandingRelayouts = useRef(0);
+  const pendingRelayouts = useRef(0);
+  const requestRelayout = useCallback((scrollMode: boolean) => {
+    relayoutToken.current += 1;
+    outstandingRelayouts.current += 1;
+    setPageRefitting(true);
+    setRelayoutRequest({ token: relayoutToken.current, scrollMode });
+  }, []);
   useEffect(() => {
-    if (lastOrientation.current === isLandscape) {
+    if (lastKnownOrientation === isLandscape) {
       return;
     }
-    lastOrientation.current = isLandscape;
+    const firstRun = lastKnownOrientation === null;
+    lastKnownOrientation = isLandscape;
+    if (firstRun) {
+      return;
+    }
     setPageRefitting(true);
-  }, [isLandscape]);
+    requestRelayout(isLandscape);
+    // The second ask lands after the phone has finished resizing: the first one
+    // can still be measuring the old box, which is the fit that comes back huge.
+    pendingRelayouts.current += 1;
+    const settleTimer = setTimeout(() => {
+      pendingRelayouts.current -= 1;
+      requestRelayout(isLandscape);
+    }, ROTATION_RELAYOUT_SETTLE_MS);
+    // Last resort only: the page's own report is what lifts the veil.
+    const failsafe = setTimeout(() => {
+      outstandingRelayouts.current = 0;
+      pendingRelayouts.current = 0;
+      setPageRefitting(false);
+    }, ROTATION_VEIL_FAILSAFE_MS);
+    return () => {
+      clearTimeout(settleTimer);
+      clearTimeout(failsafe);
+      pendingRelayouts.current = 0;
+    };
+  }, [isLandscape, requestRelayout]);
   useEffect(() => {
     if (!pageRefitting) {
       setRotationVeilVisible(false);
@@ -324,16 +363,16 @@ export default function ReaderScreen() {
     // A layout that finishes inside this window is too fast to explain itself:
     // a veil there would be a flicker, so it never comes up.
     const show = setTimeout(() => setRotationVeilVisible(true), ROTATION_VEIL_DELAY_MS);
-    // The page's own report lifts the veil; this only stops it from staying up
-    // if that report never arrives.
-    const failsafe = setTimeout(() => setPageRefitting(false), ROTATION_VEIL_FAILSAFE_MS);
-    return () => {
-      clearTimeout(show);
-      clearTimeout(failsafe);
-    };
+    return () => clearTimeout(show);
   }, [pageRefitting]);
   const handleCurrentPageRefit = useCallback((refitting: boolean) => {
-    if (!refitting) {
+    if (refitting) {
+      return;
+    }
+    outstandingRelayouts.current = Math.max(0, outstandingRelayouts.current - 1);
+    // Only the last ask counts: an early report is the page fitted to the box it
+    // had before the phone finished resizing.
+    if (outstandingRelayouts.current === 0 && pendingRelayouts.current === 0) {
       setPageRefitting(false);
     }
   }, []);
@@ -2540,6 +2579,7 @@ export default function ReaderScreen() {
           onPageTurn={handlePageTurn}
           onInteractionError={setInteractionError}
           onCurrentPageRefit={handleCurrentPageRefit}
+          relayoutRequest={relayoutRequest}
           loadingColor={colors.primary}
         />
       ) : null}
@@ -2878,8 +2918,16 @@ export default function ReaderScreen() {
 
 /** How long a page layout may run before the veil explains the wait. */
 const ROTATION_VEIL_DELAY_MS = 150;
+/** When the page is asked again to lay itself out, after the phone resized. */
+const ROTATION_RELAYOUT_SETTLE_MS = 350;
 /** The veil never outlives this, even if the page's report is lost. */
-const ROTATION_VEIL_FAILSAFE_MS = 2500;
+const ROTATION_VEIL_FAILSAFE_MS = 3000;
+/**
+ * The orientation the reader last saw, kept outside the component: a rotation
+ * that remounts the screen must still be seen as a change, or the page would
+ * never be asked to lay itself out again.
+ */
+let lastKnownOrientation: boolean | null = null;
 
 /** Navbar open: a circle drops in (first part), then fills out to the full bar. */
 const NAV_OPEN_MS = 650;
