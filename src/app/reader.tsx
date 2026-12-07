@@ -86,6 +86,7 @@ import {
   type RepeatMode,
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
+import { RotationVeil } from '@/features/reader/components/RotationVeil';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
 import {
   loadSelection,
@@ -314,6 +315,40 @@ export default function ReaderScreen() {
   // Sideways, the page is a column in the middle of the screen and the empty
   // margins either side of it are the same background the page sits on.
   const isLandscape = windowWidth > windowHeight;
+  // Turning the phone re-lays the page out. The veil covers that work: it comes
+  // up with the size change and lifts as soon as the page says it has settled,
+  // so the reader never watches the page rearrange itself under his hand.
+  const [pageRefitting, setPageRefitting] = useState(false);
+  const [rotationVeilVisible, setRotationVeilVisible] = useState(false);
+  const lastOrientation = useRef(isLandscape);
+  useEffect(() => {
+    if (lastOrientation.current === isLandscape) {
+      return;
+    }
+    lastOrientation.current = isLandscape;
+    setPageRefitting(true);
+  }, [isLandscape]);
+  useEffect(() => {
+    if (!pageRefitting) {
+      setRotationVeilVisible(false);
+      return;
+    }
+    // A layout that finishes inside this window is too fast to explain itself:
+    // a veil there would be a flicker, so it never comes up.
+    const show = setTimeout(() => setRotationVeilVisible(true), ROTATION_VEIL_DELAY_MS);
+    // The page's own report lifts the veil; this only stops it from staying up
+    // if that report never arrives.
+    const failsafe = setTimeout(() => setPageRefitting(false), ROTATION_VEIL_FAILSAFE_MS);
+    return () => {
+      clearTimeout(show);
+      clearTimeout(failsafe);
+    };
+  }, [pageRefitting]);
+  const handleCurrentPageRefit = useCallback((refitting: boolean) => {
+    if (!refitting) {
+      setPageRefitting(false);
+    }
+  }, []);
   const [navFullHeight, setNavFullHeight] = useState(96);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('none');
   const [ayahRepeatCount, setAyahRepeatCount] = useState(1);
@@ -2548,6 +2583,7 @@ export default function ReaderScreen() {
           onBackgroundPress={handleBackgroundPress}
           onPageTurn={handlePageTurn}
           onInteractionError={setInteractionError}
+          onCurrentPageRefit={handleCurrentPageRefit}
           loadingColor={colors.primary}
         />
       ) : null}
@@ -2873,9 +2909,22 @@ export default function ReaderScreen() {
           }}
         />
       )}
+      {/* The page keeps its place underneath: this only covers the moment it
+          takes to lay it out again after the phone was turned. */}
+      <RotationVeil
+        visible={rotationVeilVisible}
+        isDark={isNightTheme}
+        accent={colors.primary}
+        textColor={colors.text}
+      />
     </View>
   );
 }
+
+/** How long a page layout may run before the veil explains the wait. */
+const ROTATION_VEIL_DELAY_MS = 150;
+/** The veil never outlives this, even if the page's report is lost. */
+const ROTATION_VEIL_FAILSAFE_MS = 2500;
 
 /** Navbar open: a circle drops in (first part), then fills out to the full bar. */
 const NAV_OPEN_MS = 650;
