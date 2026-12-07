@@ -31,9 +31,9 @@ import {
   type TopicBand,
 } from './MushafPageViewer';
 import type {
-  ShubaWordAudioState,
-  ShubaWordAudioTarget,
-} from '@/features/reader/hooks/use-shuba-word-audio';
+  CardWordAudioState,
+  CardWordAudioTarget,
+} from '@/features/reader/hooks/use-card-word-audio';
 
 export type SwipePageViewerProps = {
   currentPage: CachedMushafPage;
@@ -50,11 +50,11 @@ export type SwipePageViewerProps = {
   /** Marks the words whose letters differ in the Shuba reading. */
   showShubaDiff?: boolean;
   /** The word whose Shuba sound is playing right now, if any. */
-  shubaWordAudio?: ShubaWordAudioState | null;
+  cardWordAudio?: CardWordAudioState | null;
   /** A press on the listen button of a difference card. */
-  onShubaWordAudioPress?: (target: ShubaWordAudioTarget) => void;
+  onCardWordAudioPress?: (target: CardWordAudioTarget) => void;
   /** The card closed, or its button was pressed again, while the word played. */
-  onShubaWordAudioStop?: () => void;
+  onCardWordAudioStop?: () => void;
   isDark: boolean;
   highlights: Highlight[];
   /** Document ids of the selected elements: one word, or a run of ayahs. */
@@ -149,9 +149,9 @@ export function SwipePageViewer({
   markerScale = 1,
   showTajweed,
   showShubaDiff = false,
-  shubaWordAudio = null,
-  onShubaWordAudioPress,
-  onShubaWordAudioStop,
+  cardWordAudio = null,
+  onCardWordAudioPress,
+  onCardWordAudioStop,
   isDark,
   highlights,
   selectedElementIds,
@@ -466,9 +466,9 @@ export function SwipePageViewer({
                     markerScale={markerScale}
                     showTajweed={showTajweed}
                     showShubaDiff={showShubaDiff}
-                    shubaWordAudio={isCurrent ? shubaWordAudio : null}
-                    onShubaWordAudioPress={onShubaWordAudioPress}
-                    onShubaWordAudioStop={onShubaWordAudioStop}
+                    cardWordAudio={isCurrent ? cardWordAudio : null}
+                    onCardWordAudioPress={onCardWordAudioPress}
+                    onCardWordAudioStop={onCardWordAudioStop}
                     isDark={isDark}
                     highlights={isCurrent ? highlights : NO_HIGHLIGHTS}
                     selectedElementIds={isCurrent ? selectedElementIds : null}
@@ -523,9 +523,9 @@ type PageSlotProps = {
   /** Marks the words whose letters differ in the Shuba reading. */
   showShubaDiff: boolean;
   /** The word whose Shuba sound is playing right now, if any. */
-  shubaWordAudio: ShubaWordAudioState | null;
-  onShubaWordAudioPress?: (target: ShubaWordAudioTarget) => void;
-  onShubaWordAudioStop?: () => void;
+  cardWordAudio: CardWordAudioState | null;
+  onCardWordAudioPress?: (target: CardWordAudioTarget) => void;
+  onCardWordAudioStop?: () => void;
   isDark: boolean;
   highlights: Highlight[];
   /** Document ids of the selected elements: one word, or a run of ayahs. */
@@ -581,9 +581,9 @@ const PageSlot = memo(function PageSlot({
   markerScale,
   showTajweed,
   showShubaDiff = false,
-  shubaWordAudio = null,
-  onShubaWordAudioPress,
-  onShubaWordAudioStop,
+  cardWordAudio = null,
+  onCardWordAudioPress,
+  onCardWordAudioStop,
   isDark,
   highlights,
   selectedElementIds,
@@ -660,9 +660,9 @@ const PageSlot = memo(function PageSlot({
         markerScale={markerScale}
         showTajweed={showTajweed}
         showShubaDiff={showShubaDiff}
-        shubaWordAudio={shubaWordAudio}
-        onShubaWordAudioPress={onShubaWordAudioPress}
-        onShubaWordAudioStop={onShubaWordAudioStop}
+        cardWordAudio={cardWordAudio}
+        onCardWordAudioPress={onCardWordAudioPress}
+        onCardWordAudioStop={onCardWordAudioStop}
         isDark={isDark}
         highlights={highlights}
         selectedElementIds={selectedElementIds}

@@ -95,7 +95,7 @@ import {
   type RefitOrigin,
 } from '@/features/reader/components/rotationTurn';
 import { ShubaDiffIcon } from '@/features/reader/components/shuba-diff-icon';
-import { useShubaWordAudio } from '@/features/reader/hooks/use-shuba-word-audio';
+import { useCardWordAudio } from '@/features/reader/hooks/use-card-word-audio';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
 import {
   loadSelection,
@@ -292,26 +292,43 @@ export default function ReaderScreen() {
   const [displaySaveError, setDisplaySaveError] = useState<string | null>(null);
   const [highlightError, setHighlightError] = useState<string | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
-  // The listen button in the شعبة difference card plays one word out of its
-  // surah's recording. It uses the same player as a word's pronunciation, so a
-  // word never sounds over the recitation or over another clip.
+  // A word's own recording, from the one place the reader already trusts: the
+  // copy it keeps offline, else the same word-by-word file a tap on the word
+  // plays. Both readings of the difference card and the page's own tap go
+  // through here, so they cannot drift to different files or numberings.
+  const wordAudioUrl = useCallback(
+    (surahNumber: number, ayahNumber: number, position: number): string =>
+      getOfflineWordUri(surahNumber, ayahNumber, position) ??
+      quranContentProvider.getWordAudioUrlForPosition(surahNumber, ayahNumber, position),
+    [],
+  );
+  // The listen buttons in the difference card play one word each: حفص out of the
+  // word's own clip, شعبة out of its surah's recording. Both use the same player
+  // as a word's pronunciation, so a word never sounds over the recitation or
+  // over another clip.
   const pauseRecitationForWord = useCallback(() => {
     recitationPlaylist.pause();
   }, [recitationPlaylist]);
-  const shubaWordAudio = useShubaWordAudio(player, playerStatus, {
+  const cardHafsWordUrl = useCallback(
+    (target: { surahNumber: number; ayahNumber: number; position: number }): string =>
+      wordAudioUrl(target.surahNumber, target.ayahNumber, target.position),
+    [wordAudioUrl],
+  );
+  const cardWordAudio = useCardWordAudio(player, playerStatus, {
+    hafsWordUrl: cardHafsWordUrl,
     onBeforePlay: pauseRecitationForWord,
     onError: setAudioError,
   });
-  const stopShubaWordAudio = shubaWordAudio.stop;
-  const forgetShubaWordSource = shubaWordAudio.forgetSource;
+  const stopCardWordAudio = cardWordAudio.stop;
+  const forgetCardWordSource = cardWordAudio.forgetSource;
   // A recitation that starts from the player's own play button ends the word
   // sound too: two recitations at once is exactly what this button must not
   // cause.
   useEffect(() => {
     if (recitationStatus.playing) {
-      stopShubaWordAudio();
+      stopCardWordAudio();
     }
-  }, [recitationStatus.playing, stopShubaWordAudio]);
+  }, [recitationStatus.playing, stopCardWordAudio]);
   const [interactionError, setInteractionError] = useState<string | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -1619,7 +1636,7 @@ export default function ReaderScreen() {
 
   const runRecitation = useCallback(async (scope: RecitationScope) => {
     const requestId = (audioRequest.current += 1);
-    stopShubaWordAudio();
+    stopCardWordAudio();
     player.pause();
     // The queue builder knows which scopes a reciter can play: a whole-surah
     // recording with ayah timings plays any range inside it, from its first
@@ -1659,7 +1676,7 @@ export default function ReaderScreen() {
       }
     }
     loadRecitationQueue(queue, null);
-  }, [loadRecitationQueue, pageVerseKeys, player, reciterId, stopShubaWordAudio]);
+  }, [loadRecitationQueue, pageVerseKeys, player, reciterId, stopCardWordAudio]);
 
   const startTasmi3 = useCallback((requestedScope: RecitationScope) => {
     const selectedScope =
@@ -1762,22 +1779,16 @@ export default function ReaderScreen() {
     setAudioError(null);
     recitationPlaylist.pause();
     // The player is about to hold a word clip instead of a surah file.
-    forgetShubaWordSource();
+    forgetCardWordSource();
     let audioUrl: string | null;
     if (currentSelection.type === 'word') {
       // Rebuilt from the word's position: the `audio_url` carried by the API
       // drifts one word ahead after every pause mark.
-      audioUrl =
-        getOfflineWordUri(
-          currentSelection.surahNumber,
-          currentSelection.ayah.ayahNumber,
-          currentSelection.word.position,
-        ) ??
-        quranContentProvider.getWordAudioUrlForPosition(
-          currentSelection.surahNumber,
-          currentSelection.ayah.ayahNumber,
-          currentSelection.word.position,
-        );
+      audioUrl = wordAudioUrl(
+        currentSelection.surahNumber,
+        currentSelection.ayah.ayahNumber,
+        currentSelection.word.position,
+      );
     } else {
       // This branch is now only for words or other types if added; ayah is handled above.
       audioUrl = null;
@@ -1792,7 +1803,7 @@ export default function ReaderScreen() {
     }
     player.replace({ uri: audioUrl });
     player.play();
-  }, [forgetShubaWordSource, player, recitationPlaylist, runRecitation]);
+  }, [forgetCardWordSource, player, recitationPlaylist, runRecitation, wordAudioUrl]);
 
   const stopAudio = useCallback(() => {
     audioRequest.current += 1;
@@ -1809,9 +1820,9 @@ export default function ReaderScreen() {
     // reciter stays picked while the reader turns the page to look something up.
     hideNavbar();
     audioRequest.current += 1;
-    stopShubaWordAudio();
+    stopCardWordAudio();
     player.pause();
-  }, [hideNavbar, player, stopShubaWordAudio]);
+  }, [hideNavbar, player, stopCardWordAudio]);
 
   const toggleBookmark = useCallback((surahNumber: number, ayahNumber: number) => {
     const repository = new SqliteAnnotationRepository(database);
@@ -2600,9 +2611,9 @@ export default function ReaderScreen() {
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
           showTajweed={showTajweed}
           showShubaDiff={showShubaDiff}
-          shubaWordAudio={shubaWordAudio.state}
-          onShubaWordAudioPress={shubaWordAudio.play}
-          onShubaWordAudioStop={shubaWordAudio.stop}
+          cardWordAudio={cardWordAudio.state}
+          onCardWordAudioPress={cardWordAudio.play}
+          onCardWordAudioStop={cardWordAudio.stop}
           isDark={isNightTheme}
           highlights={highlights}
           hiddenAyahIds={tasmi3HiddenAyahIds}
