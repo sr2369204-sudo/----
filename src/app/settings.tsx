@@ -48,6 +48,7 @@ import {
 import { useTheme } from '@/hooks/use-theme';
 import { BackupCard } from '@/features/settings/components/backup-card';
 import { OfflineMushafCard } from '@/features/settings/components/offline-mushaf-card';
+import { RiwayaCard } from '@/features/settings/components/riwaya-card';
 import { WordAudioCard } from '@/features/settings/components/word-audio-card';
 import { DeveloperCard } from '@/features/settings/components/developer-card';
 
@@ -341,6 +342,8 @@ export default function SettingsScreen() {
             <Text style={[styles.primaryButtonText, { color: colors.text }]}>الوضع الافتراضي</Text>
           </Pressable>
         </View>
+
+        <RiwayaCard />
 
         <OfflineMushafCard />
 
