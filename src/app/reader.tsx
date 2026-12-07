@@ -1068,7 +1068,12 @@ export default function ReaderScreen() {
   ) => {
     const position = { surahNumber, ayahNumber, pageNumber: currentPageNumber };
     saveLastReadingPosition(database, position)
-      .then(() => queryClient.setQueryData(['reading', 'last-position'], position))
+      .then((history) => {
+        queryClient.setQueryData(['reading', 'last-position'], position);
+        // The home card swipes through these places, so it is kept current from
+        // the same write that moves the reading position.
+        queryClient.setQueryData(['reading', 'position-history'], history);
+      })
       .catch((error: unknown) => {
         setNavigationError(
           friendlyError(error, 'تعذر حفظ موضع القراءة.'),

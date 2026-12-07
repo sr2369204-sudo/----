@@ -2,8 +2,17 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 const DAILY_PLAN_KEY = 'reader.dailyReadingPlan';
 const LAST_POSITION_KEY = 'reader.lastPosition';
+const POSITION_HISTORY_KEY = 'reader.positionHistory';
 const DAILY_PLAN_FORMAT = 'mushaf-daily-reading-plan';
 const LAST_POSITION_FORMAT = 'mushaf-last-reading-position';
+const POSITION_HISTORY_FORMAT = 'mushaf-reading-position-history';
+
+/**
+ * How many places the home card can swipe back through. The count covers the
+ * unpinned places only: a pinned place is kept on top of them, for as long as it
+ * stays pinned.
+ */
+export const MAX_POSITION_HISTORY = 10;
 
 export const DEFAULT_DAILY_AYAH_TARGET = 20;
 export const DAILY_AYAH_TARGET_STEP = 5;
@@ -24,6 +33,18 @@ export type LastReadingPosition = {
   surahNumber: number;
   ayahNumber: number;
   pageNumber: number;
+};
+
+/**
+ * One place the reader stopped at, kept in the history the home card swipes
+ * through. A place is identified by its surah, so reading on inside the same
+ * surah updates that place instead of filling the history with page after page.
+ */
+export type ReadingPositionEntry = LastReadingPosition & {
+  /** ISO instant the place was last read. */
+  at: string;
+  /** One place at a time is pinned, and it keeps the landing card on home. */
+  pinned: boolean;
 };
 
 export function getLocalDateKey(date: Date = new Date()): string {
@@ -181,19 +202,22 @@ export async function loadLastReadingPosition(
   return parseLastReadingPosition(row?.value ?? null);
 }
 
+/**
+ * Saves the place the reader stopped at and files it into the swipe history the
+ * home card reads. Returns the history after the write, ready for the cache.
+ */
 export async function saveLastReadingPosition(
   database: SQLiteDatabase,
   position: LastReadingPosition,
-): Promise<void> {
+): Promise<ReadingPositionEntry[]> {
   if (
     !isValidSurahNumber(position.surahNumber) ||
-    !Number.isInteger(position.ayahNumber) ||
-    position.ayahNumber < 1 ||
-    position.ayahNumber > 286 ||
+    !isValidAyahNumber(position.ayahNumber) ||
     !isValidPageNumber(position.pageNumber)
   ) {
     throw new RangeError('موضع القراءة غير صالح.');
   }
+  const history = recordReadingPosition(await loadReadingPositionHistory(database), position);
   await saveSetting(
     database,
     LAST_POSITION_KEY,
@@ -203,6 +227,173 @@ export async function saveLastReadingPosition(
       ...position,
     }),
   );
+  await saveSetting(database, POSITION_HISTORY_KEY, serializePositionHistory(history));
+  return history;
+}
+
+/**
+ * Reads the places behind the home card. Bad text never breaks the screen: an
+ * unreadable history reads as an empty one. A reader coming from a build that
+ * only stored the last place gets that place as the first entry, so the card
+ * still opens on something real.
+ */
+export async function loadReadingPositionHistory(
+  database: SQLiteDatabase,
+): Promise<ReadingPositionEntry[]> {
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM app_settings WHERE key = ?',
+    POSITION_HISTORY_KEY,
+  );
+  if (row?.value !== undefined) {
+    return parsePositionHistory(row.value);
+  }
+  let last: LastReadingPosition | null = null;
+  try {
+    last = await loadLastReadingPosition(database);
+  } catch {
+    last = null;
+  }
+  if (last === null) {
+    return [];
+  }
+  const seeded = recordReadingPosition([], last);
+  await saveSetting(database, POSITION_HISTORY_KEY, serializePositionHistory(seeded));
+  return seeded;
+}
+
+/** Pins the place the card is showing, or unpins it when it already is. */
+export async function togglePinnedReadingPosition(
+  database: SQLiteDatabase,
+  surahNumber: number,
+): Promise<ReadingPositionEntry[]> {
+  const history = await loadReadingPositionHistory(database);
+  const updated = togglePinnedPosition(history, surahNumber);
+  if (updated !== history) {
+    await saveSetting(database, POSITION_HISTORY_KEY, serializePositionHistory(updated));
+  }
+  return updated;
+}
+
+export function parsePositionHistory(value: string | null): ReadingPositionEntry[] {
+  if (value === null) {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return [];
+  }
+  if (
+    !isRecord(parsed) ||
+    parsed.format !== POSITION_HISTORY_FORMAT ||
+    parsed.version !== 1 ||
+    !Array.isArray(parsed.entries)
+  ) {
+    return [];
+  }
+  const entries: ReadingPositionEntry[] = [];
+  const surahs = new Set<number>();
+  let pinnedTaken = false;
+  let unpinned = 0;
+  for (const raw of parsed.entries) {
+    if (
+      !isRecord(raw) ||
+      !isValidSurahNumber(raw.surahNumber) ||
+      !isValidAyahNumber(raw.ayahNumber) ||
+      !isValidPageNumber(raw.pageNumber) ||
+      typeof raw.at !== 'string' ||
+      surahs.has(raw.surahNumber)
+    ) {
+      continue;
+    }
+    const pinned: boolean = raw.pinned === true && !pinnedTaken;
+    pinnedTaken = pinned || pinnedTaken;
+    if (!pinned) {
+      unpinned += 1;
+      if (unpinned > MAX_POSITION_HISTORY) {
+        continue;
+      }
+    }
+    surahs.add(raw.surahNumber);
+    entries.push({
+      surahNumber: raw.surahNumber,
+      ayahNumber: raw.ayahNumber,
+      pageNumber: raw.pageNumber,
+      at: raw.at,
+      pinned,
+    });
+  }
+  return entries;
+}
+
+export function serializePositionHistory(entries: ReadingPositionEntry[]): string {
+  return JSON.stringify({
+    format: POSITION_HISTORY_FORMAT,
+    version: 1,
+    entries,
+  });
+}
+
+/**
+ * Files a place as the newest one. The same surah is never listed twice, so
+ * two saves in a row never repeat a place and a long read stays one entry that
+ * keeps moving to the front.
+ */
+export function recordReadingPosition(
+  entries: ReadingPositionEntry[],
+  position: LastReadingPosition,
+  at: string = new Date().toISOString(),
+): ReadingPositionEntry[] {
+  const previous = entries.find((entry) => entry.surahNumber === position.surahNumber);
+  const rest = entries.filter((entry) => entry.surahNumber !== position.surahNumber);
+  const next: ReadingPositionEntry = {
+    surahNumber: position.surahNumber,
+    ayahNumber: position.ayahNumber,
+    pageNumber: position.pageNumber,
+    at,
+    pinned: previous?.pinned ?? false,
+  };
+  return trimPositionHistory([next, ...rest]);
+}
+
+/** Pinning one place releases any other, so the card holds a single pin. */
+export function togglePinnedPosition(
+  entries: ReadingPositionEntry[],
+  surahNumber: number,
+): ReadingPositionEntry[] {
+  const target = entries.find((entry) => entry.surahNumber === surahNumber);
+  if (!target) {
+    return entries;
+  }
+  const pinning = !target.pinned;
+  return entries.map((entry) => ({
+    ...entry,
+    pinned: pinning && entry.surahNumber === surahNumber,
+  }));
+}
+
+/**
+ * The swipe order: oldest on the left, newest on the right, so a drag to the
+ * left brings a newer place and a drag to the right brings an older one. A
+ * pinned place takes the right-hand landing slot, the card home opens on.
+ */
+export function orderForPager(entries: ReadingPositionEntry[]): ReadingPositionEntry[] {
+  const pinned = entries.filter((entry) => entry.pinned);
+  const rest = entries.filter((entry) => !entry.pinned);
+  return [...rest.slice().reverse(), ...pinned];
+}
+
+function trimPositionHistory(entries: ReadingPositionEntry[]): ReadingPositionEntry[] {
+  let keptUnpinned = 0;
+  return entries.filter((entry) => {
+    if (entry.pinned) {
+      // A pinned place never leaves the list, whatever the cap says.
+      return true;
+    }
+    keptUnpinned += 1;
+    return keptUnpinned <= MAX_POSITION_HISTORY;
+  });
 }
 
 async function saveSetting(
@@ -256,6 +447,10 @@ function isValidPageNumber(value: unknown): value is number {
 
 function isValidAyahTarget(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_DAILY_AYAH_TARGET;
+}
+
+function isValidAyahNumber(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 286;
 }
 
 function isValidAyahReference(value: unknown): value is AyahReference {

@@ -41,7 +41,7 @@ import {
 } from '@/features/home/utils/home-search';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
 import { LocalQuranCache } from '@/features/quran/services/local-quran-cache';
-import { loadLastReadingPosition } from '@/features/reader/services/reading-progress';
+import { loadLastReadingPosition, loadReadingPositionHistory, togglePinnedReadingPosition } from '@/features/reader/services/reading-progress';
 import { normalizeSurahSearch } from '@/features/quran/services/surah-search';
 import type { AyahSearchResult, QuranSurahSummary } from '@/features/quran/types';
 import { warmOfflineData, getBundledAyahText, searchBundled } from '@/features/offline-data';
@@ -126,10 +126,30 @@ export default function HomeScreen() {
     queryFn: () => loadLastReadingPosition(database),
   });
 
+  // The places behind the continue-reading card, newest first.
+  const positionHistoryQuery = useQuery({
+    queryKey: ['reading', 'position-history'],
+    queryFn: () => loadReadingPositionHistory(database),
+    staleTime: 0,
+  });
+
   // The page the reader will most likely open is read into memory while the
   // home screen settles, so the reader finds its text and font ready instead of
   // starting from nothing.
   const queryClient = useQueryClient();
+
+  const togglePinPosition = useCallback(
+    (surahNumber: number) => {
+      togglePinnedReadingPosition(database, surahNumber)
+        .then((entries) => {
+          queryClient.setQueryData(['reading', 'position-history'], entries);
+        })
+        .catch((error: unknown) => {
+          console.error('تعذر تثبيت موضع القراءة.', error);
+        });
+    },
+    [database, queryClient],
+  );
   const lastPageToWarm = lastReadingPositionQuery.data?.pageNumber ?? null;
   useEffect(() => {
     if (lastPageToWarm === null) {
@@ -222,9 +242,10 @@ export default function HomeScreen() {
                   : 0
               }>
               <ContinueReadingCard
-                position={lastReadingPositionQuery.data ?? null}
+                positions={positionHistoryQuery.data ?? []}
                 surahNameByNumber={surahNames}
-                loading={lastReadingPositionQuery.isPending}
+                loading={lastReadingPositionQuery.isPending || positionHistoryQuery.isPending}
+                onTogglePin={togglePinPosition}
               />
             </HomeHero>
             <View style={styles.featureCardsRow}>
