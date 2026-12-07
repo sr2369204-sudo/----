@@ -90,6 +90,8 @@ export type SwipePageViewerProps = {
    * again after its box changed size, so the host can cover the work.
    */
   onCurrentPageRefit?: (refitting: boolean) => void;
+  /** A host request to lay the centred page out again after the phone turned. */
+  relayoutRequest?: { token: number; scrollMode: boolean } | null;
 };
 
 const SWIPE_DISTANCE_RATIO = 0.18;
@@ -153,6 +155,7 @@ export function SwipePageViewer({
   onInteractionError,
   loadingColor,
   onCurrentPageRefit,
+  relayoutRequest,
 }: SwipePageViewerProps) {
   const [containerWidth, setContainerWidth] = useState(0);
   const containerWidthRef = useRef(0);
@@ -468,6 +471,7 @@ export function SwipePageViewer({
                     onInteractionError={onInteractionError}
                     onReady={markPageReady}
                     onRefitChange={isCurrent ? onCurrentPageRefit : undefined}
+                    relayoutRequest={isCurrent ? relayoutRequest : undefined}
                     onPanStart={isCurrent ? handleWebPanStart : undefined}
                     onPanUpdate={isCurrent ? handleWebPanUpdate : undefined}
                     onPanEnd={isCurrent ? handleWebPanEnd : undefined}
@@ -535,6 +539,7 @@ type PageSlotProps = {
   onInteractionError: (message: string) => void;
   onReady: (pageNumber: number) => void;
   onRefitChange?: (refitting: boolean) => void;
+  relayoutRequest?: { token: number; scrollMode: boolean } | null;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -572,6 +577,7 @@ const PageSlot = memo(function PageSlot({
   onInteractionError,
   onReady,
   onRefitChange,
+  relayoutRequest,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -646,6 +652,7 @@ const PageSlot = memo(function PageSlot({
         onInteractionError={onInteractionError}
         onReady={handleReady}
         onRefitChange={onRefitChange}
+        relayoutRequest={relayoutRequest}
         onPanStart={onPanStart}
         onPanUpdate={onPanUpdate}
         onPanEnd={onPanEnd}
