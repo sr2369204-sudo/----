@@ -24,7 +24,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 
 import { Spacing } from '@/constants/theme';
 import { ReciterAvatar } from '@/features/quran/components/reciter-avatar';
-import { quranContentProvider } from '@/features/quran/services/content-provider';
+import { SHUBAH_COMING_SOON, quranContentProvider } from '@/features/quran/services/content-provider';
 import type { QuranSurahSummary } from '@/features/quran/types';
 import { LocalQuranCache } from '@/features/quran/services/local-quran-cache';
 import { normalizeSurahSearch } from '@/features/quran/services/surah-search';
@@ -386,7 +386,7 @@ export default function SettingsScreen() {
           <Text style={[styles.cardTitle, { color: colors.text }]}>القارئ المفضّل</Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>
             {rewayah === 'shubah'
-              ? 'تلاوة السورة كاملة برواية شعبة عن عاصم. لا تتوفر توقيتات آيات لهذه الرواية بعد، فتسير التلاوة بلا تتبّع للآية.'
+              ? SHUBAH_COMING_SOON
               : 'تظهر هنا أسماء القرّاء الذين تتوفر لهم تسجيلات آيات من المصدر. تسجيل الكلمة متاح من المقاطع التي يوفرها المصدر.'}
           </Text>
           {recitersQuery.isPending ? (
