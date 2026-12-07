@@ -80,6 +80,11 @@ import {
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
+import {
+  loadSelection,
+  saveSelection,
+  selectionCoversAyah,
+} from '@/features/reader/services/selection-persistence';
 import { Tasmi3Panel } from '@/features/reader/components/Tasmi3Panel';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
@@ -188,6 +193,33 @@ export default function ReaderScreen() {
   const selectWord = useReaderSelectionStore((state) => state.selectWord);
   const selectAyah = useReaderSelectionStore((state) => state.selectAyah);
   const selectAyahRange = useReaderSelectionStore((state) => state.selectAyahRange);
+  // The selection outlives the page it was made on: it is put back from
+  // storage when the reader opens and written back whenever it changes.
+  const [selectionRestored, setSelectionRestored] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    loadSelection(database)
+      .then((stored) => {
+        if (!cancelled && stored) {
+          useReaderSelectionStore.getState().restoreSelection(stored);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setSelectionRestored(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [database]);
+  useEffect(() => {
+    if (!selectionRestored) {
+      return;
+    }
+    void saveSelection(database, selection).catch(() => undefined);
+  }, [database, selection, selectionRestored]);
   const [pageNumber, setPageNumber] = useState<number | null>(null);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [bookmarks, setBookmarks] = useState<BookmarkedAyah[]>([]);
@@ -1632,7 +1664,8 @@ export default function ReaderScreen() {
     // never set is exactly what left the strip showing a page the rest of the
     // screen did not know about.
     setPageNumber(destination);
-    useReaderSelectionStore.getState().clearSelection();
+    // The selection is deliberately left alone: a run of ayahs picked for a
+    // reciter stays picked while the reader turns the page to look something up.
     hideNavbar();
     audioRequest.current += 1;
     player.pause();
@@ -1964,6 +1997,18 @@ export default function ReaderScreen() {
     }
     navigateToPage(targetPageNumber);
   }, [navigateToPage, navigationOpen]);
+
+  // True when the page in front of the reader carries the selected ayahs. The
+  // toolbar is only meaningful there: on another page its anchor would float
+  // over unrelated text, so it steps aside while the selection itself stays.
+  const selectionOnPage = useMemo(() => {
+    if (!selection || !page) {
+      return false;
+    }
+    return page.ayahs.some((ayah) =>
+      selectionCoversAyah(selection, ayah.surahNumber, ayah.ayahNumber),
+    );
+  }, [page, selection]);
 
   const selectedElementIds = useMemo<string[] | null>(() => {
     if (!selection) {
@@ -2496,7 +2541,7 @@ export default function ReaderScreen() {
       {navigationError && !navigationOpen && (
         <Text accessibilityRole="alert" style={styles.error}>{navigationError}</Text>
       )}
-      {!isPlayingAudio && (
+      {!isPlayingAudio && selectionOnPage && (
         <SelectionToolbar
           surahName={currentSurahName}
           anchorRect={selectionAnchor}
