@@ -459,7 +459,7 @@ export default function ReaderScreen() {
     queryFn: async () => {
       const rows = await database.getAllAsync<{ key: string; value: string }>(
         `SELECT key, value FROM app_settings
-         WHERE key IN ('reader.showTajweed', 'reader.toolbarSize', 'reader.toolbarShape', 'reader.markerScale')`,
+         WHERE key IN ('reader.showTajweed', 'reader.shubaDiff', 'reader.toolbarSize', 'reader.toolbarShape', 'reader.markerScale')`,
       );
       const preferences = new Map(rows.map((row) => [row.key, row.value]));
       const savedTajweed = preferences.get('reader.showTajweed');
@@ -477,6 +477,9 @@ export default function ReaderScreen() {
         : DEFAULT_READER_TOOLBAR_SHAPE;
       return {
         showTajweed: savedTajweed === 'false' ? false : true,
+        // Off unless he turned it on: the marks are a comparison aid, not the
+        // way the page is meant to read.
+        showShubaDiff: preferences.get('reader.shubaDiff') === 'true',
         toolbarSize: savedToolbarSize,
         toolbarShape,
         markerScale: savedMarkerScale,
@@ -495,6 +498,17 @@ export default function ReaderScreen() {
   );
 
   const showTajweed = displayPreferencesQuery.data?.showTajweed ?? true;
+  const showShubaDiff = displayPreferencesQuery.data?.showShubaDiff ?? false;
+  const toggleShubaDiff = useCallback(() => {
+    const preferences = displayPreferencesQuery.data;
+    if (!preferences) {
+      return;
+    }
+    queryClient.setQueryData(['reader', 'display-preferences'], {
+      ...preferences,
+      showShubaDiff: !preferences.showShubaDiff,
+    });
+  }, [displayPreferencesQuery.data, queryClient]);
   const toggleTajweed = useCallback(() => {
     const preferences = displayPreferencesQuery.data;
     if (!preferences) {
@@ -518,7 +532,10 @@ export default function ReaderScreen() {
       return;
     }
     let active = true;
-    saveSetting(database, 'reader.showTajweed', String(showTajweed))
+    Promise.all([
+      saveSetting(database, 'reader.showTajweed', String(showTajweed)),
+      saveSetting(database, 'reader.shubaDiff', String(showShubaDiff)),
+    ])
       .then(() => {
         if (active) {
           setDisplaySaveError(null);
@@ -534,7 +551,7 @@ export default function ReaderScreen() {
     return () => {
       active = false;
     };
-  }, [database, displayPreferencesQuery.data, showTajweed]);
+  }, [database, displayPreferencesQuery.data, showShubaDiff, showTajweed]);
 
   const pageQuery = useQuery({
     queryKey: ['quran', 'mushaf-page', 19, activePageNumber],
@@ -2348,6 +2365,26 @@ export default function ReaderScreen() {
         <View style={styles.navLeftActions}>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="الاختلافات مع شعبة"
+            accessibilityState={{ selected: showShubaDiff }}
+            onPress={toggleShubaDiff}
+            style={({ pressed }) => [
+              styles.navIconBtn,
+              showShubaDiff
+                ? { backgroundColor: SHUBA_DIFF_WASH, borderColor: SHUBA_DIFF_BLUE, borderWidth: 1.5 }
+                : { backgroundColor: colors.backgroundSelected, borderColor: colors.border },
+              pressed && { opacity: 0.75 },
+            ]}
+          >
+            <Ionicons
+              name="git-compare-outline"
+              size={18}
+              color={showShubaDiff ? SHUBA_DIFF_BLUE : colors.text}
+            />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
             accessibilityLabel="دليل أحكام التجويد"
             onPress={() => {
               setTajweedExampleSeed(Math.random());
@@ -2419,6 +2456,7 @@ export default function ReaderScreen() {
           scrollPage={isLandscape}
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
           showTajweed={showTajweed}
+          showShubaDiff={showShubaDiff}
           isDark={isNightTheme}
           highlights={highlights}
           hiddenAyahIds={tasmi3HiddenAyahIds}
@@ -2450,6 +2488,19 @@ export default function ReaderScreen() {
           label="إخفاء ألوان التفصيل"
           colors={colors}
           onPress={() => setTopicOverlayOn((on) => !on)}
+        />
+      )}
+
+      {/* The marks are on: the pill names them and turns them off again without
+          making him open the bar. */}
+      {showShubaDiff && !recitationQueue && !tasmi3Session && (
+        <PopPill
+          visible={navVisible}
+          expanded
+          bottom={insets.bottom + 82}
+          label="الاختلافات مع شعبة · إخفاء"
+          colors={colors}
+          onPress={toggleShubaDiff}
         />
       )}
 
@@ -2750,6 +2801,10 @@ const NAV_OPEN_MS = 650;
 // The bar carries NAV_EXT extra px above its content, hidden under the status
 // band, so the drop's overshoot never opens a gap that shows the page.
 const NAV_EXT = 40;
+
+/** The blue the Shuba difference marks use, and the wash behind its nav button. */
+const SHUBA_DIFF_BLUE = '#29629E';
+const SHUBA_DIFF_WASH = '#E6EEF8';
 const NAV_VARIANT: 1 | 2 | 3 = 1;
 const NAV_EASING = {
   1: Easing.bezier(0.22, 0.61, 0.36, 1),

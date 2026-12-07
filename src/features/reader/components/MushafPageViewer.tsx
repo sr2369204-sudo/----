@@ -9,6 +9,7 @@ import type { Highlight } from '@/features/annotations/types';
 import type { MushafPage } from '@/features/quran/types';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
+import { shubaDiffWord } from '@/features/reader/data/hafs-shuba-diff';
 import {
   buildHighlightElements,
   getMushafPageCenteringOffset,
@@ -65,6 +66,11 @@ type Props = {
   fontSize: number;
   markerScale?: number;
   showTajweed: boolean;
+  /**
+   * Marks every word whose letters differ in the Shuba reading with a gold
+   * line under it, and answers a tap on one of those words with both readings.
+   */
+  showShubaDiff?: boolean;
   isDark: boolean;
   highlights: Highlight[];
   /**
@@ -207,6 +213,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   scrollPage = false,
   markerScale = 1,
   showTajweed,
+  showShubaDiff = false,
   isDark,
   highlights,
   selectedElementIds,
@@ -461,6 +468,19 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [topicBands]);
 
+  const syncShubaDiff = useCallback(() => {
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(
+        { source: 'mushaf-page-parent', shubaDiff: showShubaDiff },
+        '*',
+      );
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.setShubaDiff?.(${JSON.stringify(showShubaDiff)}); true;`,
+      );
+    }
+  }, [showShubaDiff]);
+
   const syncOverlays = useCallback(() => {
     syncSelectedElement();
     syncRecitationAyah();
@@ -470,14 +490,17 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncTasmi3Reveal();
     syncHighlights(highlightEntries);
     syncTopicBands();
+    syncShubaDiff();
   }, [
     highlightEntries,
+    showShubaDiff,
     syncHighlights,
     syncRecitationAyah,
     syncRecitationFocus,
     syncRecitationWord,
     syncHiddenAyahs,
     syncSelectedElement,
+    syncShubaDiff,
     syncTasmi3Reveal,
     syncTopicBands,
   ]);
@@ -495,6 +518,8 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(() => {
     syncTasmi3Reveal();
   }, [syncTasmi3Reveal]);
+
+  useEffect(syncShubaDiff, [syncShubaDiff]);
 
   const onNativeMessage = useCallback(
     (event: WebViewMessageEvent): void => {
@@ -607,7 +632,7 @@ function createMushafHtml(
   const nameArtSymbols = [...nameArtSurahs]
     .map((number) => `<symbol id="sn-${number}" viewBox="${SURAH_NAME_ART[number][0]}">${SURAH_NAME_ART[number][1]}</symbol>`)
     .join('');
-  const linesHtml = renderMushafLinesHtml(page, rowOffset, nameArtSurahs);
+  const linesHtml = renderMushafLinesHtml(page, rowOffset, nameArtSurahs, shubaDiffWord);
   const baseFontSize = Math.min(Math.round(fontSize * 1.5), 120);
 
   const surahName = page.surahs && page.surahs.length > 0 ? page.surahs[0].nameArabic : '';
@@ -974,6 +999,78 @@ body.tasmi3-hidden-page .word.tasmi3-revealed {
   border-radius: 4px;
   background: rgba(198, 40, 40, 0.18);
   box-shadow: inset 0 -2px 0 #c62828;
+}
+/* Words the Shuba mushaf writes with different letters. The mark is a gold line
+   under the word, with a wash that rises from the line and fades out before it
+   reaches the line above, so the page still reads as text rather than as a row
+   of boxes. */
+body.shuba-diff-on .word[data-hafs] {
+  position: relative;
+  background-image: linear-gradient(
+    to top,
+    rgba(41, 98, 158, 0.28) 0%,
+    rgba(41, 98, 158, 0.10) 38%,
+    rgba(41, 98, 158, 0) 72%
+  );
+}
+body.shuba-diff-on .word[data-hafs]::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  bottom: -0.12em;
+  height: 3px;
+  border-radius: 2px;
+  background: #29629e;
+}
+body.shuba-diff-on .word[data-hafs].shuba-diff-active {
+  background-image: linear-gradient(
+    to top,
+    rgba(41, 98, 158, 0.40) 0%,
+    rgba(41, 98, 158, 0.16) 40%,
+    rgba(41, 98, 158, 0) 76%
+  );
+}
+#shuba-diff-pop {
+  position: fixed;
+  z-index: 70;
+  width: 216px;
+  padding: 10px 12px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(41, 98, 158, 0.45);
+  background: ${isDark ? '#0f2f24' : '#ffffff'};
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+  direction: rtl;
+}
+#shuba-diff-pop[hidden] { display: none; }
+#shuba-diff-pop .shuba-diff-title {
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: ${isDark ? '#9fbfae' : '#6c7d76'};
+}
+#shuba-diff-pop .shuba-diff-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 3px 0;
+}
+#shuba-diff-pop .shuba-diff-tag {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  background: rgba(14, 122, 87, 0.14);
+  color: ${isDark ? '#7fe0bb' : '#0e7a57'};
+}
+#shuba-diff-pop .shuba-diff-tag.shuba {
+  background: rgba(41, 98, 158, 0.16);
+  color: ${isDark ? '#a9cdf2' : '#29629e'};
+}
+#shuba-diff-pop .shuba-diff-text {
+  font-family: system-ui, -apple-system, "Noto Naskh Arabic", serif;
+  font-size: 21px;
+  line-height: 1.6;
+  color: ${isDark ? '#f2ead8' : '#12211c'};
 }
 #tasmi3-word-pop {
   position: fixed;
@@ -1604,6 +1701,64 @@ function fillTasmi3Detail(pop, expected, raw, glyphs) {
   return true;
 }
 
+// Words the Shuba mushaf writes with different letters answer a tap with both
+// readings, in a small card next to the word. The page owns the card, so the
+// reader closes it by tapping anywhere on the page, like the word tools.
+let shubaDiffTapped = null;
+
+function hideShubaDiffPop() {
+  const pop = document.getElementById("shuba-diff-pop");
+  if (pop) pop.hidden = true;
+  if (shubaDiffTapped) shubaDiffTapped.classList.remove("shuba-diff-active");
+  shubaDiffTapped = null;
+}
+
+function shubaDiffText(value) {
+  // The dataset marks its sukun with U+06E1 and stretches a hamza seat with a
+  // tatweel; neither belongs in a line of ordinary text.
+  return (value || "").replace(/\u0640/g, "").replace(/\u06E1/g, "\u0652");
+}
+
+function showShubaDiffPop(element) {
+  if (shubaDiffTapped === element) {
+    hideShubaDiffPop();
+    return;
+  }
+  let pop = document.getElementById("shuba-diff-pop");
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "shuba-diff-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "\u0627\u0644\u0627\u062e\u062a\u0644\u0627\u0641 \u0645\u0639 \u0631\u0648\u0627\u064a\u0629 \u0634\u0639\u0628\u0629");
+    pop.innerHTML =
+      '<div class="shuba-diff-title">\u0627\u0644\u0627\u062e\u062a\u0644\u0627\u0641 \u0645\u0639 \u0631\u0648\u0627\u064a\u0629 \u0634\u0639\u0628\u0629</div>' +
+      '<div class="shuba-diff-row"><span class="shuba-diff-tag">\u062d\u0641\u0635</span><span class="shuba-diff-text" data-reading="hafs"></span></div>' +
+      '<div class="shuba-diff-row"><span class="shuba-diff-tag shuba">\u0634\u0639\u0628\u0629</span><span class="shuba-diff-text" data-reading="shuba"></span></div>';
+    document.body.appendChild(pop);
+  }
+  if (shubaDiffTapped) shubaDiffTapped.classList.remove("shuba-diff-active");
+  shubaDiffTapped = element;
+  element.classList.add("shuba-diff-active");
+  pop.querySelector('[data-reading="hafs"]').textContent = shubaDiffText(element.dataset.hafs);
+  pop.querySelector('[data-reading="shuba"]').textContent = shubaDiffText(element.dataset.shuba);
+  pop.hidden = false;
+  const rect = element.getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const height = pop.offsetHeight;
+  const left = Math.min(
+    Math.max(rect.left + rect.width / 2 - width / 2, 8),
+    window.innerWidth - width - 8,
+  );
+  const below = rect.bottom + height + 16 < window.innerHeight;
+  pop.style.left = left + "px";
+  pop.style.top = Math.max(8, below ? rect.bottom + 10 : rect.top - height - 10) + "px";
+}
+
+window.setShubaDiff = function (on) {
+  document.body.classList.toggle("shuba-diff-on", !!on);
+  if (!on) hideShubaDiffPop();
+};
+
 function hideTasmi3WordPop() {
   const pop = document.getElementById("tasmi3-word-pop");
   if (pop) pop.hidden = true;
@@ -2153,6 +2308,14 @@ document.addEventListener("click", (event) => {
     return;
   }
   hideTasmi3WordPop();
+  // A tap on a marked word answers with the two readings; any other tap closes
+  // that card and behaves exactly as it did before.
+  const shubaWord = event.target.closest(".word[data-hafs]");
+  if (shubaWord && document.body.classList.contains("shuba-diff-on")) {
+    showShubaDiffPop(shubaWord);
+    return;
+  }
+  hideShubaDiffPop();
   // While the recitation runs the page is in focus mode: a tap never changes
   // the selection, so the only frame in view stays the one following the
   // reciter. The tap is still reported as a background tap, which the host uses
@@ -2208,6 +2371,9 @@ window.addEventListener("message", (event) => {
     }
     if (event.data.tasmi3Reveal !== undefined) {
       setTasmi3Reveal(event.data.tasmi3Reveal);
+    }
+    if (event.data.shubaDiff !== undefined) {
+      setShubaDiff(event.data.shubaDiff);
     }
     if (event.data.highlights !== undefined) {
       applyMushafHighlights(event.data.highlights);

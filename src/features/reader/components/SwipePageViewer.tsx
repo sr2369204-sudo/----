@@ -42,6 +42,8 @@ export type SwipePageViewerProps = {
   fontSize: number;
   markerScale?: number;
   showTajweed: boolean;
+  /** Marks the words whose letters differ in the Shuba reading. */
+  showShubaDiff?: boolean;
   isDark: boolean;
   highlights: Highlight[];
   /** Document ids of the selected elements: one word, or a run of ayahs. */
@@ -128,6 +130,7 @@ export function SwipePageViewer({
   scrollPage = false,
   markerScale = 1,
   showTajweed,
+  showShubaDiff = false,
   isDark,
   highlights,
   selectedElementIds,
@@ -439,6 +442,7 @@ export function SwipePageViewer({
                     scrollPage={scrollPage}
                     markerScale={markerScale}
                     showTajweed={showTajweed}
+                    showShubaDiff={showShubaDiff}
                     isDark={isDark}
                     highlights={isCurrent ? highlights : NO_HIGHLIGHTS}
                     selectedElementIds={isCurrent ? selectedElementIds : null}
@@ -488,6 +492,8 @@ type PageSlotProps = {
   fontSize: number;
   markerScale: number;
   showTajweed: boolean;
+  /** Marks the words whose letters differ in the Shuba reading. */
+  showShubaDiff: boolean;
   isDark: boolean;
   highlights: Highlight[];
   /** Document ids of the selected elements: one word, or a run of ayahs. */
@@ -540,6 +546,7 @@ const PageSlot = memo(function PageSlot({
   scrollPage,
   markerScale,
   showTajweed,
+  showShubaDiff = false,
   isDark,
   highlights,
   selectedElementIds,
@@ -613,6 +620,7 @@ const PageSlot = memo(function PageSlot({
         scrollPage={scrollPage}
         markerScale={markerScale}
         showTajweed={showTajweed}
+        showShubaDiff={showShubaDiff}
         isDark={isDark}
         highlights={highlights}
         selectedElementIds={selectedElementIds}
