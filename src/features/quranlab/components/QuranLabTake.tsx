@@ -43,11 +43,11 @@ import {
   finishQuranLabTake,
   observeQuranLabChunks,
   observeQuranLabEvents,
-  prefetchQuranLabModel,
   quranLabReferenceUnits,
   reportQuranLabRecited,
   startQuranLabTake,
 } from '../services/quranlab-native';
+import { ensureQuranLabModel, retryQuranLabModel, useQuranLabModel } from '../services/quranlab-model';
 
 type Props = {
   scope: RecitationScope;
@@ -198,10 +198,13 @@ export function QuranLabTake({
   const [refReady, setRefReady] = useState(false);
   const [heardText, setHeardText] = useState('');
   const [note, setNote] = useState<string | null>(null);
-  const [modelPct, setModelPct] = useState<number | null>(null);
-  // 'checking' until the model is confirmed on the phone; a download in progress
-  // is not a failure, so the take cannot start and no error is shown for it.
-  const [modelState, setModelState] = useState<'checking' | 'ready' | 'failed'>('checking');
+  // The model is the app's one download, not this screen's: the state below is
+  // shared with the first-launch prefetch, so a download already running is the
+  // one this screen shows, and a download that failed is retried from here.
+  const model = useQuranLabModel();
+  const modelReady = model.status === 'ready';
+  const modelFailed = model.status === 'failed';
+  const modelPct = model.percent;
   const [diag, setDiag] = useState('');
 
   const phaseRef = useRef<Phase>('idle');
@@ -258,24 +261,10 @@ export function QuranLabTake({
   const canAnalyze = !!range && wordCount > 0 && !!slices;
 
   // The model is fetched while he is choosing the scope, so the first start
-  // does not wait for it.
+  // does not wait for it. A download the app already started is joined here,
+  // never started a second time.
   useEffect(() => {
-    let live = true;
-    void prefetchQuranLabModel((done, total) => {
-      if (!live || !Number.isFinite(done) || !Number.isFinite(total) || total <= 0) {
-        return;
-      }
-      setModelPct(Math.min(100, Math.round((done / total) * 100)));
-    })
-      .then((ok) => {
-        if (live) setModelState(ok ? 'ready' : 'failed');
-      })
-      .catch(() => {
-        if (live) setModelState('failed');
-      });
-    return () => {
-      live = false;
-    };
+    void ensureQuranLabModel();
   }, []);
 
   // The reference words of the whole scope, fetched in the background: every
@@ -564,9 +553,23 @@ export function QuranLabTake({
       if (event.type === 'error') {
         const message = friendlyError(
           event.message || event.error || event.fix,
-          'تعذّر الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت ثم أعد المحاولة.',
+          'تعذّر الاستماع. أعد المحاولة، ولو اتكرّر اقفل التطبيق وافتحه من جديد.',
         );
         setNote(message);
+        // An error during a take ends it: a session that is no longer listening
+        // must not leave the page hidden.
+        if (phaseRef.current === 'listening') {
+          if (settleTimerRef.current) {
+            clearTimeout(settleTimerRef.current);
+            settleTimerRef.current = null;
+          }
+          gateRef.current.close();
+          phaseRef.current = 'idle';
+          setPhase('idle');
+          setBusy(false);
+          onRunningChangeRef.current?.(false);
+          onReveal();
+        }
         return;
       }
       if (event.type === 'ended' && phaseRef.current === 'listening') {
@@ -634,7 +637,7 @@ export function QuranLabTake({
   }
 
   async function start(): Promise<void> {
-    if (modelState === 'checking') {
+    if (!modelReady) {
       return;
     }
     if (!canAnalyze) {
@@ -723,7 +726,9 @@ export function QuranLabTake({
       onRunningChangeRef.current?.(false);
       // A failed start must leave the page readable.
       onReveal();
-      setNote('تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.');
+      // The model is verified before this runs, so a failure here is the
+      // engine's, not the microphone's and not the model's.
+      setNote('تعذّر بدء الاستماع من محرك التسميع. جرّب تاني، ولو اتكرّر اقفل التطبيق وافتحه من جديد.');
       return;
     }
     // A tasmi3 take hides the page only once the take has really started.
@@ -787,20 +792,22 @@ export function QuranLabTake({
   }, []);
 
   const running = phase === 'listening';
-  const modelLoading = modelState === 'checking';
-  const phaseLabel = modelLoading
-    ? 'بيتنزّل النموذج، استنى شوية'
-    : busy
-    ? 'جارٍ تجهيز التسميع…'
-    : phase === 'starting'
-      ? modelPct !== null && modelPct < 100
-        ? `جارٍ تنزيل النموذج ${toArabicNumberString(modelPct)}٪…`
-        : 'جارٍ تجهيز الاستماع…'
-      : running
-        ? heardCount >= 1
-          ? `جارٍ الاستماع… سمع ${toArabicNumberString(heardCount)} من ${toArabicNumberString(wordCount)} كلمة`
-          : `جارٍ الاستماع… لم يبلغ كلمة بعد (رموز ${toArabicNumberString(settledCount)}، حروف ${toArabicNumberString(soundCount)}، نص ${refReady ? '✓' : '✗'})`
-        : 'اضغط لبدء التسميع';
+  const phaseLabel =
+    model.status === 'downloading'
+      ? 'بيتنزّل النموذج، استنى شوية'
+      : model.status === 'checking'
+        ? 'بنتأكد من نموذج التسميع…'
+        : modelFailed
+          ? 'النموذج لسه مش منزّل على الموبايل'
+          : busy
+            ? 'جارٍ تجهيز التسميع…'
+            : phase === 'starting'
+              ? 'جارٍ تجهيز الاستماع…'
+              : running
+                ? heardCount >= 1
+                  ? `جارٍ الاستماع… سمع ${toArabicNumberString(heardCount)} من ${toArabicNumberString(wordCount)} كلمة`
+                  : `جارٍ الاستماع… لم يبلغ كلمة بعد (رموز ${toArabicNumberString(settledCount)}، حروف ${toArabicNumberString(soundCount)}، نص ${refReady ? '✓' : '✗'})`
+                : 'اضغط لبدء التسميع';
 
   return (
     <View style={[styles.section, { borderColor: colors.border }]}>
@@ -828,13 +835,13 @@ export function QuranLabTake({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={running ? 'إيقاف التسميع' : 'بدء التسميع'}
-            disabled={modelLoading || busy || (!running && !canAnalyze)}
+            disabled={!modelReady || busy || (!running && !canAnalyze)}
             onPress={() => void (running ? stop() : start())}
             style={({ pressed }) => [
               styles.button,
               running ? styles.buttonRecording : styles.buttonIdle,
               pressed && styles.pressed,
-              (modelLoading || busy || (!running && !canAnalyze)) && styles.disabled,
+              (!modelReady || busy || (!running && !canAnalyze)) && styles.disabled,
             ]}>
             {busy ? (
               <ActivityIndicator color="#FFFFFF" />
@@ -852,7 +859,7 @@ export function QuranLabTake({
         {phaseLabel}
       </Text>
 
-      {modelLoading && (
+      {model.status === 'downloading' && (
         <View
           accessibilityRole="progressbar"
           style={[styles.modelBox, { borderColor: colors.border, backgroundColor: colors.backgroundSelected }]}>
@@ -862,6 +869,22 @@ export function QuranLabTake({
           <View style={styles.modelTrack}>
             <View style={[styles.modelFill, { width: `${modelPct ?? 0}%` }]} />
           </View>
+        </View>
+      )}
+
+      {modelFailed && (
+        <View
+          style={[styles.modelBox, { borderColor: colors.border, backgroundColor: colors.backgroundSelected }]}>
+          <Text style={[styles.modelFailText, { color: colors.text }]}>
+            تعذّر تنزيل نموذج التسميع. أول تنزيل محتاج نت، والمحاولة اللي بعده بتكمّل من مكانها.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إعادة محاولة تنزيل النموذج"
+            onPress={() => void retryQuranLabModel()}
+            style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}>
+            <Text style={styles.retryLabel}>إعادة المحاولة</Text>
+          </Pressable>
         </View>
       )}
 
@@ -978,6 +1001,14 @@ const styles = StyleSheet.create({
   modelPct: { fontSize: 18, fontWeight: '800' },
   modelTrack: { alignSelf: 'stretch', height: 6, borderRadius: 3, backgroundColor: 'rgba(201,162,39,0.25)', overflow: 'hidden' },
   modelFill: { height: 6, backgroundColor: '#C9A227' },
+  modelFailText: { fontSize: 12, lineHeight: 20, textAlign: 'center' },
+  retryButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#C9A227',
+  },
+  retryLabel: { fontSize: 12, fontWeight: '800', color: '#0B231A' },
   note: { fontSize: 12, lineHeight: 20, textAlign: 'center' },
   disclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'center' },
 });

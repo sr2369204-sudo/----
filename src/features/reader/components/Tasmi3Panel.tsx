@@ -236,6 +236,9 @@ export function Tasmi3Panel({
       setExpanded(true);
     } catch (recordingError) {
       setError(friendlyError(recordingError, 'تعذر حفظ التسجيل.'));
+      // The page was hidden when the take started: a take that could not be
+      // saved must leave the reader readable again.
+      onReveal();
     } finally {
       setBusy(false);
     }

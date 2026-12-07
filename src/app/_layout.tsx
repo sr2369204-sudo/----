@@ -29,7 +29,7 @@ import { setNativeImmersive } from '@/features/prayer/services/adhan-native';
 import { downloadMissingVoices } from '@/features/prayer/services/adhan-voice-sync';
 import { AdhanBridge } from '@/features/prayer/components/adhan-bridge';
 import { OfflineLibrary } from '@/features/reader/services/offline-library';
-import { prefetchQuranLabModel } from '@/features/quranlab/services/quranlab-native';
+import { ensureQuranLabModel } from '@/features/quranlab/services/quranlab-model';
 import { useOfflineDownloadStore } from '@/features/reader/state/offline-download-store';
 import {
   DEFAULT_RECITER_ID,
@@ -141,7 +141,7 @@ function AppLayout() {
       return;
     }
     const timer = setTimeout(() => {
-      void prefetchQuranLabModel().catch(() => undefined);
+      void ensureQuranLabModel().catch(() => undefined);
     }, 30000);
     return () => clearTimeout(timer);
   }, [introFinished]);
