@@ -85,6 +85,11 @@ import {
   saveSelection,
   selectionCoversAyah,
 } from '@/features/reader/services/selection-persistence';
+import {
+  extendSelectionRange,
+  rangeAyahNumbers,
+  withPageAyahs,
+} from '@/features/reader/services/selection-range';
 import { Tasmi3Panel } from '@/features/reader/components/Tasmi3Panel';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
@@ -226,6 +231,12 @@ export default function ReaderScreen() {
     }
     void saveSelection(database, selection).catch(() => undefined);
   }, [database, selection, selectionRestored]);
+
+  useEffect(() => {
+    if (!selection) {
+      setSelectionAnchorPage(null);
+    }
+  }, [selection]);
   const [pageNumber, setPageNumber] = useState<number | null>(null);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [bookmarks, setBookmarks] = useState<BookmarkedAyah[]>([]);
@@ -248,6 +259,9 @@ export default function ReaderScreen() {
   // heard it. It is a place in the text only, never a judgement.
   const [tasmi3Word, setTasmi3Word] = useState<number | null>(null);
   const [selectionAnchor, setSelectionAnchor] = useState<ElementRect | null>(null);
+  // The page the bar belongs to: a run keeps its highlight on every page it
+  // covers, but the bar itself only sits over the ayah he actually touched.
+  const [selectionAnchorPage, setSelectionAnchorPage] = useState<number | null>(null);
   const [highlightRevision, setHighlightRevision] = useState(0);
   const [displaySaveError, setDisplaySaveError] = useState<string | null>(null);
   const [highlightError, setHighlightError] = useState<string | null>(null);
@@ -1297,6 +1311,7 @@ export default function ReaderScreen() {
     }
     if (page) {
       rememberReadingPosition(surahNumber, ayahNumber, page.pageNumber);
+      setSelectionAnchorPage(page.pageNumber);
     }
     audioRequest.current += 1;
     player.pause();
@@ -1304,32 +1319,42 @@ export default function ReaderScreen() {
     setSelectionAnchor(rect);
 
     // A second tap on another ayah of the same surah stretches the selection
-    // into a range, so ayah 3 followed by ayah 5 selects 3–5 as one frame.
+    // into a run, so ayah 3 followed by ayah 5 selects 3–5 as one frame. The run
+    // is built from ayah numbers, not from the page in hand: the second tap may
+    // land several pages later, and the ayah the run started from must stay its
+    // start so playback and the khatma begin where he actually began.
     const anchorAyah =
       current && current.surahNumber === surahNumber && current.type !== 'word'
         ? current.type === 'ayah'
           ? current.ayah.ayahNumber
           : current.startAyah
         : null;
+    // A tap inside the run only brings the bar back over that ayah: the run is
+    // already what he picked, so the tap must never shrink it.
+    if (
+      current?.type === 'range' &&
+      current.surahNumber === surahNumber &&
+      ayahNumber >= current.startAyah &&
+      ayahNumber <= current.endAyah
+    ) {
+      return;
+    }
     if (anchorAyah !== null && anchorAyah !== ayahNumber && page) {
-      const start = Math.min(anchorAyah, ayahNumber);
-      const end = Math.max(anchorAyah, ayahNumber);
-      const rangeAyahs = page.ayahs
-        .filter(
-          (item) =>
-            item.surahNumber === surahNumber &&
-            item.ayahNumber >= start &&
-            item.ayahNumber <= end,
-        )
-        .sort((first, second) => first.ayahNumber - second.ayahNumber);
-      if (rangeAyahs.length > 1) {
-        selectAyahRange(surahNumber, rangeAyahs, 'compact');
-        return;
-      }
+      useReaderSelectionStore.getState().restoreSelection(
+        extendSelectionRange(
+          current,
+          surahNumber,
+          anchorAyah,
+          ayahNumber,
+          page.ayahs,
+          'compact',
+        ),
+      );
+      return;
     }
 
     selectAyah(surahNumber, ayah, 'compact');
-  }, [page, player, recitationQueue, rememberReadingPosition, selectAyah, selectAyahRange, toggleChrome, togglePlayerChrome]);
+  }, [page, player, recitationQueue, rememberReadingPosition, selectAyah, toggleChrome, togglePlayerChrome]);
 
   const onWordPress = useCallback((
     surahNumber: number,
@@ -1374,6 +1399,7 @@ export default function ReaderScreen() {
     }
     if (page) {
       rememberReadingPosition(surahNumber, ayahNumber, page.pageNumber);
+      setSelectionAnchorPage(page.pageNumber);
     }
     audioRequest.current += 1;
     player.pause();
@@ -2033,6 +2059,19 @@ export default function ReaderScreen() {
     );
   }, [page, selection]);
 
+  // A run can cross a page break, and only the pages the reader has opened have
+  // their ayahs in hand. Every page that arrives adds its own ayahs to the run,
+  // so the highlight follows him from page to page and the run stays whole.
+  useEffect(() => {
+    if (!page || !selection) {
+      return;
+    }
+    const next = withPageAyahs(selection, page.ayahs);
+    if (next) {
+      useReaderSelectionStore.getState().restoreSelection(next);
+    }
+  }, [page, selection]);
+
   const selectedElementIds = useMemo<string[] | null>(() => {
     if (!selection) {
       return null;
@@ -2088,14 +2127,15 @@ export default function ReaderScreen() {
     [page],
   );
 
+  // Every ayah the selection covers, by number: a run that spans pages counts
+  // and toggles all of them, not only the ones whose text is loaded.
   const selectedAyahReferences = useMemo<AyahReference[]>(() => {
     if (!selection) {
       return [];
     }
-    const ayahs = selection.type === 'range' ? selection.ayahs : [selection.ayah];
-    return ayahs.map((ayah) => ({
+    return rangeAyahNumbers(selection).map((ayahNumber) => ({
       surahNumber: selection.surahNumber,
-      ayahNumber: ayah.ayahNumber,
+      ayahNumber,
     }));
   }, [selection]);
   const activeKhatma = khatmaQuery.data ? (activeEntry(khatmaQuery.data)?.khatma ?? null) : null;
@@ -2598,7 +2638,10 @@ export default function ReaderScreen() {
       {navigationError && !navigationOpen && (
         <Text accessibilityRole="alert" style={styles.error}>{navigationError}</Text>
       )}
-      {!isPlayingAudio && selectionOnPage && (
+      {!isPlayingAudio &&
+        selectionOnPage &&
+        selectionAnchorPage !== null &&
+        selectionAnchorPage === page?.pageNumber && (
         <SelectionToolbar
           surahName={currentSurahName}
           anchorRect={selectionAnchor}
