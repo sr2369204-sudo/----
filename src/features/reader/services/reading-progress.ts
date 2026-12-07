@@ -8,11 +8,10 @@ const LAST_POSITION_FORMAT = 'mushaf-last-reading-position';
 const POSITION_HISTORY_FORMAT = 'mushaf-reading-position-history';
 
 /**
- * How many places the home card can swipe back through. The count covers the
- * unpinned places only: a pinned place is kept on top of them, for as long as it
- * stays pinned.
+ * How many places the home card holds at once, the pinned one included: four
+ * places in all, one of them pinned when a place is pinned.
  */
-export const MAX_POSITION_HISTORY = 10;
+export const MAX_POSITION_HISTORY = 4;
 
 export const DEFAULT_DAILY_AYAH_TARGET = 20;
 export const DAILY_AYAH_TARGET_STEP = 5;
@@ -295,7 +294,6 @@ export function parsePositionHistory(value: string | null): ReadingPositionEntry
   const entries: ReadingPositionEntry[] = [];
   const surahs = new Set<number>();
   let pinnedTaken = false;
-  let unpinned = 0;
   for (const raw of parsed.entries) {
     if (
       !isRecord(raw) ||
@@ -309,12 +307,6 @@ export function parsePositionHistory(value: string | null): ReadingPositionEntry
     }
     const pinned: boolean = raw.pinned === true && !pinnedTaken;
     pinnedTaken = pinned || pinnedTaken;
-    if (!pinned) {
-      unpinned += 1;
-      if (unpinned > MAX_POSITION_HISTORY) {
-        continue;
-      }
-    }
     surahs.add(raw.surahNumber);
     entries.push({
       surahNumber: raw.surahNumber,
@@ -324,7 +316,7 @@ export function parsePositionHistory(value: string | null): ReadingPositionEntry
       pinned,
     });
   }
-  return entries;
+  return trimPositionHistory(entries);
 }
 
 export function serializePositionHistory(entries: ReadingPositionEntry[]): string {
@@ -385,14 +377,16 @@ export function orderForPager(entries: ReadingPositionEntry[]): ReadingPositionE
 }
 
 function trimPositionHistory(entries: ReadingPositionEntry[]): ReadingPositionEntry[] {
+  // A pinned place takes one of the places the card holds and is never the one
+  // the cap pushes out, so it leaves room for one fewer of the others.
+  const budget = MAX_POSITION_HISTORY - (entries.some((entry) => entry.pinned) ? 1 : 0);
   let keptUnpinned = 0;
   return entries.filter((entry) => {
     if (entry.pinned) {
-      // A pinned place never leaves the list, whatever the cap says.
       return true;
     }
     keptUnpinned += 1;
-    return keptUnpinned <= MAX_POSITION_HISTORY;
+    return keptUnpinned <= budget;
   });
 }
 

@@ -71,7 +71,8 @@ test('returning to an older place brings it back to the front', () => {
   assert.equal(revisited[0].ayahNumber, 5);
 });
 
-test('the cap drops the oldest unpinned place', () => {
+test('the card holds four places in all', () => {
+  assert.equal(MAX_POSITION_HISTORY, 4);
   let list = [];
   for (let surah = 1; surah <= MAX_POSITION_HISTORY + 2; surah += 1) {
     list = recordReadingPosition(list, { surahNumber: surah, ayahNumber: 1, pageNumber: 1 });
@@ -84,17 +85,48 @@ test('the cap drops the oldest unpinned place', () => {
   );
 });
 
-test('a pinned place survives the cap and stays on top of the count', () => {
+test('a pinned place is one of the four and is never dropped', () => {
   let list = [entry(1, 1, 1, true)];
   for (let surah = 2; surah <= MAX_POSITION_HISTORY + 6; surah += 1) {
     list = recordReadingPosition(list, { surahNumber: surah, ayahNumber: 1, pageNumber: 1 });
   }
-  const unpinned = list.filter((item) => !item.pinned);
-  assert.equal(unpinned.length, MAX_POSITION_HISTORY);
-  assert.equal(list.length, MAX_POSITION_HISTORY + 1);
   const pinned = list.filter((item) => item.pinned);
+  const unpinned = list.filter((item) => !item.pinned);
   assert.equal(pinned.length, 1);
   assert.equal(pinned[0].surahNumber, 1);
+  assert.equal(unpinned.length, MAX_POSITION_HISTORY - 1);
+  assert.equal(list.length, MAX_POSITION_HISTORY);
+});
+
+test('pinning a listed place leaves room for one fewer of the others', () => {
+  let list = [];
+  for (let surah = 1; surah <= MAX_POSITION_HISTORY; surah += 1) {
+    list = recordReadingPosition(list, { surahNumber: surah, ayahNumber: 1, pageNumber: 1 });
+  }
+  const pinned = togglePinnedPosition(list, 3);
+  assert.equal(pinned.length, MAX_POSITION_HISTORY);
+
+  const withNew = recordReadingPosition(pinned, { surahNumber: 9, ayahNumber: 1, pageNumber: 1 });
+  assert.equal(withNew.length, MAX_POSITION_HISTORY);
+  assert.equal(withNew.find((item) => item.pinned)?.surahNumber, 3);
+  assert.equal(
+    withNew.some((item) => item.surahNumber === 1),
+    false,
+  );
+});
+
+test('a stored history longer than four reads back as four, pin kept', () => {
+  const stored = history([
+    entry(6, 1, 6),
+    entry(5, 1, 5),
+    entry(4, 1, 4),
+    entry(3, 1, 3),
+    entry(2, 1, 2),
+    entry(1, 1, 1, true),
+  ]);
+  const parsed = parsePositionHistory(stored);
+  assert.equal(parsed.length, MAX_POSITION_HISTORY);
+  assert.equal(parsed.find((item) => item.pinned)?.surahNumber, 1);
 });
 
 test('pinning a second place releases the first', () => {
