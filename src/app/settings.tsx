@@ -466,6 +466,9 @@ export default function SettingsScreen() {
           {'تلاوة رواية شعبة عن عاصم للقارئ صابر عبد الحكم من موقع way2quran.com، وتوقيتات آياتها من Qur\'anic Universal Audio الصادر عن QUD Technologies (https://qud.dev)، مستخدمة داخل التطبيق بموجب ترخيص QUA Dataset License 1.0، ولا تُعرض للتحميل. Credit: QUD Technologies - Qur\'anic Universal Audio (https://qud.dev).'}
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
+          {'تلاوة «المصحف المجود» للقارئ ماهر المعيقلي وتوقيتات آياتها من موقع mp3quran.net (https://mp3quran.net).'}
+        </Text>
+        <Text style={[styles.version, { color: colors.textSecondary }]}>
           صور القرّاء من ويكيميديا كومنز بعد قصّها مربعة: أحمد العجمي (أحمد زين، CC BY-SA 3.0)، سعد الغامدي (هيثم الدخين، CC BY-SA 4.0)، صلاح البدير (Salah Al Budair، CC BY-SA 4.0)، أحمد نعينع (NeinaaQari، CC BY-SA 4.0)، عبدالمحسن القاسم (شيخ شريف، CC BY 4.0)، وصورة صابر عبد الحكم من صفحة القارئ على way2quran.com.
         </Text>
       </ScrollView>

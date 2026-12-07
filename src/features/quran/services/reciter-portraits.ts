@@ -277,6 +277,8 @@ const portraits: Record<number, ReciterPortrait> = {
 const reciterPortraitAliases: Record<number, number> = {
   [-92]: 97,
   [-102]: 102,
+  // «المصحف المجود» of ماهر المعيقلي: the same reciter as 102, so his photo.
+  [-100133]: 102,
   [-178]: 178,
   [-217]: 217,
   [-253]: 253,
