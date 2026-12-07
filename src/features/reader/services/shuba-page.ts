@@ -426,7 +426,10 @@ body { position: relative; touch-action: manipulation; background: ${isDark ? '#
       }
       size += 0.25;
     }
-    var chosen = best.size;
+    // The reader's page area is not always as tall as it is wide: on a short
+    // phone the lines must stay inside their row, so the size is capped by the
+    // row height as well as by the column width.
+    var chosen = Math.min(best.size, rowHeight / 1.12);
     linesElement.style.setProperty('--quran-rendered-font-size', chosen.toFixed(2) + 'px');
     var finalPlan = best.plan;
     draw(finalPlan);
