@@ -38,7 +38,6 @@ import {
   type ThemePreference,
 } from '@/features/reader/state/reader-preferences-store';
 import {
-  DEFAULT_SHUBAH_RECITER_ID,
   isRewayah,
   isShubahReciter,
 } from '@/features/quran/services/content-provider';
@@ -200,13 +199,10 @@ function AppLayout() {
         // non-zero integer, since full-surah reciters use negative ids.
         const reciterId =
           Number.isInteger(parsedReciter) && parsedReciter !== 0 ? parsedReciter : DEFAULT_RECITER_ID;
-        // A reciter from the other riwaya has no recording in this one, so the
-        // reader opens on the first reciter of the riwaya that was saved. The
-        // saved riwaya itself is never changed here.
-        const reconciledReciterId =
-          rewayah === 'shubah'
-            ? (isShubahReciter(reciterId) ? reciterId : DEFAULT_SHUBAH_RECITER_ID)
-            : (isShubahReciter(reciterId) ? DEFAULT_RECITER_ID : reciterId);
+        // Shubah offers no reciter list yet, so a saved Shubah id falls back to
+        // the default Hafs reciter; the saved riwaya itself is never changed
+        // here.
+        const reconciledReciterId = isShubahReciter(reciterId) ? DEFAULT_RECITER_ID : reciterId;
         setPreferences(
           savedTheme !== undefined && isThemePreference(savedTheme) ? savedTheme : 'system',
           reconciledReciterId,

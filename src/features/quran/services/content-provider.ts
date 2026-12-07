@@ -137,6 +137,9 @@ export const SHUBAH_RECITERS: readonly ShubahReciter[] = [
 /** The line the reciter lists print under a Shubah name. */
 export const SHUBAH_STYLE = 'رواية شعبة عن عاصم · سورة كاملة';
 
+/** What the reader says where the Shubah reciter list would be. */
+export const SHUBAH_COMING_SOON = 'قريبًا: تسجيلات شعبة عن عاصم بالآية لسه مش متاحة.';
+
 /** The Shubah reciter a reader starts on when they switch to that riwaya. */
 export const DEFAULT_SHUBAH_RECITER_ID = -(SHUBAH_RECITER_ID_OFFSET + 1);
 
@@ -630,13 +633,11 @@ export class QuranComContentProvider implements QuranContentProvider {
   }
 
   async getReciters(riwayah: Rewayah = 'hafs'): Promise<QuranReciter[]> {
-    // The Shubah list is fixed and verified, so it needs no request.
+    // No source publishes a Shubah recording ayah by ayah, and a whole-surah
+    // file is not offered at all, so the riwaya carries no reciter list yet and
+    // the reader shows «قريبًا» where the list would be.
     if (riwayah === 'shubah') {
-      return SHUBAH_RECITERS.map((reciter) => ({
-        id: reciter.id,
-        name: reciter.name,
-        style: SHUBAH_STYLE,
-      }));
+      return [];
     }
     const payload = await this.requestJson('/resources/chapter_reciters?language=ar');
     if (!isRecord(payload) || !Array.isArray(payload.reciters) || payload.reciters.length === 0) {
@@ -699,26 +700,20 @@ export class QuranComContentProvider implements QuranContentProvider {
         throw error;
       }
     }
-    // Only reciters that can play an ayah on its own stay in the list: one
-    // file per ayah, or a whole-surah file with ayah timings that start it at
-    // any ayah. A reciter with neither plays the surah from its beginning and
-    // nothing else, which readers asked not to have.
-    const ayahCapableReciters = mp3QuranReciters.filter(
-      (reciter) =>
-        reciter.id === MAHER_MP3QURAN_RECITER_ID ||
-        MP3QURAN_TIMING_READ_IDS[reciter.id] !== undefined,
+    // Only reciters with one file per ayah stay in the list. Quran.com serves
+    // that set for its own reciters, and Maher's everyayah recordings are one
+    // file per ayah as well. A whole-surah file plays the surah from its
+    // beginning, even when ayah timings let it start anywhere, and readers
+    // asked not to have those at all.
+    const ayahFileReciters = mp3QuranReciters.filter(
+      (reciter) => reciter.id === MAHER_MP3QURAN_RECITER_ID,
     );
     return [
       ...playableReciters,
-      ...ayahCapableReciters.map((reciter) => ({
+      ...ayahFileReciters.map((reciter) => ({
         id: -reciter.id,
         name: reciter.name,
-        style: 'تلاوة السورة كاملة',
-      })),
-      ...TIMED_RECITERS.map((reciter) => ({
-        id: -(TIMED_RECITER_ID_OFFSET + reciter.timingId),
-        name: reciter.name,
-        style: 'تلاوة السورة كاملة',
+        style: 'تلاوة بالآية',
       })),
     ];
   }

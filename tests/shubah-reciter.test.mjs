@@ -3,8 +3,8 @@ import test from 'node:test';
 
 import {
   DEFAULT_SHUBAH_RECITER_ID,
+  SHUBAH_COMING_SOON,
   SHUBAH_RECITERS,
-  SHUBAH_STYLE,
   QuranComContentProvider,
   getShubahReciter,
   hasAyahTimings,
@@ -70,20 +70,10 @@ test('the riwaya values the setting stores are the two the app knows', () => {
   assert.equal(isRewayah(''), false);
 });
 
-test('the Shubah list is served without a request, mp3quran folders first', async () => {
+test('the Shubah riwaya offers no reciter until an ayah-level recording exists', async () => {
   const reciters = await provider.getReciters('shubah');
-  assert.equal(reciters.length, SHUBAH_RECITERS.length);
-  assert.deepEqual(
-    reciters.map((reciter) => reciter.id),
-    SHUBAH_RECITERS.map((reciter) => reciter.id),
-  );
-  assert.deepEqual(
-    reciters.map((reciter) => reciter.name),
-    SHUBAH_RECITERS.map((reciter) => reciter.name),
-  );
-  for (const reciter of reciters) {
-    assert.equal(reciter.style, SHUBAH_STYLE);
-  }
+  assert.deepEqual(reciters, []);
+  assert.match(SHUBAH_COMING_SOON, /قريبًا/);
 });
 
 test('every Shubah surah is one file inside the reciter folder', async () => {

@@ -20,6 +20,7 @@ import { Spacing } from '@/constants/theme';
 import { ReciterAvatar } from '@/features/quran/components/reciter-avatar';
 import {
   REWAYAH_OPTIONS,
+  SHUBAH_COMING_SOON,
   type QuranReciter,
   type RecitationTrack,
   type Rewayah,
@@ -894,8 +895,22 @@ export function RecitationScopeDialog({
             )}
             <View style={styles.sectionLabelRow}>
               <View style={[styles.sectionBullet, { backgroundColor: colors.accent }]} />
-              <Text style={[styles.sectionLabel, { color: colors.text }]}>اختر القارئ</Text>
+              <Text style={[styles.sectionLabel, { color: colors.text }]}>
+                {rewayah === 'shubah' ? 'القرّاء' : 'اختر القارئ'}
+              </Text>
             </View>
+            {rewayah === 'shubah' ? (
+              <View
+                style={[
+                  styles.comingSoonCard,
+                  { backgroundColor: colors.backgroundSelected, borderColor: colors.border },
+                ]}>
+                <Ionicons name="time-outline" size={18} color={colors.primary} />
+                <Text style={[styles.comingSoonText, { color: colors.text }]}>
+                  {SHUBAH_COMING_SOON}
+                </Text>
+              </View>
+            ) : (
             <ScrollView
               ref={chipScroll.scrollRef}
               onLayout={chipScroll.onScrollViewLayout}
@@ -948,6 +963,7 @@ export function RecitationScopeDialog({
                 })
               )}
             </ScrollView>
+            )}
               </>
             )}
 
@@ -1360,6 +1376,21 @@ function toArabicDigits(value: number): string {
 }
 
 const styles = StyleSheet.create({
+  comingSoonCard: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    marginBottom: 10,
+  },
+  comingSoonText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 20,
+  },
   riwayaRow: {
     flexDirection: 'row-reverse',
     gap: 8,

@@ -843,6 +843,18 @@ test('lists featured mp3quran reciters from the v3 CDN list and refuses surahs t
             }],
           },
           {
+            id: 102,
+            name: 'ماهر المعيقلي',
+            moshaf: [{
+              id: 102,
+              moshaf_type: 11,
+              name: 'حفص عن عاصم - مرتل',
+              server: 'https://cdn.mp3quran.net/audio/maher-al-muaiqly/r1/',
+              surah_total: 114,
+              surah_list: '1,2,3',
+            }],
+          },
+          {
             id: 5,
             name: 'قارئ غير مختار',
             moshaf: [{
@@ -869,13 +881,15 @@ test('lists featured mp3quran reciters from the v3 CDN list and refuses surahs t
 
   const provider = new QuranComContentProvider();
   const reciters = await provider.getReciters();
-  // A featured reciter whose surah files carry ayah timings can start at any
-  // ayah, so it is listed.
-  assert.ok(reciters.some((reciter) => reciter.id === -217 && reciter.name === 'بندر بليلة'));
-  // A featured reciter with neither per-ayah files nor timings plays the surah
-  // from its beginning only, so the list leaves it out.
+  // Maher's recordings are one file per ayah, so he stays in the list.
+  assert.ok(reciters.some((reciter) => reciter.id === -102 && reciter.name === 'ماهر المعيقلي'));
+  // A reciter whose recording is one whole-surah file is left out, with or
+  // without ayah timings: those play the surah from its beginning only.
+  assert.ok(!reciters.some((reciter) => reciter.id === -217));
   assert.ok(!reciters.some((reciter) => reciter.id === -253));
   assert.ok(!reciters.some((reciter) => reciter.id === -5));
+  // No whole-surah timing entry is listed either.
+  assert.ok(!reciters.some((reciter) => reciter.id <= -100000));
 
   // The Hafs murtal moshaf (type 11) wins over the Warsh one listed first.
   const tracks = await provider.getChapterRecitation(-253, 2);
