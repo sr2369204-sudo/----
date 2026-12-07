@@ -1186,7 +1186,7 @@ body.shuba-diff-on .word[data-hafs].shuba-diff-active {
 #shuba-diff-pop {
   position: fixed;
   z-index: 70;
-  width: 228px;
+  width: 216px;
   padding: 10px 12px 12px;
   border-radius: 14px;
   border: 1px solid rgba(41, 98, 158, 0.45);
@@ -1239,9 +1239,9 @@ body.shuba-diff-on .word[data-hafs].shuba-diff-active {
   min-width: 0;
   color: ${isDark ? '#f2ead8' : '#12211c'};
 }
-/* The listen button sits beside the شعبة tag, so the reader hears exactly the
-   word printed next to it. It carries no data-kind: a press on it is a sound,
-   never a selection. */
+/* The listen button closes the شعبة line, at its far edge: the word reads
+   undisturbed beside its tag, and the button is a fixed last thing on the row.
+   It carries no data-kind: a press on it is a sound, never a selection. */
 #shuba-diff-pop .shuba-diff-listen {
   flex: 0 0 auto;
   display: inline-flex;
@@ -1975,9 +1975,9 @@ function showShubaDiffPop(element) {
       '<div class="shuba-diff-title">\u0627\u0644\u0627\u062e\u062a\u0644\u0627\u0641 \u0645\u0639 \u0631\u0648\u0627\u064a\u0629 \u0634\u0639\u0628\u0629</div>' +
       '<div class="shuba-diff-kind" data-kind="kind"></div>' +
       '<div class="shuba-diff-row"><span class="shuba-diff-tag">\u062d\u0641\u0635</span><span class="shuba-diff-text" data-reading="hafs"></span></div>' +
-      '<div class="shuba-diff-row"><span class="shuba-diff-tag shuba">\u0634\u0639\u0628\u0629</span><button type="button" class="shuba-diff-listen" data-state="idle">' +
+      '<div class="shuba-diff-row"><span class="shuba-diff-tag shuba">\u0634\u0639\u0628\u0629</span><span class="shuba-diff-text" data-reading="shuba"></span><button type="button" class="shuba-diff-listen" data-state="idle">' +
       SHUBA_LISTEN_ICONS.idle +
-      '</button><span class="shuba-diff-text" data-reading="shuba"></span></div>';
+      '</button></div>';
     document.body.appendChild(pop);
   }
   if (shubaDiffTapped) shubaDiffTapped.classList.remove("shuba-diff-active");
