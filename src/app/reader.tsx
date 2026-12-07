@@ -63,9 +63,14 @@ import {
   type Rewayah,
 } from '@/features/quran/services/content-provider';
 import {
+  downloadRecitationTrack,
   loadFullSurahAyahTimings,
   resolveOfflineTracks,
 } from '@/features/reader/services/recitation-offline';
+import {
+  downloadPercent,
+  isStoredTrackUri,
+} from '@/features/reader/services/recitation-download-progress';
 import { getOfflineWordUri } from '@/features/reader/services/word-audio-offline';
 import { LocalQuranCache } from '@/features/quran/services/local-quran-cache';
 import type { MushafPage, QuranSurahDirectory } from '@/features/quran/types';
@@ -253,6 +258,13 @@ export default function ReaderScreen() {
   const [scopeDialogOpen, setScopeDialogOpen] = useState(false);
   const [scopeIntent, setScopeIntent] = useState<'play' | 'tasmi3'>('play');
   const [recitationBusy, setRecitationBusy] = useState(false);
+  // How far the recording the player is about to start has been fetched: null
+  // until a fetch begins, then the percentage the ring around the reciter photo
+  // fills to. `preparing` covers the moment before the first byte arrives.
+  const [recitationLoad, setRecitationLoad] = useState<{
+    preparing: boolean;
+    percent: number | null;
+  } | null>(null);
   const [recitationError, setRecitationError] = useState<string | null>(null);
   const [tasmi3Session, setTasmi3Session] = useState<RecitationScope | null>(null);
   const [tasmi3Revealed, setTasmi3Revealed] = useState(false);
@@ -1543,13 +1555,45 @@ export default function ReaderScreen() {
   );
 
   const runRecitation = useCallback(async (scope: RecitationScope) => {
-    audioRequest.current += 1;
+    const requestId = (audioRequest.current += 1);
     player.pause();
     // The queue builder knows which scopes a reciter can play: a whole-surah
     // recording with ayah timings plays any range inside it, from its first
     // ayah to its last.
     const queue = await buildRecitationQueue(reciterId, scope, { pageVerseKeys });
     queue.tracks = resolveOfflineTracks(reciterId, queue.tracks);
+    // The recording the player opens on is fetched before it plays when it is
+    // not on the device yet, so the ring around the reciter photo fills with a
+    // real percentage instead of the player sitting on an open-ended wait. The
+    // file it leaves behind is the one the offline download keeps, so that ayah
+    // stays on the device afterwards.
+    const firstTrack = queue.tracks[0];
+    if (firstTrack && firstTrack.ayahNumber > 0 && !isStoredTrackUri(firstTrack.url)) {
+      setRecitationLoad({ preparing: true, percent: null });
+      let reportedPercent: number | null = null;
+      try {
+        const stored = await downloadRecitationTrack(reciterId, firstTrack, {
+          onProgress: (progress) => {
+            const percent = downloadPercent(progress);
+            if (percent === reportedPercent) {
+              return;
+            }
+            reportedPercent = percent;
+            setRecitationLoad({ preparing: percent === null, percent });
+          },
+        });
+        firstTrack.url = stored.uri;
+      } catch {
+        // The stream is still worth trying: it is what the player did before,
+        // and it reports a real error if the connection is gone too.
+      } finally {
+        setRecitationLoad(null);
+      }
+      if (requestId !== audioRequest.current) {
+        // Another recitation was started while this one was downloading.
+        return;
+      }
+    }
     loadRecitationQueue(queue, null);
   }, [loadRecitationQueue, pageVerseKeys, player, reciterId]);
 
@@ -2615,6 +2659,7 @@ export default function ReaderScreen() {
           reciters={reciters}
           reciterId={reciterId}
           onSelectReciter={selectReciter}
+          load={recitationLoad}
           hidden={playerHidden}
         />
       )}

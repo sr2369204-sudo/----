@@ -23,8 +23,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import { Spacing } from '@/constants/theme';
-import { ReciterAvatar } from '@/features/quran/components/reciter-avatar';
-import { quranContentProvider, reciterForRewayah } from '@/features/quran/services/content-provider';
+import { ReciterPickerDialog } from '@/features/reader/components/RecitationPlayer';
+import { RewayahPickerDialog } from '@/features/settings/components/recitation-download-dialogs';
+import {
+  quranContentProvider,
+  reciterForRewayah,
+  type Rewayah,
+} from '@/features/quran/services/content-provider';
 import type { QuranSurahSummary } from '@/features/quran/types';
 import { LocalQuranCache } from '@/features/quran/services/local-quran-cache';
 import { normalizeSurahSearch } from '@/features/quran/services/surah-search';
@@ -59,28 +64,16 @@ const themeOptions: { value: ThemePreference; label: string }[] = [
   { value: 'night', label: 'ليلي' },
 ];
 
+/**
+ * The reader-tools card is hidden on his request (7 Dec 2026). The controls and
+ * the values they write stay in the code; only the card is off the screen.
+ */
+const DISPLAY_PREFERENCES_VISIBLE = false;
+
 /** Shipped defaults for the reader tools and verse marks. */
 const DISPLAY_DEFAULT_TOOLBAR_SIZE = 44;
 const DISPLAY_DEFAULT_MARKER_SCALE = 1.1;
 
-const ArabicReciterNames: Record<number, string> = {
-  1: 'عبد الباسط عبد الصمد — مجوّد',
-  2: 'عبد الباسط عبد الصمد',
-  3: 'عبد الرحمن السديس',
-  4: 'أبو بكر الشاطري',
-  5: 'هاني الرفاعي',
-  6: 'محمود خليل الحصري',
-  7: 'مشاري راشد العفاسي',
-  9: 'محمد صديق المنشاوي',
-  10: 'سعود الشريم',
-  12: 'محمود خليل الحصري',
-  97: 'ياسر الدوسري',
-  161: 'خليفة الطنيجي',
-  168: 'محمد صديق المنشاوي — أطفال',
-  173: 'مشاري راشد العفاسي — بث مباشر',
-  92: 'ياسر الدوسري',
-  102: 'ماهر المعيقلي',
-};
 
 export default function SettingsScreen() {
   const colors = useTheme();
@@ -103,15 +96,24 @@ export default function SettingsScreen() {
   const [surahStates, setSurahStates] = useState<Record<number, SurahDownloadState>>({});
   const recitationCancelRef = useRef(false);
   const [recitationRevision, setRecitationRevision] = useState(0);
+  // The download asks for its own riwaya and sheikh instead of reading the
+  // favourite reciter list, which no longer exists. Until he picks one, the
+  // download is for the voice the reader is on.
+  const [downloadStep, setDownloadStep] = useState<'closed' | 'rewayah' | 'sheikh'>('closed');
+  const [downloadRewayah, setDownloadRewayah] = useState<Rewayah>(rewayah);
+  const [downloadReciterChoice, setDownloadReciterChoice] = useState<number | null>(null);
+  const downloadReciterId = downloadReciterChoice ?? reciterId;
   // The folder is listed again only when the reciter or the stored files change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const recitationBytes = useMemo(() => getRecitationStoredBytes(reciterId), [reciterId, recitationRevision]);
+  const recitationBytes = useMemo(() => getRecitationStoredBytes(downloadReciterId), [downloadReciterId, recitationRevision]);
 
   const quranCache = useMemo(() => new LocalQuranCache(database), [database]);
-  const recitersQuery = useQuery({
-    queryKey: ['quran', 'reciters', rewayah],
-    queryFn: () => quranContentProvider.getReciters(rewayah),
+  // The sheikh list of the riwaya chosen in the download box.
+  const downloadRecitersQuery = useQuery({
+    queryKey: ['quran', 'reciters', downloadRewayah],
+    queryFn: () => quranContentProvider.getReciters(downloadRewayah),
     staleTime: 24 * 60 * 60 * 1000,
+    enabled: downloadStep === 'sheikh',
   });
   const directoryQuery = useQuery({
     queryKey: ['quran', 'offline-directory'],
@@ -193,7 +195,7 @@ export default function SettingsScreen() {
     setPreferenceError(null);
     setSurahStates({});
     try {
-      await downloadRecitationSurahs(reciterId, surahNumbers, {
+      await downloadRecitationSurahs(downloadReciterId, surahNumbers, {
         onProgress: setRecitationProgress,
         onSurahProgress: setSurahStates,
         shouldCancel: () => recitationCancelRef.current,
@@ -205,7 +207,7 @@ export default function SettingsScreen() {
     } finally {
       if (directoryQuery.data?.surahs) {
         setRecitationStatuses(
-          await getRecitationSurahStatuses(reciterId, directoryQuery.data.surahs),
+          await getRecitationSurahStatuses(downloadReciterId, directoryQuery.data.surahs),
         );
       }
       setRecitationRevision((value) => value + 1);
@@ -217,10 +219,10 @@ export default function SettingsScreen() {
   function removeRecitations(): void {
     confirmDelete(
       'حذف التلاوات المحمّلة؟',
-      'ستُحذف تلاوات القارئ الحالي من جهازك لتوفير المساحة، ويمكنك تحميلها مرة أخرى.',
+      'ستُحذف تلاوات الشيخ المختار من جهازك لتوفير المساحة، ويمكنك تحميلها مرة أخرى.',
       () => {
         try {
-          deleteRecitations(reciterId);
+          deleteRecitations(downloadReciterId);
           setRecitationStatuses({});
           setRecitationRevision((value) => value + 1);
         } catch (error) {
@@ -230,14 +232,35 @@ export default function SettingsScreen() {
     );
   }
 
+  /** Opens the download flow: the riwaya, then the sheikh, then the surahs. */
+  function openDownloadFlow(): void {
+    setDownloadRewayah(rewayah);
+    setDownloadReciterChoice(null);
+    setDownloadStep('rewayah');
+  }
+
+  function chooseDownloadRewayah(nextRewayah: Rewayah): void {
+    setDownloadRewayah(nextRewayah);
+    // The riwaya owns its reciters, so the stored id of the other one is not
+    // offered here; it opens on the reciter that riwaya plays by default.
+    setDownloadReciterChoice(reciterForRewayah(nextRewayah, downloadReciterId));
+    setDownloadStep('sheikh');
+  }
+
+  function chooseDownloadReciter(nextReciterId: number): void {
+    setDownloadReciterChoice(nextReciterId);
+    setDownloadStep('closed');
+    setRecitationPickerOpen(true);
+  }
+
   const refreshRecitationStatuses = useCallback(async (): Promise<void> => {
     if (!directoryQuery.data?.surahs) {
       return;
     }
     setRecitationStatuses(
-      await getRecitationSurahStatuses(reciterId, directoryQuery.data.surahs),
+      await getRecitationSurahStatuses(downloadReciterId, directoryQuery.data.surahs),
     );
-  }, [directoryQuery.data, reciterId]);
+  }, [directoryQuery.data, downloadReciterId]);
 
   return (
     <SafeAreaView style={StyleSheet.flatten([styles.safeArea, { backgroundColor: colors.background }])}>
@@ -286,7 +309,10 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        {/* The reader keeps its shipped display values: the card is hidden on
+            his request (7 Dec 2026) and the code behind it is left in place. */}
+        {DISPLAY_PREFERENCES_VISIBLE && (
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.text }]}>عرض المصحف</Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>عدّل حجم أدوات التحديد وشكلها. التغيير يظهر عند الرجوع للمصحف.</Text>
           <DisplaySizeControl
@@ -343,6 +369,8 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
+        )}
+
         <OfflineMushafCard />
 
         <WordAudioCard />
@@ -355,21 +383,21 @@ export default function SettingsScreen() {
             <View style={styles.sectionHeading}>
               <Text style={[styles.cardTitle, { color: colors.text }]}>تلاوات بلا إنترنت</Text>
               <Text style={[styles.body, { color: colors.textSecondary }]}>
-                حمّل تلاوات السور للقارئ الحالي واستمع إليها دون اتصال.
+                اختر الرواية والشيخ، ثم السور التي تريد سماعها دون اتصال.
               </Text>
             </View>
           </View>
           <Pressable
             accessibilityRole="button"
-            onPress={() => setRecitationPickerOpen(true)}
+            onPress={openDownloadFlow}
             style={[styles.wideButton, { backgroundColor: colors.primary, borderColor: colors.primary }]}>
             <Ionicons name="download-outline" size={18} color={colors.background} />
-            <Text style={[styles.primaryButtonText, { color: colors.background }]}>اختيار السور للتلاوة</Text>
+            <Text style={[styles.primaryButtonText, { color: colors.background }]}>تحميل التلاوات</Text>
           </Pressable>
           {recitationBytes > 0 && (
             <>
               <Text style={[styles.body, { color: colors.textSecondary }]}>
-                {`المحمّل للقارئ الحالي: ${formatMegabytes(recitationBytes)} ميجابايت.`}
+                {`المحمّل للشيخ المختار: ${formatMegabytes(recitationBytes)} ميجابايت.`}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -382,69 +410,12 @@ export default function SettingsScreen() {
           )}
         </View>
 
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <Text style={[styles.cardTitle, { color: colors.text }]}>القارئ المفضّل</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>
-            {'تظهر هنا أسماء القرّاء الذين تتوفر لهم تسجيلات آيات من المصدر. تسجيل الكلمة متاح من المقاطع التي يوفرها المصدر.'}
-          </Text>
-          {recitersQuery.isPending ? (
-            <Text style={[styles.body, { color: colors.textSecondary }]}>جارٍ تحميل القرّاء…</Text>
-          ) : recitersQuery.error ? (
-            <Pressable accessibilityRole="button" onPress={() => void recitersQuery.refetch()}>
-              <Text style={[styles.error, { color: colors.primary }]}>
-                تعذر تحميل قائمة القرّاء. اضغط لإعادة المحاولة.
-              </Text>
-            </Pressable>
-          ) : (
-            <View style={styles.reciterList}>
-              {recitersQuery.data?.map((reciter) => {
-                const selected = reciterId === reciter.id;
-                return (
-                  <View key={reciter.id} style={styles.reciterOptionGroup}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      disabled={saving}
-                      onPress={() => void savePreference('reciterId', String(reciter.id))}
-                      style={[
-                        styles.reciterOption,
-                        {
-                          backgroundColor: selected ? colors.backgroundSelected : colors.background,
-                          borderColor: selected ? colors.primary : colors.border,
-                        },
-                      ]}>
-                      <ReciterAvatar
-                        reciterId={reciter.id}
-                        name={ArabicReciterNames[Math.abs(reciter.id)] ?? reciter.name}
-                        size={44}
-                        backgroundColor={colors.backgroundSelected}
-                        iconColor={colors.textSecondary}
-                      />
-                      <View style={styles.reciterInfo}>
-                        <Text style={[styles.reciterName, { color: colors.text }]}>
-                          {ArabicReciterNames[Math.abs(reciter.id)] ?? reciter.name}
-                        </Text>
-                        <Text style={[styles.reciterStyle, { color: colors.textSecondary }]}>
-                          {reciter.style}
-                        </Text>
-                      </View>
-                      <Text style={[styles.radio, { color: colors.primary }]}>
-                        {selected ? '●' : '○'}
-                      </Text>
-                    </Pressable>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-        </View>
-
         <DeveloperCard />
         <BackupCard />
 
-        {(savedError || !recitersQuery.data?.some((reciter) => reciter.id === reciterId)) && (
+        {savedError && (
           <Text accessibilityRole="alert" style={styles.error}>
-            {savedError ?? 'القارئ المحفوظ غير موجود في قائمة المصدر. اختر قارئًا آخر.'}
+            {savedError}
           </Text>
         )}
         {appVersion && (
@@ -472,6 +443,27 @@ export default function SettingsScreen() {
           صور القرّاء من ويكيميديا كومنز بعد قصّها مربعة: أحمد العجمي (أحمد زين، CC BY-SA 3.0)، سعد الغامدي (هيثم الدخين، CC BY-SA 4.0)، صلاح البدير (Salah Al Budair، CC BY-SA 4.0)، أحمد نعينع (NeinaaQari، CC BY-SA 4.0)، عبدالمحسن القاسم (شيخ شريف، CC BY 4.0)، وصورة صابر عبد الحكم من صفحة القارئ على way2quran.com.
         </Text>
       </ScrollView>
+
+      <RewayahPickerDialog
+        visible={downloadStep === 'rewayah'}
+        onSelect={chooseDownloadRewayah}
+        onClose={() => setDownloadStep('closed')}
+      />
+
+      <ReciterPickerDialog
+        visible={downloadStep === 'sheikh'}
+        colors={colors}
+        reciters={downloadRecitersQuery.data ?? []}
+        reciterId={downloadReciterId}
+        title="اختر الشيخ"
+        subtitle={
+          downloadRecitersQuery.isPending
+            ? 'جارٍ تحميل أسماء الشيوخ…'
+            : `${downloadRewayah === 'shubah' ? 'رواية شعبة' : 'رواية حفص'} · ${downloadRecitersQuery.data?.length ?? 0} شيخًا`
+        }
+        onSelect={chooseDownloadReciter}
+        onClose={() => setDownloadStep('closed')}
+      />
 
       <SurahDownloadPicker
         visible={recitationPickerOpen}
