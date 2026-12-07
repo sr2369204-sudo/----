@@ -194,6 +194,7 @@ export default function ReaderScreen() {
   const recitationPlaylist = useAudioPlaylist({ loop: 'none', updateInterval: 150 });
   const recitationStatus = useAudioPlaylistStatus(recitationPlaylist);
   const reciterId = useReaderPreferencesStore((state) => state.reciterId);
+  const rewayah = useReaderPreferencesStore((state) => state.rewayah);
   const selection = useReaderSelectionStore((state) => state.selection);
   const selectWord = useReaderSelectionStore((state) => state.selectWord);
   const selectAyah = useReaderSelectionStore((state) => state.selectAyah);
@@ -678,8 +679,8 @@ export default function ReaderScreen() {
   const [khatmaUndo, setKhatmaUndo] = useState<{ id: number; khatmaId: string; page: number } | null>(null);
 
   const recitersQuery = useQuery({
-    queryKey: ['quran', 'reciters'],
-    queryFn: () => quranContentProvider.getReciters(),
+    queryKey: ['quran', 'reciters', rewayah],
+    queryFn: () => quranContentProvider.getReciters(rewayah),
     staleTime: 24 * 60 * 60 * 1000,
   });
 

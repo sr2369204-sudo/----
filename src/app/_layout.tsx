@@ -33,9 +33,15 @@ import { prefetchQuranLabModel } from '@/features/quranlab/services/quranlab-nat
 import { useOfflineDownloadStore } from '@/features/reader/state/offline-download-store';
 import {
   DEFAULT_RECITER_ID,
+  DEFAULT_REWAYAH,
   useReaderPreferencesStore,
   type ThemePreference,
 } from '@/features/reader/state/reader-preferences-store';
+import {
+  DEFAULT_SHUBAH_RECITER_ID,
+  isRewayah,
+  isShubahReciter,
+} from '@/features/quran/services/content-provider';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 // Every screen is laid out by hand (right-to-left rows, fixed arrows), so the
@@ -175,7 +181,7 @@ function AppLayout() {
     let active = true;
     database
       .getAllAsync<{ key: string; value: string }>(
-        "SELECT key, value FROM app_settings WHERE key IN ('theme', 'reciterId')",
+        "SELECT key, value FROM app_settings WHERE key IN ('theme', 'reciterId', 'recitation.riwaya')",
       )
       .then((rows) => {
         if (!active) {
@@ -186,12 +192,25 @@ function AppLayout() {
         const savedReciterValue = settings.get('reciterId');
         const parsedReciter =
           savedReciterValue === undefined ? DEFAULT_RECITER_ID : Number(savedReciterValue);
+        const savedRewayah = settings.get('recitation.riwaya');
+        const rewayah =
+          savedRewayah !== undefined && isRewayah(savedRewayah) ? savedRewayah : DEFAULT_REWAYAH;
         // Each setting falls back on its own so one stale value can never
         // discard the other; a saved reciter id is valid as long as it is a
         // non-zero integer, since full-surah reciters use negative ids.
+        const reciterId =
+          Number.isInteger(parsedReciter) && parsedReciter !== 0 ? parsedReciter : DEFAULT_RECITER_ID;
+        // A reciter from the other riwaya has no recording in this one, so the
+        // reader opens on the first reciter of the riwaya that was saved. The
+        // saved riwaya itself is never changed here.
+        const reconciledReciterId =
+          rewayah === 'shubah'
+            ? (isShubahReciter(reciterId) ? reciterId : DEFAULT_SHUBAH_RECITER_ID)
+            : (isShubahReciter(reciterId) ? DEFAULT_RECITER_ID : reciterId);
         setPreferences(
           savedTheme !== undefined && isThemePreference(savedTheme) ? savedTheme : 'system',
-          Number.isInteger(parsedReciter) && parsedReciter !== 0 ? parsedReciter : DEFAULT_RECITER_ID,
+          reconciledReciterId,
+          rewayah,
         );
         setPreferenceError(null);
       })

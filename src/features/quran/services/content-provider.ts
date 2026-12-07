@@ -51,6 +51,103 @@ export const TIMED_RECITERS: TimedReciter[] = [
   },
 ];
 
+/**
+ * Riwayat the reciter list can be shown for. Hafs is the reading the printed
+ * Mushaf in the app carries, and keeps the reciter list it has always had;
+ * Shubah has a separate list of its own.
+ */
+export type Rewayah = 'hafs' | 'shubah';
+
+export const REWAYAH_OPTIONS: { value: Rewayah; label: string }[] = [
+  { value: 'hafs', label: 'حفص' },
+  { value: 'shubah', label: 'شعبة' },
+];
+
+export function isRewayah(value: string): value is Rewayah {
+  return value === 'hafs' || value === 'shubah';
+}
+
+/** Shubah reciter ids get their own offset, clear of the two ranges above. */
+const SHUBAH_RECITER_ID_OFFSET = 200000;
+
+/**
+ * Where the ayah timings of one Shubah recording live, when a source publishes
+ * timings measured on that exact file. No source has them today, so every
+ * reciter below carries `null`; `getFullSurahAyahTimings` reads this field, so
+ * filling it in is all a future timing source needs.
+ */
+export type ShubahTimingSource = { kind: 'mp3quran'; readId: number } | null;
+
+export type ShubahReciter = {
+  id: number;
+  name: string;
+  /** Folder holding `001.mp3` … `114.mp3` for the whole Mushaf. */
+  server: string;
+  /** `null` while no source has timings for this recording. */
+  timings: ShubahTimingSource;
+};
+
+/**
+ * The reciters offered for شعبة عن عاصم, every one of them with all 114 surahs:
+ * each file was requested on 7 Dec 2026 and answered. The three mp3quran
+ * folders lead because they sit on the CDN the rest of the app streams from;
+ * the archive.org ones follow. A reciter missing a surah is left out rather
+ * than offered half a Mushaf, which is why مفتاح السلطني (77 surahs) and
+ * يوسف نوح أحمد (53 merged files) are not here.
+ */
+export const SHUBAH_RECITERS: readonly ShubahReciter[] = [
+  {
+    id: -(SHUBAH_RECITER_ID_OFFSET + 1),
+    name: 'أحمد ديبان',
+    server: 'https://cdn.mp3quran.net/audio/ahmad-deeban/r2',
+    timings: null,
+  },
+  {
+    id: -(SHUBAH_RECITER_ID_OFFSET + 2),
+    name: 'علي بن عبدالرحمن الحذيفي',
+    server: 'https://cdn.mp3quran.net/audio/ali-hudhaifi/r3',
+    timings: null,
+  },
+  {
+    id: -(SHUBAH_RECITER_ID_OFFSET + 3),
+    name: 'صابر عبدالحكم',
+    server: 'https://cdn.mp3quran.net/audio/saber-abdulhakam/r7',
+    timings: null,
+  },
+  {
+    id: -(SHUBAH_RECITER_ID_OFFSET + 4),
+    name: 'شايع التميمي',
+    server: 'https://archive.org/download/shayaa-altamimy-shuaba',
+    timings: null,
+  },
+  {
+    id: -(SHUBAH_RECITER_ID_OFFSET + 5),
+    name: 'سيد أحمد عبدالستار حسين',
+    server: 'https://archive.org/download/syed-abdul-sattar',
+    timings: null,
+  },
+  {
+    id: -(SHUBAH_RECITER_ID_OFFSET + 6),
+    name: 'عبد الرشيد صوفي',
+    server: 'https://archive.org/download/way2sona_20151222_2053',
+    timings: null,
+  },
+];
+
+/** The line the reciter lists print under a Shubah name. */
+export const SHUBAH_STYLE = 'رواية شعبة عن عاصم';
+
+/** The Shubah reciter a reader starts on when they switch to that riwaya. */
+export const DEFAULT_SHUBAH_RECITER_ID = -(SHUBAH_RECITER_ID_OFFSET + 1);
+
+export function getShubahReciter(reciterId: number): ShubahReciter | undefined {
+  return SHUBAH_RECITERS.find((reciter) => reciter.id === reciterId);
+}
+
+export function isShubahReciter(reciterId: number): boolean {
+  return getShubahReciter(reciterId) !== undefined;
+}
+
 /** Reciters taken from the mp3quran timing list get ids `-(offset + timing id)`. */
 const TIMED_RECITER_ID_OFFSET = 100000;
 
@@ -62,6 +159,12 @@ export function isFullSurahReciter(reciterId: number): boolean {
 export function hasAyahTimings(reciterId: number): boolean {
   if (!isFullSurahReciter(reciterId)) {
     return false;
+  }
+  // A Shubah id also sits past the timed offset, so it is answered here first
+  // instead of being read as a timed reciter.
+  const shubah = getShubahReciter(reciterId);
+  if (shubah) {
+    return shubah.timings !== null;
   }
   const absoluteId = Math.abs(reciterId);
   return (
@@ -90,7 +193,7 @@ export interface QuranContentProvider {
   getPageNumberForJuz(juzNumber: number): Promise<number>;
   getPageNumberForAyah(surahNumber: number, ayahNumber: number): Promise<number>;
   getAyahAudioUrl(reciterId: number, surahNumber: number, ayahNumber: number): Promise<string>;
-  getReciters(): Promise<QuranReciter[]>;
+  getReciters(riwayah?: Rewayah): Promise<QuranReciter[]>;
   getChapterRecitation(reciterId: number, surahNumber: number): Promise<RecitationTrack[]>;
   getChapterWordTimings(
     reciterId: number,
@@ -526,7 +629,15 @@ export class QuranComContentProvider implements QuranContentProvider {
     return new URL(payload.audio_files[0].url, AYAH_AUDIO_BASE_URL).toString();
   }
 
-  async getReciters(): Promise<QuranReciter[]> {
+  async getReciters(riwayah: Rewayah = 'hafs'): Promise<QuranReciter[]> {
+    // The Shubah list is fixed and verified, so it needs no request.
+    if (riwayah === 'shubah') {
+      return SHUBAH_RECITERS.map((reciter) => ({
+        id: reciter.id,
+        name: reciter.name,
+        style: SHUBAH_STYLE,
+      }));
+    }
     const payload = await this.requestJson('/resources/chapter_reciters?language=ar');
     if (!isRecord(payload) || !Array.isArray(payload.reciters) || payload.reciters.length === 0) {
       throw new ContentUnavailableError('invalid-data', 'Reciter list has an invalid shape.');
@@ -604,6 +715,17 @@ export class QuranComContentProvider implements QuranContentProvider {
   }
 
   async getChapterRecitation(reciterId: number, surahNumber: number): Promise<RecitationTrack[]> {
+    const shubah = getShubahReciter(reciterId);
+    if (shubah) {
+      if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
+        throw new RangeError('Surah number must be between 1 and 114.');
+      }
+      return [{
+        surahNumber,
+        ayahNumber: 0,
+        url: `${shubah.server}/${String(surahNumber).padStart(3, '0')}.mp3`,
+      }];
+    }
     if (reciterId < 0 && Math.abs(reciterId) === MAHER_MP3QURAN_RECITER_ID) {
       const surah = await this.getSurahDirectory().then((directory) =>
         directory.surahs.find((candidate) => candidate.surahNumber === surahNumber),
@@ -788,8 +910,10 @@ export class QuranComContentProvider implements QuranContentProvider {
     surahNumber: number,
   ): Promise<AyahTimeSpan[] | null> {
     const absoluteId = Math.abs(reciterId);
-    const readId =
-      absoluteId > TIMED_RECITER_ID_OFFSET
+    const shubah = getShubahReciter(reciterId);
+    const readId = shubah
+      ? shubah.timings?.readId
+      : absoluteId > TIMED_RECITER_ID_OFFSET
         ? absoluteId - TIMED_RECITER_ID_OFFSET
         : MP3QURAN_TIMING_READ_IDS[absoluteId];
     if (!isFullSurahReciter(reciterId) || readId === undefined) {

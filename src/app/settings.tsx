@@ -24,7 +24,13 @@ import { useSQLiteContext } from 'expo-sqlite';
 
 import { Spacing } from '@/constants/theme';
 import { ReciterAvatar } from '@/features/quran/components/reciter-avatar';
-import { quranContentProvider } from '@/features/quran/services/content-provider';
+import {
+  DEFAULT_SHUBAH_RECITER_ID,
+  REWAYAH_OPTIONS,
+  isShubahReciter,
+  quranContentProvider,
+  type Rewayah,
+} from '@/features/quran/services/content-provider';
 import type { QuranSurahSummary } from '@/features/quran/types';
 import { LocalQuranCache } from '@/features/quran/services/local-quran-cache';
 import { normalizeSurahSearch } from '@/features/quran/services/surah-search';
@@ -40,6 +46,7 @@ import { confirmDelete } from '@/components/confirm-delete';
 import { formatMegabytes } from '@/features/settings/utils/format';
 import {
   DEFAULT_READER_TOOLBAR_SHAPE,
+  DEFAULT_RECITER_ID,
   READER_TOOLBAR_SHAPE_OPTIONS,
   isReaderToolbarShape,
   useReaderPreferencesStore,
@@ -91,6 +98,7 @@ export default function SettingsScreen() {
   const database = useSQLiteContext();
   const themePreference = useReaderPreferencesStore((state) => state.themePreference);
   const reciterId = useReaderPreferencesStore((state) => state.reciterId);
+  const rewayah = useReaderPreferencesStore((state) => state.rewayah);
   const savedError = useReaderPreferencesStore((state) => state.error);
   const setPreferences = useReaderPreferencesStore((state) => state.setPreferences);
   const setPreferenceError = useReaderPreferencesStore((state) => state.setError);
@@ -108,8 +116,8 @@ export default function SettingsScreen() {
 
   const quranCache = useMemo(() => new LocalQuranCache(database), [database]);
   const recitersQuery = useQuery({
-    queryKey: ['quran', 'reciters'],
-    queryFn: () => quranContentProvider.getReciters(),
+    queryKey: ['quran', 'reciters', rewayah],
+    queryFn: () => quranContentProvider.getReciters(rewayah),
     staleTime: 24 * 60 * 60 * 1000,
   });
   const directoryQuery = useQuery({
@@ -162,6 +170,37 @@ export default function SettingsScreen() {
     } catch (error) {
       setPreferenceError(
         friendlyError(error, 'تعذر حفظ الإعداد على الجهاز.'),
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /**
+   * Switching riwaya keeps the reader on a reciter of the new riwaya: a Hafs
+   * id has no recording under Shubah and the other way round, so the first
+   * reciter of the chosen riwaya is stored alongside it.
+   */
+  async function selectRewayah(next: Rewayah): Promise<void> {
+    if (next === rewayah) {
+      return;
+    }
+    setSaving(true);
+    setPreferenceError(null);
+    try {
+      await writeSetting('recitation.riwaya', next);
+      const nextReciterId =
+        next === 'shubah'
+          ? (isShubahReciter(reciterId) ? reciterId : DEFAULT_SHUBAH_RECITER_ID)
+          : (isShubahReciter(reciterId) ? DEFAULT_RECITER_ID : reciterId);
+      if (nextReciterId !== reciterId) {
+        await writeSetting('reciterId', String(nextReciterId));
+      }
+      setPreferences(themePreference, nextReciterId, next);
+      setRecitationRevision((value) => value + 1);
+    } catch (error) {
+      setPreferenceError(
+        friendlyError(error, 'تعذر حفظ الرواية على الجهاز.'),
       );
     } finally {
       setSaving(false);
@@ -383,8 +422,35 @@ export default function SettingsScreen() {
 
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.text }]}>القارئ المفضّل</Text>
+          <Text style={[styles.body, { color: colors.text }]}>الرواية</Text>
+          <View style={styles.optionRow}>
+            {REWAYAH_OPTIONS.map((option) => {
+              const selected = rewayah === option.value;
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  disabled={saving}
+                  onPress={() => void selectRewayah(option.value)}
+                  style={[
+                    styles.option,
+                    {
+                      backgroundColor: selected ? colors.backgroundSelected : colors.background,
+                      borderColor: selected ? colors.primary : colors.border,
+                    },
+                  ]}>
+                  <Text style={[styles.optionText, { color: selected ? colors.primary : colors.text }]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <Text style={[styles.body, { color: colors.textSecondary }]}>
-            تظهر هنا أسماء القرّاء الذين تتوفر لهم تسجيلات آيات من المصدر. تسجيل الكلمة متاح من المقاطع التي يوفرها المصدر.
+            {rewayah === 'shubah'
+              ? 'تلاوة السورة كاملة برواية شعبة عن عاصم. لا تتوفر توقيتات آيات لهذه الرواية بعد، فتسير التلاوة بلا تتبّع للآية.'
+              : 'تظهر هنا أسماء القرّاء الذين تتوفر لهم تسجيلات آيات من المصدر. تسجيل الكلمة متاح من المقاطع التي يوفرها المصدر.'}
           </Text>
           {recitersQuery.isPending ? (
             <Text style={[styles.body, { color: colors.textSecondary }]}>جارٍ تحميل القرّاء…</Text>
