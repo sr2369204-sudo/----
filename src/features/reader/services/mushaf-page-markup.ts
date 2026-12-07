@@ -1,6 +1,13 @@
 import type { Highlight } from '../../annotations/types';
 import type { MushafPage } from '../../quran/types';
 
+/** Returns both readings of a word whose letters differ, or null when they match. */
+export type ShubaDiffLookup = (
+  surahNumber: number,
+  ayahNumber: number,
+  position: number,
+) => readonly [string, string, string] | null;
+
 /**
  * Builds the Mushaf line rows for one page.
  *
@@ -14,6 +21,7 @@ export function renderMushafLinesHtml(
   page: MushafPage,
   rowOffset = 0,
   nameArtSurahs: ReadonlySet<number> = new Set(),
+  shubaDiff?: ShubaDiffLookup,
 ): string {
   const sourceLineNumbers = new Set(page.lines.map((line) => line.lineNumber));
   const surahTitles: Record<number, string> = {};
@@ -99,7 +107,14 @@ export function renderMushafLinesHtml(
       .map((word) => {
         if (word.charType === 'word') {
           const rubClass = word.textUthmani.includes('\u06de') ? ' rub-marker' : '';
-          return `<button type="button" class="word${rubClass}" data-surah="${word.surahNumber}" data-ayah="${word.ayahNumber}" id="word-${word.id}" data-kind="word" data-word-id="${word.id}" aria-label="${escapeHtml(word.textUthmani)}، كلمة ${word.position} من الآية ${word.ayahNumber}">${word.codeV2}</button>`;
+          // A word the Shuba mushaf writes with different letters carries both
+          // readings, so the page can mark it and answer a tap without going
+          // back to the host for the text.
+          const diff = shubaDiff?.(word.surahNumber, word.ayahNumber, word.position) ?? null;
+          const diffAttrs = diff
+            ? ` data-pos="${word.position}" data-hafs="${escapeHtml(diff[0])}" data-shuba="${escapeHtml(diff[1])}" data-shuba-kind="${escapeHtml(diff[2])}"`
+            : '';
+          return `<button type="button" class="word${rubClass}" data-surah="${word.surahNumber}" data-ayah="${word.ayahNumber}" id="word-${word.id}" data-kind="word" data-word-id="${word.id}"${diffAttrs} aria-label="${escapeHtml(word.textUthmani)}، كلمة ${word.position} من الآية ${word.ayahNumber}">${word.codeV2}</button>`;
         } else {
           const markerId = `ayah-${word.surahNumber}-${word.ayahNumber}`;
           return `<button type="button" class="ayah-marker" id="${markerId}" data-surah="${word.surahNumber}" data-ayah="${word.ayahNumber}" data-kind="ayah" aria-label="إجراءات الآية ${word.ayahNumber}">${word.codeV2}</button>`;

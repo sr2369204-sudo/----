@@ -36,6 +36,8 @@ import {
   useReaderPreferencesStore,
   type ThemePreference,
 } from '@/features/reader/state/reader-preferences-store';
+import { resolveSavedRewayah } from '@/features/reader/state/rewayah-default';
+import { reciterForRewayah } from '@/features/quran/services/content-provider';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 // Every screen is laid out by hand (right-to-left rows, fixed arrows), so the
@@ -175,7 +177,7 @@ function AppLayout() {
     let active = true;
     database
       .getAllAsync<{ key: string; value: string }>(
-        "SELECT key, value FROM app_settings WHERE key IN ('theme', 'reciterId')",
+        "SELECT key, value FROM app_settings WHERE key IN ('theme', 'reciterId', 'recitation.riwaya')",
       )
       .then((rows) => {
         if (!active) {
@@ -186,12 +188,23 @@ function AppLayout() {
         const savedReciterValue = settings.get('reciterId');
         const parsedReciter =
           savedReciterValue === undefined ? DEFAULT_RECITER_ID : Number(savedReciterValue);
+        const savedRewayah = settings.get('recitation.riwaya');
+        // حفص unless the reader has chosen another reading: a fresh install, and
+        // any value the app cannot read, opens on حفص.
+        const rewayah = resolveSavedRewayah(savedRewayah);
         // Each setting falls back on its own so one stale value can never
         // discard the other; a saved reciter id is valid as long as it is a
         // non-zero integer, since full-surah reciters use negative ids.
+        const reciterId =
+          Number.isInteger(parsedReciter) && parsedReciter !== 0 ? parsedReciter : DEFAULT_RECITER_ID;
+        // The stored reciter must belong to the stored riwaya: the two lists
+        // never share an id, so a mismatched one falls back to that riwaya's
+        // own reciter. The saved riwaya itself is never changed here.
+        const reconciledReciterId = reciterForRewayah(rewayah, reciterId);
         setPreferences(
           savedTheme !== undefined && isThemePreference(savedTheme) ? savedTheme : 'system',
-          Number.isInteger(parsedReciter) && parsedReciter !== 0 ? parsedReciter : DEFAULT_RECITER_ID,
+          reconciledReciterId,
+          rewayah,
         );
         setPreferenceError(null);
       })

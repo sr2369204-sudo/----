@@ -49,6 +49,11 @@ type ReaderSelectionStore = {
     presentation: ReaderSelection['presentation'],
   ) => void;
   clearSelection: () => void;
+  /**
+   * Puts back a selection that was stored earlier (a page turn or an app
+   * restart must not lose the ayahs the reader picked).
+   */
+  restoreSelection: (selection: ReaderSelection | null) => void;
 };
 
 export const useReaderSelectionStore = create<ReaderSelectionStore>((set) => ({
@@ -74,4 +79,5 @@ export const useReaderSelectionStore = create<ReaderSelectionStore>((set) => ({
     });
   },
   clearSelection: () => set({ selection: null }),
+  restoreSelection: (selection) => set({ selection }),
 }));

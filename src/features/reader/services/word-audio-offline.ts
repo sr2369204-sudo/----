@@ -2,17 +2,21 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 import { getAyahWordCount, getSurahAyahCount } from '@/features/offline-data';
 import { quranContentProvider } from '@/features/quran/services/content-provider';
+import type { WordAudioProgress } from '@/features/reader/services/word-audio-progress';
+
+export type { WordAudioProgress };
 
 const WORD_AUDIO_DIRECTORY = 'word-audio';
 const CONCURRENCY = 6;
 const ATTEMPTS = 3;
 
-export type WordAudioProgress = { done: number; total: number; failed: number };
-
 export type WordAudioDownloadOptions = {
   onProgress?: (progress: WordAudioProgress) => void;
   shouldCancel?: () => boolean;
 };
+
+/** Thrown between attempts so stopping the download does not wait out a retry. */
+class DownloadCancelled extends Error {}
 
 function surahDirectory(surahNumber: number, create: boolean): Directory {
   const directory = new Directory(Paths.document, WORD_AUDIO_DIRECTORY, String(surahNumber));
@@ -40,7 +44,12 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-async function downloadWord(surahNumber: number, ayahNumber: number, position: number): Promise<void> {
+async function downloadWord(
+  surahNumber: number,
+  ayahNumber: number,
+  position: number,
+  shouldCancel?: () => boolean,
+): Promise<void> {
   const file = wordFile(surahNumber, ayahNumber, position, true);
   if (file.exists) {
     return;
@@ -48,6 +57,9 @@ async function downloadWord(surahNumber: number, ayahNumber: number, position: n
   const temp = new File(file.parentDirectory, `${file.name}.part`);
   const url = quranContentProvider.getWordAudioUrlForPosition(surahNumber, ayahNumber, position);
   for (let attempt = 1; ; attempt += 1) {
+    if (shouldCancel?.()) {
+      throw new DownloadCancelled();
+    }
     try {
       if (temp.exists) {
         temp.delete();
@@ -119,14 +131,17 @@ export async function downloadWordAudio(
       }
       const [surahNumber, ayahNumber, position] = words[index];
       try {
-        await downloadWord(surahNumber, ayahNumber, position);
+        await downloadWord(surahNumber, ayahNumber, position, options.shouldCancel);
         done += 1;
-      } catch {
+      } catch (error) {
+        if (error instanceof DownloadCancelled) {
+          return;
+        }
         failed += 1;
       }
-      if ((done + failed) % 20 === 0 || done + failed === total) {
-        options.onProgress?.({ done, total, failed });
-      }
+      // Report after every word, not every twentieth: the ring and the bar
+      // move with the download instead of sitting at 0% and then jumping.
+      options.onProgress?.({ done, total, failed });
     }
   };
   await Promise.all(Array.from({ length: CONCURRENCY }, worker));

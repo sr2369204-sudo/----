@@ -13,7 +13,7 @@ const BACKUP_TABLES = ['highlights', 'notes', 'bookmarks', 'saved_words'] as con
 type BackupTable = (typeof BACKUP_TABLES)[number];
 
 const SETTING_PREFIXES = ['memorization.', 'reader.', 'review.', 'streak.'];
-const SETTING_KEYS = ['theme', 'reciterId'];
+const SETTING_KEYS = ['theme', 'reciterId', 'recitation.riwaya'];
 const MEMORIZED_KEY = 'memorization.heartSurahs';
 
 export type MushafBackup = {

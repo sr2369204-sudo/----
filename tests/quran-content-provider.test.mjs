@@ -116,9 +116,6 @@ test('maps reciter IDs to source portraits and leaves unknown reciters without a
   assert.equal(getReciterPortrait(4)?.imageKey, 'abu-bakr-shatri');
   assert.equal(getReciterPortrait(5)?.imageKey, 'hani-rifai');
   assert.equal(getReciterPortrait(161)?.imageKey, 'khalifa-tunaiji');
-  assert.equal(getReciterPortrait(-178)?.imageKey, 'ibrahim-al-dosari');
-  assert.equal(getReciterPortrait(-217)?.imageKey, 'bandar-baleela');
-  assert.equal(getReciterPortrait(-253)?.imageKey, 'islam-sobhi');
   assert.equal(getReciterPortrait(4)?.license, 'Unverified; permission required');
   assert.equal(getReciterPortrait(99999), undefined);
 });
@@ -749,124 +746,61 @@ test('rejects incomplete verse key responses', async (t) => {
   });
 });
 
-test('reads ayah timings of a whole-surah reciter and refuses unordered or missing data', async (t) => {
-  const requestedUrls = [];
-  let body = [
-    { ayah: 0, start_time: 0, end_time: 300 },
-    { ayah: 2, start_time: 3240, end_time: 9280 },
-    { ayah: 1, start_time: 300, end_time: 3240 },
-  ];
-  mockFetch(t, async (url) => {
-    requestedUrls.push(String(url));
-    return new Response(JSON.stringify(body), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  });
+test('a whole-surah reciter that is no longer offered plays nothing', async () => {
   const provider = new QuranComContentProvider();
-
-  const spans = await provider.getFullSurahAyahTimings(-178, 1);
-  assert.deepEqual(spans, [
-    { ayahNumber: 1, startMs: 300, endMs: 3240 },
-    { ayahNumber: 2, startMs: 3240, endMs: 9280 },
-  ]);
-  assert.ok(requestedUrls[0].endsWith('/ayat_timing?surah=1&read=232'));
-
-  // No timing data for this reciter, a verse-by-verse reciter, a bad surah.
+  // The timed whole-surah list is gone, so an id from an older install answers
+  // no timings and no surah file.
+  assert.equal(await provider.getFullSurahAyahTimings(-178, 1), null);
   assert.equal(await provider.getFullSurahAyahTimings(-253, 1), null);
   assert.equal(await provider.getFullSurahAyahTimings(7, 1), null);
-  await assert.rejects(provider.getFullSurahAyahTimings(-92, 115), RangeError);
-
-  body = [{ ayah: 2, start_time: 0, end_time: 100 }];
-  await assert.rejects(provider.getFullSurahAyahTimings(-92, 1), ContentUnavailableError);
+  await assert.rejects(provider.getChapterRecitation(-100005, 12), ContentUnavailableError);
+  await assert.rejects(provider.getChapterRecitation(-253, 2), ContentUnavailableError);
 });
 
-test('timed mp3quran reciters play their own surah file and read timings by their own id', async (t) => {
-  const requestedUrls = [];
-  mockFetch(t, async (url) => {
-    requestedUrls.push(String(url));
-    return new Response(JSON.stringify([{ ayah: 1, start_time: 0, end_time: 1000 }]), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  });
+test('the everyayah reciters answer one file per ayah', async () => {
   const provider = new QuranComContentProvider();
-
-  const tracks = await provider.getChapterRecitation(-100005, 12);
-  assert.deepEqual(tracks, [
-    { surahNumber: 12, ayahNumber: 0, url: 'https://cdn.mp3quran.net/audio/ahmad-ajmi/r1/012.mp3' },
-  ]);
-  await provider.getFullSurahAyahTimings(-100005, 12);
-  assert.ok(requestedUrls[0].endsWith('/ayat_timing?surah=12&read=5'));
+  assert.equal(
+    await provider.getAyahAudioUrl(-102, 2, 255),
+    'https://everyayah.com/data/Maher_AlMuaiqly_64kbps/002255.mp3',
+  );
+  assert.equal(
+    await provider.getAyahAudioUrl(-92, 36, 83),
+    'https://everyayah.com/data/Yasser_Ad-Dussary_128kbps/036083.mp3',
+  );
+  // A verse-by-verse quran.com id still resolves through the API.
+  assert.equal(await provider.getFullSurahAyahTimings(-92, 1), null);
 });
 
-test('lists featured mp3quran reciters from the v3 CDN list and refuses surahs the reciter lacks', async (t) => {
-  const requestedUrls = [];
+test('the Hafs list is the playable quran.com reciters plus the everyayah sets', async (t) => {
   mockFetch(t, async (url) => {
     const path = String(url);
-    requestedUrls.push(path);
-    if (path.includes('/api/v3/reciters')) {
+    if (path.endsWith('/resources/chapter_reciters?language=ar')) {
       return new Response(JSON.stringify({
         reciters: [
-          {
-            id: 253,
-            name: 'إسلام صبحي',
-            moshaf: [
-              {
-                id: 999,
-                moshaf_type: 21,
-                name: 'ورش عن نافع - مرتل',
-                server: 'https://cdn.mp3quran.net/audio/islam-sobhi-warsh/r1/',
-                surah_total: 114,
-                surah_list: '1,2,3',
-              },
-              {
-                id: 253,
-                moshaf_type: 11,
-                name: 'حفص عن عاصم - مرتل',
-                server: 'https://cdn.mp3quran.net/audio/islam-sobhi/r1/',
-                surah_total: 2,
-                surah_list: '1,2',
-              },
-            ],
-          },
-          {
-            id: 5,
-            name: 'قارئ غير مختار',
-            moshaf: [{
-              id: 5,
-              moshaf_type: 11,
-              name: 'حفص عن عاصم - مرتل',
-              server: 'https://cdn.mp3quran.net/audio/other/r1/',
-              surah_total: 114,
-              surah_list: '1,2,3',
-            }],
-          },
+          { id: 7, name: 'Playable reciter', style: { name: 'Murattal' } },
+          { id: 97, name: 'No audio reciter', style: { name: 'Murattal' } },
         ],
       }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
-    if (path.endsWith('/resources/chapter_reciters?language=ar')) {
-      return new Response(JSON.stringify({
-        reciters: [{ id: 7, name: 'Playable reciter', style: { name: 'Murattal' } }],
-      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (path.includes('/recitations/97/by_ayah/')) {
+      return new Response('{}', { status: 404 });
     }
     return new Response(JSON.stringify({
       audio_files: [{ verse_key: '1:1', url: 'Alafasy/mp3/001001.mp3' }],
     }), { status: 200, headers: { 'content-type': 'application/json' } });
   });
 
-  const provider = new QuranComContentProvider();
-  const reciters = await provider.getReciters();
-  assert.ok(reciters.some((reciter) => reciter.id === -253 && reciter.name === 'إسلام صبحي'));
-  assert.ok(!reciters.some((reciter) => reciter.id === -5));
-
-  // The Hafs murtal moshaf (type 11) wins over the Warsh one listed first.
-  const tracks = await provider.getChapterRecitation(-253, 2);
-  assert.deepEqual(tracks, [
-    { surahNumber: 2, ayahNumber: 0, url: 'https://cdn.mp3quran.net/audio/islam-sobhi/r1/002.mp3' },
-  ]);
-
-  // A surah the reciter never recorded is refused, so the download skips it.
-  await assert.rejects(provider.getChapterRecitation(-253, 3), ContentUnavailableError);
-  assert.ok(requestedUrls.some((requested) => requested.endsWith('/api/v3/reciters?language=ar')));
+  const reciters = await new QuranComContentProvider().getReciters();
+  const ids = reciters.map((reciter) => reciter.id).sort((left, right) => left - right);
+  // 7 answers an ayah request, 97 does not, the two everyayah sets follow, and
+  // the whole-surah timed reciter (timing id 133) closes the list.
+  assert.deepEqual(ids, [-100133, -102, -92, 7]);
+  assert.equal(reciters.find((reciter) => reciter.id === -102).name, 'ماهر المعيقلي');
+  assert.equal(reciters.find((reciter) => reciter.id === -92).name, 'ياسر الدوسري');
+  assert.equal(
+    reciters.find((reciter) => reciter.id === -100133).name,
+    'ماهر المعيقلي (المجود)',
+    'the murattal and the mujawwad are two entries, told apart by the name',
+  );
 });
+

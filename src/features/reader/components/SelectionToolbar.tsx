@@ -43,6 +43,7 @@ import {
   useReaderSelectionStore,
   type ReaderSelection,
 } from '@/features/reader/state/selection-store';
+import { rangeAyahNumbers } from '@/features/reader/services/selection-range';
 import type { ReaderToolbarShape } from '@/features/reader/state/reader-preferences-store';
 import type { AyahReference } from '@/features/reader/services/reading-progress';
 import type { ElementRect } from '@/features/reader/components/MushafPageViewer';
@@ -264,11 +265,13 @@ function Toolbar({
           .flatMap((ayah) => ayah.words.slice(0, 2))
           .map((word) => word.textUthmani)
           .join(' ');
+  // A run that spans pages is complete by its numbers even when only some of
+  // its ayahs have their text on this device.
   const selectedAyahReferences: AyahReference[] =
     selection.type === 'range'
-      ? selection.ayahs.map((ayah) => ({
+      ? rangeAyahNumbers(selection).map((ayahNumber) => ({
           surahNumber: selection.surahNumber,
-          ayahNumber: ayah.ayahNumber,
+          ayahNumber,
         }))
       : [{
           surahNumber: selection.surahNumber,

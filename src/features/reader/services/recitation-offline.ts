@@ -1,6 +1,11 @@
 import { Directory, File, Paths } from 'expo-file-system';
+import { createDownloadResumable } from 'expo-file-system/legacy';
 
 import { friendlyError, NETWORK_ERROR_MESSAGE } from '@/features/errors/friendly-error';
+import {
+  trackDownloadProgress,
+  type TrackDownloadProgress,
+} from '@/features/reader/services/recitation-download-progress';
 import type { AyahTimeSpan, RecitationTrack } from '@/features/quran/services/content-provider';
 import {
   ContentUnavailableError,
@@ -105,6 +110,56 @@ export type RecitationDownloadOptions = {
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+/**
+ * Fetches one ayah recording into the reciter's folder, reporting how much of it
+ * has arrived. Playing a track that is not on the device starts with this, so
+ * the player can show a real percentage instead of an open-ended wait; the file
+ * it leaves behind is the same one the offline download writes, so the ayah is
+ * on the device from then on.
+ *
+ * A whole-surah recording is left to the stream: it is one large file, and
+ * fetching it before playing would turn a tap into a long download.
+ */
+export async function downloadRecitationTrack(
+  reciterId: number,
+  track: RecitationTrack,
+  options: { onProgress?: (progress: TrackDownloadProgress) => void } = {},
+): Promise<{ uri: string; stored: boolean }> {
+  const file = getOfflineTrackFile(reciterId, track);
+  if (file.exists) {
+    return { uri: file.uri, stored: true };
+  }
+  const tempFile = new File(file.parentDirectory, `${file.name}.part`);
+  try {
+    if (tempFile.exists) {
+      tempFile.delete();
+    }
+  } catch {
+    // A leftover part file that cannot be removed is simply overwritten below.
+  }
+  const download = createDownloadResumable(track.url, tempFile.uri, {}, (data) => {
+    options.onProgress?.(
+      trackDownloadProgress(data.totalBytesWritten, data.totalBytesExpectedToWrite),
+    );
+  });
+  const result = await download.downloadAsync();
+  if (!result || result.status < 200 || result.status >= 300) {
+    try {
+      if (tempFile.exists) {
+        tempFile.delete();
+      }
+    } catch {
+      // Best-effort cleanup only.
+    }
+    throw new Error(`تعذر تحميل التلاوة (${result?.status ?? 0}).`);
+  }
+  await tempFile.move(file);
+  options.onProgress?.(
+    trackDownloadProgress(file.size ?? 0, file.size ?? 0),
+  );
+  return { uri: file.uri, stored: true };
 }
 
 async function downloadTrack(reciterId: number, track: RecitationTrack): Promise<void> {

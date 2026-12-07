@@ -14,11 +14,28 @@ import {
   useWindowDimensions,
   type LayoutChangeEvent,
 } from 'react-native';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  interpolate,
+  useAnimatedProps,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  ReduceMotion,
+} from 'react-native-reanimated';
+import { Circle, Svg } from 'react-native-svg';
 
 import { SeekBar } from '@/components/ui/seek-bar';
 import { Spacing } from '@/constants/theme';
 import { ReciterAvatar } from '@/features/quran/components/reciter-avatar';
-import type { QuranReciter, RecitationTrack } from '@/features/quran/services/content-provider';
+import {
+  REWAYAH_OPTIONS,
+  type QuranReciter,
+  type RecitationTrack,
+  type Rewayah,
+} from '@/features/quran/services/content-provider';
 import type { QuranSurahSummary } from '@/features/quran/types';
 import {
   getAvailableAyahRepeatCounts,
@@ -36,6 +53,15 @@ export type RecitationPlayerStatus = {
   trackCount: number;
   currentTime: number;
   duration: number;
+};
+
+/**
+ * How far the recording the player is opening on has been fetched. `null` while
+ * the size is still unknown, which is when the ring sweeps instead of filling.
+ */
+export type RecitationLoad = {
+  preparing: boolean;
+  percent: number | null;
 };
 
 export type RepeatMode = 'none' | 'all';
@@ -66,12 +92,17 @@ type PlayerProps = {
   reciters: QuranReciter[];
   reciterId: number;
   onSelectReciter: (reciterId: number) => void;
+  /** Set while the ayah being opened is still being fetched to the device. */
+  load?: RecitationLoad | null;
   hidden?: boolean;
 };
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2];
 /** Gold wash behind the memorisation action, matching the theme accent. */
 const TASMI3_TINT = 'rgba(201,151,60,0.16)';
+
+/** The ring around the reciter photo, filled from its stroke offset. */
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 /** Floating recitation controller pinned to the bottom of the screen. */
 export function RecitationPlayer({
@@ -98,6 +129,7 @@ export function RecitationPlayer({
   reciters,
   reciterId,
   onSelectReciter,
+  load = null,
   hidden,
 }: PlayerProps) {
   const activeTrackIndex = Math.floor(status.currentIndex / ayahRepeatCount);
@@ -121,6 +153,10 @@ export function RecitationPlayer({
   const reciterIndex = reciters.findIndex((reciter) => reciter.id === reciterId);
   const currentReciter = reciterIndex >= 0 ? reciters[reciterIndex] : null;
   const canCycleReciter = reciters.length > 1 && reciterIndex >= 0;
+  // The ring belongs to whatever is still on its way: the fetch of an ayah that
+  // is not on the device, or the stream the player is buffering.
+  const loadingAudio = load !== null || status.isBuffering;
+  const loadingPercent = load?.percent ?? null;
 
   /** Steps to the neighbouring reciter, wrapping around the list. */
   function cycleReciter(step: number): void {
@@ -165,13 +201,22 @@ export function RecitationPlayer({
             accessibilityLabel="تغيير القارئ"
             onPress={onOpenReciterPicker ?? onOpenPicker}
             style={({ pressed }) => [styles.reciterName, pressed && styles.pressed]}>
-            <ReciterAvatar
-              reciterId={currentReciter?.id ?? reciterId}
-              name={currentReciter ? getArabicReciterName(currentReciter) : 'قارئ القرآن'}
-              size={24}
-              backgroundColor={colors.backgroundSelected}
-              iconColor={colors.primary}
-            />
+            {loadingAudio ? (
+              <ReciterLoadingAvatar
+                reciterId={currentReciter?.id ?? reciterId}
+                name={currentReciter ? getArabicReciterName(currentReciter) : 'قارئ القرآن'}
+                percent={loadingPercent}
+                colors={colors}
+              />
+            ) : (
+              <ReciterAvatar
+                reciterId={currentReciter?.id ?? reciterId}
+                name={currentReciter ? getArabicReciterName(currentReciter) : 'قارئ القرآن'}
+                size={24}
+                backgroundColor={colors.backgroundSelected}
+                iconColor={colors.primary}
+              />
+            )}
             <Text style={[styles.reciterLabel, { color: colors.text }]} numberOfLines={1}>
               {currentReciter ? getArabicReciterName(currentReciter) : 'جارٍ تحميل القرّاء…'}
             </Text>
@@ -211,8 +256,10 @@ export function RecitationPlayer({
             <Text
               style={[styles.playerSubtitle, { color: colors.textSecondary }]}
               numberOfLines={1}>
-              {status.isBuffering
-                ? 'جارٍ تجهيز التلاوة…'
+              {loadingAudio
+                ? loadingPercent === null
+                  ? 'جارٍ تحميل التلاوة…'
+                  : `جارٍ تحميل التلاوة · ${toArabicDigits(loadingPercent)}٪`
                 : `${trackLabel} · ${rangeLabel}`}
             </Text>
           </Pressable>
@@ -370,6 +417,123 @@ export function RecitationPlayer({
 }
 
 /**
+ * The reciter's photo ringed by the download of the ayah that is about to play.
+ * The gold arc fills as the bytes arrive and the number in the middle is the
+ * same percentage the subtitle prints; while the size is unknown the arc sweeps
+ * instead of filling, so the ring never claims a progress it does not have.
+ */
+function ReciterLoadingAvatar({
+  reciterId,
+  name,
+  percent,
+  colors,
+}: {
+  reciterId: number;
+  name: string;
+  percent: number | null;
+  colors: Palette;
+}) {
+  const ringSize = 36;
+  const strokeWidth = 2.6;
+  const radius = (ringSize - strokeWidth) / 2;
+  const center = ringSize / 2;
+  const circumference = 2 * Math.PI * radius;
+  const ratio = percent === null ? 0 : Math.min(1, Math.max(0, percent / 100));
+  const fill = useSharedValue(0);
+  const sweep = useSharedValue(0);
+
+  useEffect(() => {
+    fill.value = withTiming(ratio, {
+      duration: 380,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    });
+  }, [fill, ratio]);
+
+  useEffect(() => {
+    if (percent !== null) {
+      cancelAnimation(sweep);
+      sweep.value = 0;
+      return;
+    }
+    sweep.value = withRepeat(
+      withTiming(1, { duration: 1100, easing: Easing.linear, reduceMotion: ReduceMotion.System }),
+      -1,
+      false,
+    );
+    return () => cancelAnimation(sweep);
+  }, [percent, sweep]);
+
+  const arcProps = useAnimatedProps(() => ({
+    strokeDashoffset: circumference * (1 - fill.value),
+  }));
+  const sweepStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${interpolate(sweep.value, [0, 1], [0, 360])}deg` }],
+  }));
+
+  return (
+    <View
+      accessibilityRole="progressbar"
+      accessibilityLabel={`جارٍ تحميل تلاوة ${name}`}
+      accessibilityValue={{ min: 0, max: 100, now: percent ?? undefined }}
+      style={[styles.loadingRing, { width: ringSize, height: ringSize }]}>
+      <Svg width={ringSize} height={ringSize} style={StyleSheet.absoluteFill}>
+        <Circle
+          cx={center}
+          cy={center}
+          r={radius}
+          fill="transparent"
+          stroke={`${colors.accent}33`}
+          strokeWidth={strokeWidth}
+        />
+        <AnimatedCircle
+          cx={center}
+          cy={center}
+          r={radius}
+          fill="transparent"
+          stroke={colors.accent}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeDasharray={`${circumference} ${circumference}`}
+          transform={`rotate(-90 ${center} ${center})`}
+          animatedProps={arcProps}
+        />
+      </Svg>
+      {percent === null && (
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, sweepStyle]}>
+          <Svg width={ringSize} height={ringSize}>
+            <Circle
+              cx={center}
+              cy={center}
+              r={radius}
+              fill="transparent"
+              stroke={colors.accent}
+              strokeWidth={strokeWidth}
+              strokeLinecap="round"
+              strokeDasharray={`${circumference * 0.24} ${circumference}`}
+            />
+          </Svg>
+        </Animated.View>
+      )}
+      <View style={styles.loadingRingPhoto}>
+        <ReciterAvatar
+          reciterId={reciterId}
+          name={name}
+          size={ringSize - 8}
+          backgroundColor={colors.backgroundSelected}
+          iconColor={colors.primary}
+        />
+      </View>
+      {percent !== null && (
+        <Text style={[styles.loadingRingPercent, { color: colors.accent }]}>
+          {`${toArabicDigits(percent)}٪`}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/**
  * Opens a scrolling list on the selected item instead of at its start. Each item
  * reports its position as it is laid out; once the selected one and the viewport
  * are known the list is moved so the selected item sits in the middle.
@@ -444,6 +608,17 @@ type ReciterPickerProps = {
   reciterId: number;
   onSelect: (reciterId: number) => void;
   onClose: () => void;
+  /** Heading of the sheet; the settings download asks for a sheikh. */
+  title?: string;
+  subtitle?: string;
+  /**
+   * The riwaya the list belongs to. When given, the sheet opens with the same
+   * riwaya row the settings carry, so the reading can be changed without
+   * leaving the player: the list follows it at once and the reciter settles on
+   * the one that riwaya plays.
+   */
+  rewayah?: Rewayah;
+  onSelectRewayah?: (rewayah: Rewayah) => void;
 };
 
 export function ReciterPickerDialog({
@@ -453,6 +628,10 @@ export function ReciterPickerDialog({
   reciterId,
   onSelect,
   onClose,
+  title = 'اختر القارئ',
+  subtitle,
+  rewayah,
+  onSelectRewayah,
 }: ReciterPickerProps) {
   const orderedReciters = sortRecitersForDisplay(reciters);
   const pickerScroll = useScrollToSelected(false, reciterId);
@@ -479,9 +658,9 @@ export function ReciterPickerDialog({
                   <Ionicons name="headset" size={16} color={colors.primary} />
                 </View>
                 <View>
-                  <Text style={[styles.dialogTitle, { color: colors.text }]}>اختر القارئ</Text>
+                  <Text style={[styles.dialogTitle, { color: colors.text }]}>{title}</Text>
                   <Text style={[styles.dialogSubtitle, { color: colors.textSecondary }]}>
-                    {`${toArabicDigits(reciters.length)} قارئًا متاحًا`}
+                    {subtitle ?? `${toArabicDigits(reciters.length)} قارئًا متاحًا`}
                   </Text>
                 </View>
               </View>
@@ -495,6 +674,36 @@ export function ReciterPickerDialog({
             </View>
             <OrnamentDivider colors={colors} />
           </View>
+
+          {rewayah !== undefined && onSelectRewayah !== undefined && (
+            <View style={styles.pickerRewayahRow}>
+              {REWAYAH_OPTIONS.map((option) => {
+                const selected = rewayah === option.value;
+                return (
+                  <Pressable
+                    key={option.value}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => onSelectRewayah(option.value)}
+                    style={[
+                      styles.riwayaChoice,
+                      {
+                        backgroundColor: selected ? `${colors.primary}14` : colors.background,
+                        borderColor: selected ? colors.primary : colors.border,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.riwayaChoiceText,
+                        { color: selected ? colors.primary : colors.text },
+                      ]}>
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
 
           <ScrollView
             ref={pickerScroll.scrollRef}
@@ -717,6 +926,9 @@ type ScopeDialogProps = {
   onClose: () => void;
   chapterOnly: boolean;
   ayahSeek?: boolean;
+  /** The reading the reciter list belongs to, and how to change it. */
+  rewayah?: Rewayah;
+  onSelectRewayah?: (rewayah: Rewayah) => void;
   /** Which button opened the dialog: the player or tasmi3 (memorisation check). */
   intent?: 'play' | 'tasmi3';
 };
@@ -739,6 +951,8 @@ export function RecitationScopeDialog({
   onClose,
   chapterOnly,
   ayahSeek = false,
+  rewayah,
+  onSelectRewayah,
   intent = 'play',
 }: ScopeDialogProps) {
   const isTasmi3 = intent === 'tasmi3';
@@ -847,9 +1061,46 @@ export function RecitationScopeDialog({
           <View style={styles.dialogContent}>
             {!isTasmi3 && (
               <>
+            {rewayah !== undefined && onSelectRewayah !== undefined && (
+              <>
+                <View style={styles.sectionLabelRow}>
+                  <View style={[styles.sectionBullet, { backgroundColor: colors.accent }]} />
+                  <Text style={[styles.sectionLabel, { color: colors.text }]}>الرواية</Text>
+                </View>
+                <View style={styles.riwayaRow}>
+                  {REWAYAH_OPTIONS.map((option) => {
+                    const selected = rewayah === option.value;
+                    return (
+                      <Pressable
+                        key={option.value}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => onSelectRewayah(option.value)}
+                        style={[
+                          styles.riwayaChoice,
+                          {
+                            backgroundColor: selected ? `${colors.primary}14` : colors.background,
+                            borderColor: selected ? colors.primary : colors.border,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.riwayaChoiceText,
+                            { color: selected ? colors.primary : colors.text },
+                          ]}>
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            )}
             <View style={styles.sectionLabelRow}>
               <View style={[styles.sectionBullet, { backgroundColor: colors.accent }]} />
-              <Text style={[styles.sectionLabel, { color: colors.text }]}>اختر القارئ</Text>
+              <Text style={[styles.sectionLabel, { color: colors.text }]}>
+                {rewayah === 'shubah' ? 'القرّاء' : 'اختر القارئ'}
+              </Text>
             </View>
             <ScrollView
               ref={chipScroll.scrollRef}
@@ -1288,9 +1539,6 @@ function getArabicReciterName(reciter: QuranReciter): string {
     168: 'محمد صديق المنشاوي — أطفال',
     173: 'مشاري راشد العفاسي — بث مباشر',
     92: 'ياسر الدوسري',
-    178: 'إبراهيم الدوسري',
-    217: 'بندر بليلة',
-    253: 'إسلام صبحي',
     102: 'ماهر المعيقلي',
   };
   if (namesById[Math.abs(reciter.id)]) {
@@ -1304,8 +1552,6 @@ function getArabicReciterName(reciter: QuranReciter): string {
   if (name.includes('sudais')) return 'عبد الرحمن السديس';
   if (name.includes('shuraim')) return 'سعود الشريم';
   if (name.includes('dosari')) return 'ياسر الدوسري';
-  if (name.includes('swayed') || name.includes('suwayed')) return 'أيمن سويد';
-  if (name.includes('sobhi')) return 'إسلام صبحي';
   if (name.includes('massad') || name.includes('masad')) return 'عبد الرحمن مسعد';
   return reciter.name;
 }
@@ -1315,6 +1561,29 @@ function toArabicDigits(value: number): string {
 }
 
 const styles = StyleSheet.create({
+  pickerRewayahRow: {
+    flexDirection: 'row-reverse',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
+  riwayaRow: {
+    flexDirection: 'row-reverse',
+    gap: 8,
+    marginBottom: 10,
+  },
+  riwayaChoice: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  riwayaChoiceText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
   wrap: {
     position: 'absolute',
     left: Spacing.three,
@@ -1356,6 +1625,19 @@ const styles = StyleSheet.create({
   },
   reciterLabel: {
     fontSize: 13.5,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  loadingRing: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadingRingPhoto: {
+    opacity: 0.3,
+  },
+  loadingRingPercent: {
+    position: 'absolute',
+    fontSize: 10.5,
     fontWeight: '900',
     textAlign: 'center',
   },

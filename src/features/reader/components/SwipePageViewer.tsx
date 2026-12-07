@@ -42,6 +42,8 @@ export type SwipePageViewerProps = {
   fontSize: number;
   markerScale?: number;
   showTajweed: boolean;
+  /** Marks the words whose letters differ in the Shuba reading. */
+  showShubaDiff?: boolean;
   isDark: boolean;
   highlights: Highlight[];
   /** Document ids of the selected elements: one word, or a run of ayahs. */
@@ -83,6 +85,13 @@ export type SwipePageViewerProps = {
   onInteractionError: (message: string) => void;
   /** Tint of the indicator shown until the centred page has finished painting. */
   loadingColor?: string;
+  /**
+   * Fired by the centred page when it starts and finishes laying itself out
+   * again after its box changed size, so the host can cover the work.
+   */
+  onCurrentPageRefit?: (refitting: boolean) => void;
+  /** A host request to lay the centred page out again after the phone turned. */
+  relayoutRequest?: { token: number; scrollMode: boolean } | null;
 };
 
 const SWIPE_DISTANCE_RATIO = 0.18;
@@ -128,6 +137,7 @@ export function SwipePageViewer({
   scrollPage = false,
   markerScale = 1,
   showTajweed,
+  showShubaDiff = false,
   isDark,
   highlights,
   selectedElementIds,
@@ -144,6 +154,8 @@ export function SwipePageViewer({
   onPageTurn,
   onInteractionError,
   loadingColor,
+  onCurrentPageRefit,
+  relayoutRequest,
 }: SwipePageViewerProps) {
   const [containerWidth, setContainerWidth] = useState(0);
   const containerWidthRef = useRef(0);
@@ -439,6 +451,7 @@ export function SwipePageViewer({
                     scrollPage={scrollPage}
                     markerScale={markerScale}
                     showTajweed={showTajweed}
+                    showShubaDiff={showShubaDiff}
                     isDark={isDark}
                     highlights={isCurrent ? highlights : NO_HIGHLIGHTS}
                     selectedElementIds={isCurrent ? selectedElementIds : null}
@@ -457,6 +470,8 @@ export function SwipePageViewer({
                     onBackgroundPress={isCurrent ? onBackgroundPress : undefined}
                     onInteractionError={onInteractionError}
                     onReady={markPageReady}
+                    onRefitChange={isCurrent ? onCurrentPageRefit : undefined}
+                    relayoutRequest={isCurrent ? relayoutRequest : undefined}
                     onPanStart={isCurrent ? handleWebPanStart : undefined}
                     onPanUpdate={isCurrent ? handleWebPanUpdate : undefined}
                     onPanEnd={isCurrent ? handleWebPanEnd : undefined}
@@ -488,6 +503,8 @@ type PageSlotProps = {
   fontSize: number;
   markerScale: number;
   showTajweed: boolean;
+  /** Marks the words whose letters differ in the Shuba reading. */
+  showShubaDiff: boolean;
   isDark: boolean;
   highlights: Highlight[];
   /** Document ids of the selected elements: one word, or a run of ayahs. */
@@ -521,6 +538,8 @@ type PageSlotProps = {
   onBackgroundPress?: () => void;
   onInteractionError: (message: string) => void;
   onReady: (pageNumber: number) => void;
+  onRefitChange?: (refitting: boolean) => void;
+  relayoutRequest?: { token: number; scrollMode: boolean } | null;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -540,6 +559,7 @@ const PageSlot = memo(function PageSlot({
   scrollPage,
   markerScale,
   showTajweed,
+  showShubaDiff = false,
   isDark,
   highlights,
   selectedElementIds,
@@ -556,6 +576,8 @@ const PageSlot = memo(function PageSlot({
   onBackgroundPress,
   onInteractionError,
   onReady,
+  onRefitChange,
+  relayoutRequest,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -613,6 +635,7 @@ const PageSlot = memo(function PageSlot({
         scrollPage={scrollPage}
         markerScale={markerScale}
         showTajweed={showTajweed}
+        showShubaDiff={showShubaDiff}
         isDark={isDark}
         highlights={highlights}
         selectedElementIds={selectedElementIds}
@@ -628,6 +651,8 @@ const PageSlot = memo(function PageSlot({
         onBackgroundPress={onBackgroundPress}
         onInteractionError={onInteractionError}
         onReady={handleReady}
+        onRefitChange={onRefitChange}
+        relayoutRequest={relayoutRequest}
         onPanStart={onPanStart}
         onPanUpdate={onPanUpdate}
         onPanEnd={onPanEnd}

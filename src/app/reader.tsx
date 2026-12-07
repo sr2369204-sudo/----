@@ -57,13 +57,20 @@ import {
   hasAyahTimings,
   isFullSurahReciter,
   quranContentProvider,
+  reciterForRewayah,
   type AyahWordTiming,
   type RecitationTrack,
+  type Rewayah,
 } from '@/features/quran/services/content-provider';
 import {
+  downloadRecitationTrack,
   loadFullSurahAyahTimings,
   resolveOfflineTracks,
 } from '@/features/reader/services/recitation-offline';
+import {
+  downloadPercent,
+  isStoredTrackUri,
+} from '@/features/reader/services/recitation-download-progress';
 import { getOfflineWordUri } from '@/features/reader/services/word-audio-offline';
 import { LocalQuranCache } from '@/features/quran/services/local-quran-cache';
 import type { MushafPage, QuranSurahDirectory } from '@/features/quran/types';
@@ -79,15 +86,25 @@ import {
   type RepeatMode,
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
+import { RotationVeil } from '@/features/reader/components/RotationVeil';
+import { ShubaDiffIcon } from '@/features/reader/components/shuba-diff-icon';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
+import {
+  loadSelection,
+  saveSelection,
+  selectionCoversAyah,
+} from '@/features/reader/services/selection-persistence';
+import {
+  extendSelectionRange,
+  rangeAyahNumbers,
+  withPageAyahs,
+} from '@/features/reader/services/selection-range';
 import { Tasmi3Panel } from '@/features/reader/components/Tasmi3Panel';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
 import { perfStart } from '@/features/reader/services/reader-perf';
 import {
   buildRecitationQueue,
-  describeRecitationScope,
-  seekWindowFor,
   getAvailableAyahRepeatCounts,
   resolveAyahRepeatCount,
   type RecitationQueue,
@@ -183,11 +200,54 @@ export default function ReaderScreen() {
   // followed word by word, and a word only lasts a few hundred milliseconds.
   const recitationPlaylist = useAudioPlaylist({ loop: 'none', updateInterval: 150 });
   const recitationStatus = useAudioPlaylistStatus(recitationPlaylist);
-  const reciterId = useReaderPreferencesStore((state) => state.reciterId);
+  const storedReciterId = useReaderPreferencesStore((state) => state.reciterId);
+  const rewayah = useReaderPreferencesStore((state) => state.rewayah);
+  // The two riwayat never share a reciter id, so the one that plays is the one
+  // the chosen riwaya owns; the stored id is kept for the other riwaya.
+  const reciterId = reciterForRewayah(rewayah, storedReciterId);
   const selection = useReaderSelectionStore((state) => state.selection);
   const selectWord = useReaderSelectionStore((state) => state.selectWord);
   const selectAyah = useReaderSelectionStore((state) => state.selectAyah);
   const selectAyahRange = useReaderSelectionStore((state) => state.selectAyahRange);
+  // The selection outlives the page it was made on: it is put back from
+  // storage when the reader opens and written back whenever it changes.
+  const [selectionRestored, setSelectionRestored] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    loadSelection(database)
+      .then((stored) => {
+        // Only fill in an empty selection: a pick made while the database was
+        // still opening must win over what was stored before.
+        if (
+          !cancelled &&
+          stored &&
+          useReaderSelectionStore.getState().selection === null
+        ) {
+          useReaderSelectionStore.getState().restoreSelection(stored);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setSelectionRestored(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [database]);
+  useEffect(() => {
+    if (!selectionRestored) {
+      return;
+    }
+    void saveSelection(database, selection).catch(() => undefined);
+  }, [database, selection, selectionRestored]);
+
+  useEffect(() => {
+    if (!selection) {
+      setSelectionAnchorPage(null);
+    }
+  }, [selection]);
   const [pageNumber, setPageNumber] = useState<number | null>(null);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [bookmarks, setBookmarks] = useState<BookmarkedAyah[]>([]);
@@ -200,6 +260,13 @@ export default function ReaderScreen() {
   const [scopeDialogOpen, setScopeDialogOpen] = useState(false);
   const [scopeIntent, setScopeIntent] = useState<'play' | 'tasmi3'>('play');
   const [recitationBusy, setRecitationBusy] = useState(false);
+  // How far the recording the player is about to start has been fetched: null
+  // until a fetch begins, then the percentage the ring around the reciter photo
+  // fills to. `preparing` covers the moment before the first byte arrives.
+  const [recitationLoad, setRecitationLoad] = useState<{
+    preparing: boolean;
+    percent: number | null;
+  } | null>(null);
   const [recitationError, setRecitationError] = useState<string | null>(null);
   const [tasmi3Session, setTasmi3Session] = useState<RecitationScope | null>(null);
   const [tasmi3Revealed, setTasmi3Revealed] = useState(false);
@@ -210,6 +277,9 @@ export default function ReaderScreen() {
   // heard it. It is a place in the text only, never a judgement.
   const [tasmi3Word, setTasmi3Word] = useState<number | null>(null);
   const [selectionAnchor, setSelectionAnchor] = useState<ElementRect | null>(null);
+  // The page the bar belongs to: a run keeps its highlight on every page it
+  // covers, but the bar itself only sits over the ayah he actually touched.
+  const [selectionAnchorPage, setSelectionAnchorPage] = useState<number | null>(null);
   const [highlightRevision, setHighlightRevision] = useState(0);
   const [displaySaveError, setDisplaySaveError] = useState<string | null>(null);
   const [highlightError, setHighlightError] = useState<string | null>(null);
@@ -246,6 +316,101 @@ export default function ReaderScreen() {
   // Sideways, the page is a column in the middle of the screen and the empty
   // margins either side of it are the same background the page sits on.
   const isLandscape = windowWidth > windowHeight;
+  // Turning the phone re-lays the page out. The reader asks the page to lay
+  // itself out again on the new box, and asks twice more while the phone is
+  // still resizing: a WebView can keep reporting the old size for a moment, and
+  // a page fitted to the old box is the page that comes back huge with the rest
+  // of it left empty. The veil covers that work and lifts when the last of
+  // those re-layouts reports back, so it follows the page being ready instead of
+  // a timer.
+  const [pageRefitting, setPageRefitting] = useState(false);
+  const [rotationVeilVisible, setRotationVeilVisible] = useState(false);
+  const [relayoutRequest, setRelayoutRequest] = useState<{
+    token: number;
+    scrollMode: boolean;
+  } | null>(null);
+  const relayoutToken = useRef(0);
+  const outstandingRelayouts = useRef(0);
+  const pendingRelayouts = useRef(0);
+  const requestRelayout = useCallback((scrollMode: boolean) => {
+    relayoutToken.current += 1;
+    outstandingRelayouts.current += 1;
+    setPageRefitting(true);
+    setRelayoutRequest({ token: relayoutToken.current, scrollMode });
+  }, []);
+  useEffect(() => {
+    if (lastKnownOrientation === isLandscape) {
+      return;
+    }
+    const firstRun = lastKnownOrientation === null;
+    lastKnownOrientation = isLandscape;
+    if (firstRun) {
+      return;
+    }
+    setPageRefitting(true);
+    requestRelayout(isLandscape);
+    // The second ask lands after the phone has finished resizing: the first one
+    // can still be measuring the old box, which is the fit that comes back huge.
+    pendingRelayouts.current += 1;
+    const settleTimer = setTimeout(() => {
+      pendingRelayouts.current -= 1;
+      requestRelayout(isLandscape);
+    }, ROTATION_RELAYOUT_SETTLE_MS);
+    // Last resort only: the page's own report is what lifts the veil.
+    const failsafe = setTimeout(() => {
+      outstandingRelayouts.current = 0;
+      pendingRelayouts.current = 0;
+      setPageRefitting(false);
+    }, ROTATION_VEIL_FAILSAFE_MS);
+    return () => {
+      clearTimeout(settleTimer);
+      clearTimeout(failsafe);
+      pendingRelayouts.current = 0;
+    };
+  }, [isLandscape, requestRelayout]);
+  // The veil covers the turn from its first moment, and lifts on the page's last
+  // report, once the new layout is drawn. It also stays up long enough to read
+  // as a wait: a veil that comes and goes inside a few frames is a flash over
+  // the page, not an explanation of it.
+  const veilShownAt = useRef(0);
+  const veilHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (veilHideTimer.current) {
+      clearTimeout(veilHideTimer.current);
+      veilHideTimer.current = null;
+    }
+    if (pageRefitting) {
+      veilShownAt.current = Date.now();
+      setRotationVeilVisible(true);
+      return;
+    }
+    const remaining = ROTATION_VEIL_MIN_MS - (Date.now() - veilShownAt.current);
+    if (remaining <= 0) {
+      setRotationVeilVisible(false);
+      return;
+    }
+    veilHideTimer.current = setTimeout(() => {
+      veilHideTimer.current = null;
+      setRotationVeilVisible(false);
+    }, remaining);
+    return () => {
+      if (veilHideTimer.current) {
+        clearTimeout(veilHideTimer.current);
+        veilHideTimer.current = null;
+      }
+    };
+  }, [pageRefitting]);
+  const handleCurrentPageRefit = useCallback((refitting: boolean) => {
+    if (refitting) {
+      return;
+    }
+    outstandingRelayouts.current = Math.max(0, outstandingRelayouts.current - 1);
+    // Only the last ask counts: an early report is the page fitted to the box it
+    // had before the phone finished resizing.
+    if (outstandingRelayouts.current === 0 && pendingRelayouts.current === 0) {
+      setPageRefitting(false);
+    }
+  }, []);
   const [navFullHeight, setNavFullHeight] = useState(96);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('none');
   const [ayahRepeatCount, setAyahRepeatCount] = useState(1);
@@ -421,7 +586,7 @@ export default function ReaderScreen() {
     queryFn: async () => {
       const rows = await database.getAllAsync<{ key: string; value: string }>(
         `SELECT key, value FROM app_settings
-         WHERE key IN ('reader.showTajweed', 'reader.toolbarSize', 'reader.toolbarShape', 'reader.markerScale')`,
+         WHERE key IN ('reader.showTajweed', 'reader.shubaDiff', 'reader.toolbarSize', 'reader.toolbarShape', 'reader.markerScale')`,
       );
       const preferences = new Map(rows.map((row) => [row.key, row.value]));
       const savedTajweed = preferences.get('reader.showTajweed');
@@ -439,6 +604,9 @@ export default function ReaderScreen() {
         : DEFAULT_READER_TOOLBAR_SHAPE;
       return {
         showTajweed: savedTajweed === 'false' ? false : true,
+        // Off unless he turned it on: the marks are a comparison aid, not the
+        // way the page is meant to read.
+        showShubaDiff: preferences.get('reader.shubaDiff') === 'true',
         toolbarSize: savedToolbarSize,
         toolbarShape,
         markerScale: savedMarkerScale,
@@ -457,6 +625,17 @@ export default function ReaderScreen() {
   );
 
   const showTajweed = displayPreferencesQuery.data?.showTajweed ?? true;
+  const showShubaDiff = displayPreferencesQuery.data?.showShubaDiff ?? false;
+  const toggleShubaDiff = useCallback(() => {
+    const preferences = displayPreferencesQuery.data;
+    if (!preferences) {
+      return;
+    }
+    queryClient.setQueryData(['reader', 'display-preferences'], {
+      ...preferences,
+      showShubaDiff: !preferences.showShubaDiff,
+    });
+  }, [displayPreferencesQuery.data, queryClient]);
   const toggleTajweed = useCallback(() => {
     const preferences = displayPreferencesQuery.data;
     if (!preferences) {
@@ -480,7 +659,10 @@ export default function ReaderScreen() {
       return;
     }
     let active = true;
-    saveSetting(database, 'reader.showTajweed', String(showTajweed))
+    Promise.all([
+      saveSetting(database, 'reader.showTajweed', String(showTajweed)),
+      saveSetting(database, 'reader.shubaDiff', String(showShubaDiff)),
+    ])
       .then(() => {
         if (active) {
           setDisplaySaveError(null);
@@ -496,7 +678,7 @@ export default function ReaderScreen() {
     return () => {
       active = false;
     };
-  }, [database, displayPreferencesQuery.data, showTajweed]);
+  }, [database, displayPreferencesQuery.data, showShubaDiff, showTajweed]);
 
   const pageQuery = useQuery({
     queryKey: ['quran', 'mushaf-page', 19, activePageNumber],
@@ -609,8 +791,8 @@ export default function ReaderScreen() {
   const [khatmaUndo, setKhatmaUndo] = useState<{ id: number; khatmaId: string; page: number } | null>(null);
 
   const recitersQuery = useQuery({
-    queryKey: ['quran', 'reciters'],
-    queryFn: () => quranContentProvider.getReciters(),
+    queryKey: ['quran', 'reciters', rewayah],
+    queryFn: () => quranContentProvider.getReciters(rewayah),
     staleTime: 24 * 60 * 60 * 1000,
   });
 
@@ -1242,6 +1424,7 @@ export default function ReaderScreen() {
     }
     if (page) {
       rememberReadingPosition(surahNumber, ayahNumber, page.pageNumber);
+      setSelectionAnchorPage(page.pageNumber);
     }
     audioRequest.current += 1;
     player.pause();
@@ -1249,32 +1432,42 @@ export default function ReaderScreen() {
     setSelectionAnchor(rect);
 
     // A second tap on another ayah of the same surah stretches the selection
-    // into a range, so ayah 3 followed by ayah 5 selects 3–5 as one frame.
+    // into a run, so ayah 3 followed by ayah 5 selects 3–5 as one frame. The run
+    // is built from ayah numbers, not from the page in hand: the second tap may
+    // land several pages later, and the ayah the run started from must stay its
+    // start so playback and the khatma begin where he actually began.
     const anchorAyah =
       current && current.surahNumber === surahNumber && current.type !== 'word'
         ? current.type === 'ayah'
           ? current.ayah.ayahNumber
           : current.startAyah
         : null;
+    // A tap inside the run only brings the bar back over that ayah: the run is
+    // already what he picked, so the tap must never shrink it.
+    if (
+      current?.type === 'range' &&
+      current.surahNumber === surahNumber &&
+      ayahNumber >= current.startAyah &&
+      ayahNumber <= current.endAyah
+    ) {
+      return;
+    }
     if (anchorAyah !== null && anchorAyah !== ayahNumber && page) {
-      const start = Math.min(anchorAyah, ayahNumber);
-      const end = Math.max(anchorAyah, ayahNumber);
-      const rangeAyahs = page.ayahs
-        .filter(
-          (item) =>
-            item.surahNumber === surahNumber &&
-            item.ayahNumber >= start &&
-            item.ayahNumber <= end,
-        )
-        .sort((first, second) => first.ayahNumber - second.ayahNumber);
-      if (rangeAyahs.length > 1) {
-        selectAyahRange(surahNumber, rangeAyahs, 'compact');
-        return;
-      }
+      useReaderSelectionStore.getState().restoreSelection(
+        extendSelectionRange(
+          current,
+          surahNumber,
+          anchorAyah,
+          ayahNumber,
+          page.ayahs,
+          'compact',
+        ),
+      );
+      return;
     }
 
     selectAyah(surahNumber, ayah, 'compact');
-  }, [page, player, recitationQueue, rememberReadingPosition, selectAyah, selectAyahRange, toggleChrome, togglePlayerChrome]);
+  }, [page, player, recitationQueue, rememberReadingPosition, selectAyah, toggleChrome, togglePlayerChrome]);
 
   const onWordPress = useCallback((
     surahNumber: number,
@@ -1319,6 +1512,7 @@ export default function ReaderScreen() {
     }
     if (page) {
       rememberReadingPosition(surahNumber, ayahNumber, page.pageNumber);
+      setSelectionAnchorPage(page.pageNumber);
     }
     audioRequest.current += 1;
     player.pause();
@@ -1458,35 +1652,45 @@ export default function ReaderScreen() {
   );
 
   const runRecitation = useCallback(async (scope: RecitationScope) => {
-    audioRequest.current += 1;
+    const requestId = (audioRequest.current += 1);
     player.pause();
-    let queue: RecitationQueue;
-    if (
-      isFullSurahReciter(reciterId) &&
-      (scope.type === 'ayah' || scope.type === 'ayahRange')
-    ) {
-      // One file holds the whole surah: play that file from the start of the
-      // chosen ayah, using the ayah timings, and stop where the ayahs end.
-      const fromAyah = scope.type === 'ayah' ? scope.ayahNumber : scope.fromAyah;
-      const toAyah = scope.type === 'ayah' ? scope.ayahNumber : scope.toAyah;
-      const seek = seekWindowFor(
-        await loadFullSurahAyahTimings(reciterId, scope.surahNumber),
-        fromAyah,
-        toAyah,
-      );
-      if (!seek) {
-        throw new Error('هذا القارئ لا يدعم التشغيل من منتصف السورة.');
-      }
-      const surahQueue = await buildRecitationQueue(
-        reciterId,
-        { type: 'surah', surahNumber: scope.surahNumber },
-        { pageVerseKeys },
-      );
-      queue = { ...surahQueue, scope, label: describeRecitationScope(scope), seek };
-    } else {
-      queue = await buildRecitationQueue(reciterId, scope, { pageVerseKeys });
-    }
+    // The queue builder knows which scopes a reciter can play: a whole-surah
+    // recording with ayah timings plays any range inside it, from its first
+    // ayah to its last.
+    const queue = await buildRecitationQueue(reciterId, scope, { pageVerseKeys });
     queue.tracks = resolveOfflineTracks(reciterId, queue.tracks);
+    // The recording the player opens on is fetched before it plays when it is
+    // not on the device yet, so the ring around the reciter photo fills with a
+    // real percentage instead of the player sitting on an open-ended wait. The
+    // file it leaves behind is the one the offline download keeps, so that ayah
+    // stays on the device afterwards.
+    const firstTrack = queue.tracks[0];
+    if (firstTrack && firstTrack.ayahNumber > 0 && !isStoredTrackUri(firstTrack.url)) {
+      setRecitationLoad({ preparing: true, percent: null });
+      let reportedPercent: number | null = null;
+      try {
+        const stored = await downloadRecitationTrack(reciterId, firstTrack, {
+          onProgress: (progress) => {
+            const percent = downloadPercent(progress);
+            if (percent === reportedPercent) {
+              return;
+            }
+            reportedPercent = percent;
+            setRecitationLoad({ preparing: percent === null, percent });
+          },
+        });
+        firstTrack.url = stored.uri;
+      } catch {
+        // The stream is still worth trying: it is what the player did before,
+        // and it reports a real error if the connection is gone too.
+      } finally {
+        setRecitationLoad(null);
+      }
+      if (requestId !== audioRequest.current) {
+        // Another recitation was started while this one was downloading.
+        return;
+      }
+    }
     loadRecitationQueue(queue, null);
   }, [loadRecitationQueue, pageVerseKeys, player, reciterId]);
 
@@ -1632,7 +1836,8 @@ export default function ReaderScreen() {
     // never set is exactly what left the strip showing a page the rest of the
     // screen did not know about.
     setPageNumber(destination);
-    useReaderSelectionStore.getState().clearSelection();
+    // The selection is deliberately left alone: a run of ayahs picked for a
+    // reciter stays picked while the reader turns the page to look something up.
     hideNavbar();
     audioRequest.current += 1;
     player.pause();
@@ -1733,6 +1938,17 @@ export default function ReaderScreen() {
       });
   }, [database, queryClient, savedWords]);
 
+  // The riwaya is chosen inside the recitation dialog. Shubah carries no
+  // reciter list yet, so the stored reciter is left alone and comes back with
+  // the riwaya; nothing changes the riwaya on its own.
+  const selectRewayah = useCallback((nextRewayah: Rewayah) => {
+    const preferences = useReaderPreferencesStore.getState();
+    preferences.setPreferences(preferences.themePreference, preferences.reciterId, nextRewayah);
+    saveSetting(database, 'recitation.riwaya', nextRewayah).catch((error: unknown) => {
+      setRecitationError(friendlyError(error, 'تعذر حفظ الرواية المختارة.'));
+    });
+  }, [database]);
+
   const selectReciter = useCallback((nextReciterId: number) => {
     const preferences = useReaderPreferencesStore.getState();
     preferences.setPreferences(preferences.themePreference, nextReciterId);
@@ -1779,9 +1995,8 @@ export default function ReaderScreen() {
     try {
       if (
         isFullSurahReciter(reciterId) &&
-        scope.type !== 'surah' &&
-        scope.type !== 'ayah' &&
-        scope.type !== 'ayahRange'
+        !hasAyahTimings(reciterId) &&
+        scope.type !== 'surah'
       ) {
         setRecitationError(
           'هذا القارئ يدعم تشغيل السورة كاملة من بدايتها فقط، ولا يدعم التشغيل آية بآية.',
@@ -1800,7 +2015,7 @@ export default function ReaderScreen() {
     } finally {
       setRecitationBusy(false);
     }
-  }, [reciterId, runRecitation]);
+  }, [reciterId, rewayah, runRecitation]);
 
   const closeRecitation = useCallback(() => {
     pendingSeekRef.current = null;
@@ -1965,6 +2180,31 @@ export default function ReaderScreen() {
     navigateToPage(targetPageNumber);
   }, [navigateToPage, navigationOpen]);
 
+  // True when the page in front of the reader carries the selected ayahs. The
+  // toolbar is only meaningful there: on another page its anchor would float
+  // over unrelated text, so it steps aside while the selection itself stays.
+  const selectionOnPage = useMemo(() => {
+    if (!selection || !page) {
+      return false;
+    }
+    return page.ayahs.some((ayah) =>
+      selectionCoversAyah(selection, ayah.surahNumber, ayah.ayahNumber),
+    );
+  }, [page, selection]);
+
+  // A run can cross a page break, and only the pages the reader has opened have
+  // their ayahs in hand. Every page that arrives adds its own ayahs to the run,
+  // so the highlight follows him from page to page and the run stays whole.
+  useEffect(() => {
+    if (!page || !selection) {
+      return;
+    }
+    const next = withPageAyahs(selection, page.ayahs);
+    if (next) {
+      useReaderSelectionStore.getState().restoreSelection(next);
+    }
+  }, [page, selection]);
+
   const selectedElementIds = useMemo<string[] | null>(() => {
     if (!selection) {
       return null;
@@ -2020,14 +2260,15 @@ export default function ReaderScreen() {
     [page],
   );
 
+  // Every ayah the selection covers, by number: a run that spans pages counts
+  // and toggles all of them, not only the ones whose text is loaded.
   const selectedAyahReferences = useMemo<AyahReference[]>(() => {
     if (!selection) {
       return [];
     }
-    const ayahs = selection.type === 'range' ? selection.ayahs : [selection.ayah];
-    return ayahs.map((ayah) => ({
+    return rangeAyahNumbers(selection).map((ayahNumber) => ({
       surahNumber: selection.surahNumber,
-      ayahNumber: ayah.ayahNumber,
+      ayahNumber,
     }));
   }, [selection]);
   const activeKhatma = khatmaQuery.data ? (activeEntry(khatmaQuery.data)?.khatma ?? null) : null;
@@ -2297,6 +2538,26 @@ export default function ReaderScreen() {
         <View style={styles.navLeftActions}>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="الاختلافات مع شعبة"
+            accessibilityState={{ selected: showShubaDiff }}
+            onPress={toggleShubaDiff}
+            style={({ pressed }) => [
+              styles.navIconBtn,
+              showShubaDiff
+                ? { backgroundColor: SHUBA_DIFF_WASH, borderColor: SHUBA_DIFF_BLUE, borderWidth: 1.5 }
+                : { backgroundColor: colors.backgroundSelected, borderColor: colors.border },
+              pressed && { opacity: 0.75 },
+            ]}
+          >
+            <ShubaDiffIcon
+              size={18}
+              color={showShubaDiff ? SHUBA_DIFF_BLUE : colors.text}
+              accent={showShubaDiff ? SHUBA_DIFF_GOLD_ON : colors.accent}
+            />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
             accessibilityLabel="دليل أحكام التجويد"
             onPress={() => {
               setTajweedExampleSeed(Math.random());
@@ -2368,6 +2629,7 @@ export default function ReaderScreen() {
           scrollPage={isLandscape}
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
           showTajweed={showTajweed}
+          showShubaDiff={showShubaDiff}
           isDark={isNightTheme}
           highlights={highlights}
           hiddenAyahIds={tasmi3HiddenAyahIds}
@@ -2383,6 +2645,8 @@ export default function ReaderScreen() {
           onBackgroundPress={handleBackgroundPress}
           onPageTurn={handlePageTurn}
           onInteractionError={setInteractionError}
+          onCurrentPageRefit={handleCurrentPageRefit}
+          relayoutRequest={relayoutRequest}
           loadingColor={colors.primary}
         />
       ) : null}
@@ -2401,6 +2665,15 @@ export default function ReaderScreen() {
           onPress={() => setTopicOverlayOn((on) => !on)}
         />
       )}
+
+      {/* The شعبة difference marks have no floating pill at the bottom any more:
+          محمد asked for it to be gone from the screen. The marks themselves, and
+          the button in the navbar that turns them on and off, stay. To bring the
+          pill back, render this again:
+          {showShubaDiff && !recitationQueue && !tasmi3Session && (
+            <PopPill visible={navVisible} expanded bottom={insets.bottom + 82}
+              label="الاختلافات مع شعبة · إخفاء" colors={colors} onPress={toggleShubaDiff} />
+          )} */}
 
       {!recitationQueue && !tasmi3Session && (
         <Animated.View
@@ -2481,6 +2754,7 @@ export default function ReaderScreen() {
           reciters={reciters}
           reciterId={reciterId}
           onSelectReciter={selectReciter}
+          load={recitationLoad}
           hidden={playerHidden}
         />
       )}
@@ -2496,7 +2770,10 @@ export default function ReaderScreen() {
       {navigationError && !navigationOpen && (
         <Text accessibilityRole="alert" style={styles.error}>{navigationError}</Text>
       )}
-      {!isPlayingAudio && (
+      {!isPlayingAudio &&
+        selectionOnPage &&
+        selectionAnchorPage !== null &&
+        selectionAnchorPage === page?.pageNumber && (
         <SelectionToolbar
           surahName={currentSurahName}
           anchorRect={selectionAnchor}
@@ -2621,8 +2898,12 @@ export default function ReaderScreen() {
           onSelectReciter={selectReciter}
           onConfirm={(scope) => void startRecitation(scope)}
           onTasmi3={startTasmi3}
-          chapterOnly={scopeIntent === 'play' && isFullSurahReciter(reciterId)}
+          chapterOnly={
+            scopeIntent === 'play' && isFullSurahReciter(reciterId) && !hasAyahTimings(reciterId)
+          }
           ayahSeek={hasAyahTimings(reciterId)}
+          rewayah={rewayah}
+          onSelectRewayah={selectRewayah}
           onClose={() => {
             setScopeDialogOpen(false);
             setRecitationError(null);
@@ -2652,6 +2933,8 @@ export default function ReaderScreen() {
           colors={colors}
           reciters={reciters}
           reciterId={reciterId}
+          rewayah={rewayah}
+          onSelectRewayah={selectRewayah}
           onSelect={selectReciter}
           onClose={() => setReciterPickerOpen(false)}
         />
@@ -2687,9 +2970,30 @@ export default function ReaderScreen() {
           }}
         />
       )}
+      {/* The page keeps its place underneath: this only covers the moment it
+          takes to lay it out again after the phone was turned. */}
+      <RotationVeil
+        visible={rotationVeilVisible}
+        isDark={isNightTheme}
+        accent={colors.primary}
+        textColor={colors.text}
+      />
     </View>
   );
 }
+
+/** How long the veil stays up at least, so a fast turn is not a flash. */
+const ROTATION_VEIL_MIN_MS = 400;
+/** When the page is asked again to lay itself out, after the phone resized. */
+const ROTATION_RELAYOUT_SETTLE_MS = 350;
+/** The veil never outlives this, even if the page's report is lost. */
+const ROTATION_VEIL_FAILSAFE_MS = 3000;
+/**
+ * The orientation the reader last saw, kept outside the component: a rotation
+ * that remounts the screen must still be seen as a change, or the page would
+ * never be asked to lay itself out again.
+ */
+let lastKnownOrientation: boolean | null = null;
 
 /** Navbar open: a circle drops in (first part), then fills out to the full bar. */
 const NAV_OPEN_MS = 650;
@@ -2699,6 +3003,12 @@ const NAV_OPEN_MS = 650;
 // The bar carries NAV_EXT extra px above its content, hidden under the status
 // band, so the drop's overshoot never opens a gap that shows the page.
 const NAV_EXT = 40;
+
+/** The blue the Shuba difference marks use, and the wash behind its nav button. */
+const SHUBA_DIFF_BLUE = '#29629E';
+const SHUBA_DIFF_WASH = '#E6EEF8';
+/** The gold reads on the pale wash the button turns on, where the theme's gold does not. */
+const SHUBA_DIFF_GOLD_ON = '#8C5E12';
 const NAV_VARIANT: 1 | 2 | 3 = 1;
 const NAV_EASING = {
   1: Easing.bezier(0.22, 0.61, 0.36, 1),

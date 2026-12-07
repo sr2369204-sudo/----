@@ -1,5 +1,13 @@
 import { create } from 'zustand';
 
+import {
+  DEFAULT_HAFS_RECITER_ID,
+  type Rewayah,
+} from '@/features/quran/services/content-provider';
+import { DEFAULT_REWAYAH } from '@/features/reader/state/rewayah-default';
+
+export { DEFAULT_REWAYAH };
+
 /**
  * `dark` paints the app dark but keeps the Mushaf page light, while `night`
  * paints the whole app — including the Mushaf page itself — on a black
@@ -30,17 +38,25 @@ export function isReaderToolbarShape(value: string): value is ReaderToolbarShape
 type ReaderPreferencesState = {
   themePreference: ThemePreference;
   reciterId: number;
+  /** The reading the reciter list and the player belong to. */
+  rewayah: Rewayah;
   error: string | null;
-  setPreferences: (themePreference: ThemePreference, reciterId: number) => void;
+  setPreferences: (
+    themePreference: ThemePreference,
+    reciterId: number,
+    rewayah?: Rewayah,
+  ) => void;
   setError: (error: string | null) => void;
 };
 
-export const DEFAULT_RECITER_ID = 7;
+export const DEFAULT_RECITER_ID = DEFAULT_HAFS_RECITER_ID;
 
 export const useReaderPreferencesStore = create<ReaderPreferencesState>((set) => ({
   themePreference: 'system',
   reciterId: DEFAULT_RECITER_ID,
+  rewayah: DEFAULT_REWAYAH,
   error: null,
-  setPreferences: (themePreference, reciterId) => set({ themePreference, reciterId }),
+  setPreferences: (themePreference, reciterId, rewayah) =>
+    set((state) => ({ themePreference, reciterId, rewayah: rewayah ?? state.rewayah })),
   setError: (error) => set({ error }),
 }));

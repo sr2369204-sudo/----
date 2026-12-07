@@ -41,6 +41,7 @@ const portraitImages: Record<ReciterPortraitImageKey, ImageSourcePropType> = {
   'abdullah-juhani': require('../../../../assets/images/reciters/abdullah-juhani.jpg'),
   'muhammad-ayyub': require('../../../../assets/images/reciters/muhammad-ayyub.jpg'),
   'abdulmohsen-obaikan': require('../../../../assets/images/reciters/abdulmohsen-obaikan.jpg'),
+  'saber-abdul-hakam': require('../../../../assets/images/reciters/saber-abdul-hakam.jpg'),
 };
 
 type Props = {

@@ -9,6 +9,8 @@ import type { Highlight } from '@/features/annotations/types';
 import type { MushafPage } from '@/features/quran/types';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
+import { shubaDiffWord } from '@/features/reader/data/hafs-shuba-diff';
+import { SHUBA_SUBSET_FONT_SRC } from '@/features/reader/assets/shuba-subset-font-base64';
 import {
   buildHighlightElements,
   getMushafPageCenteringOffset,
@@ -65,6 +67,11 @@ type Props = {
   fontSize: number;
   markerScale?: number;
   showTajweed: boolean;
+  /**
+   * Marks every word whose letters differ in the Shuba reading with a gold
+   * line under it, and answers a tap on one of those words with both readings.
+   */
+  showShubaDiff?: boolean;
   isDark: boolean;
   highlights: Highlight[];
   /**
@@ -131,6 +138,18 @@ type Props = {
    * and the first paint committed. The parent must not reveal a page before this.
    */
   onReady?: () => void;
+  /**
+   * Fired when the page starts and finishes laying itself out again after its
+   * box changed size (a rotation, a split screen). The host covers that work
+   * with a veil instead of letting the reader watch the page rearrange.
+   */
+  onRefitChange?: (refitting: boolean) => void;
+  /**
+   * A request from the host to lay the page out again, because the phone was
+   * turned. It carries the mode the host wants, so the page never has to read
+   * an orientation from a viewport that may still be reporting the old size.
+   */
+  relayoutRequest?: { token: number; scrollMode: boolean } | null;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -155,6 +174,8 @@ type PageMessage =
     }
   | { type: 'background' }
   | { type: 'ready' }
+  | { type: 'refit-start' }
+  | { type: 'refit-end' }
   | { type: 'font-failed' }
   | { type: 'pan-start'; x: number; y: number }
   | { type: 'pan-update'; dx: number; dy: number }
@@ -207,6 +228,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   scrollPage = false,
   markerScale = 1,
   showTajweed,
+  showShubaDiff = false,
   isDark,
   highlights,
   selectedElementIds,
@@ -222,6 +244,8 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   onInteractionError,
   onBackgroundPress,
   onReady,
+  onRefitChange,
+  relayoutRequest,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -258,9 +282,8 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       showTajweed,
       isDark,
       tasmi3Active,
-      scrollPage,
     );
-  }, [fonts, fontsFromFile, fontSize, isDark, markerScale, page, showTajweed, scrollPage, tasmi3Active]);
+  }, [fonts, fontsFromFile, fontSize, isDark, markerScale, page, showTajweed, tasmi3Active]);
   // A stable source object prevents react-native-webview from reloading the
   // document on unrelated parent re-renders, which would flash and re-fit.
   const source = useMemo(
@@ -280,6 +303,14 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     (message: PageMessage): void => {
       if (message.type === 'ready') {
         handleReady();
+        return;
+      }
+      if (message.type === 'refit-start') {
+        onRefitChange?.(true);
+        return;
+      }
+      if (message.type === 'refit-end') {
+        onRefitChange?.(false);
         return;
       }
       if (message.type === 'font-failed') {
@@ -352,6 +383,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       onPanEnd,
       onPanStart,
       onPanUpdate,
+      onRefitChange,
       onWordPress,
       page.ayahs,
     ],
@@ -461,6 +493,33 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [topicBands]);
 
+  // Keyed by the document: a page reload for any other reason (a size change, a
+  // tajweed toggle) is handed the font again, and a page turn is not.
+  const shubaFontDocumentRef = useRef<string | null>(null);
+  const syncShubaDiff = useCallback(() => {
+    const withFont = showShubaDiff && shubaFontDocumentRef.current !== html;
+    if (withFont) {
+      shubaFontDocumentRef.current = html;
+    }
+    if (Platform.OS === 'web') {
+      const frame = iframeRef.current?.contentWindow;
+      frame?.postMessage({ source: 'mushaf-page-parent', shubaDiff: showShubaDiff }, '*');
+      if (withFont) {
+        frame?.postMessage(
+          { source: 'mushaf-page-parent', shubaFont: SHUBA_SUBSET_FONT_SRC },
+          '*',
+        );
+      }
+    } else {
+      const fontCall = withFont
+        ? `window.setShubaFont?.(${JSON.stringify(SHUBA_SUBSET_FONT_SRC)}); `
+        : '';
+      webViewRef.current?.injectJavaScript(
+        `${fontCall}window.setShubaDiff?.(${JSON.stringify(showShubaDiff)}); true;`,
+      );
+    }
+  }, [html, showShubaDiff]);
+
   const syncOverlays = useCallback(() => {
     syncSelectedElement();
     syncRecitationAyah();
@@ -470,14 +529,17 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncTasmi3Reveal();
     syncHighlights(highlightEntries);
     syncTopicBands();
+    syncShubaDiff();
   }, [
     highlightEntries,
+    showShubaDiff,
     syncHighlights,
     syncRecitationAyah,
     syncRecitationFocus,
     syncRecitationWord,
     syncHiddenAyahs,
     syncSelectedElement,
+    syncShubaDiff,
     syncTasmi3Reveal,
     syncTopicBands,
   ]);
@@ -495,6 +557,8 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(() => {
     syncTasmi3Reveal();
   }, [syncTasmi3Reveal]);
+
+  useEffect(syncShubaDiff, [syncShubaDiff]);
 
   const onNativeMessage = useCallback(
     (event: WebViewMessageEvent): void => {
@@ -515,6 +579,28 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   );
 
   useEffect(syncSelectedElement, [syncSelectedElement]);
+
+  // The host asks for a re-layout when the phone is turned. Nothing here waits
+  // for a resize event the WebView may never deliver.
+  useEffect(() => {
+    if (!relayoutRequest) {
+      return;
+    }
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(
+        {
+          source: 'mushaf-page-parent',
+          relayout: true,
+          scrollMode: relayoutRequest.scrollMode,
+        },
+        '*',
+      );
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.relayoutMushafPage?.(${relayoutRequest.scrollMode}); true;`,
+      );
+    }
+  }, [relayoutRequest]);
 
   useEffect(syncRecitationAyah, [syncRecitationAyah]);
 
@@ -596,7 +682,6 @@ function createMushafHtml(
   showTajweed: boolean,
   isDark: boolean,
   tasmi3Active: boolean,
-  scrollPage: boolean,
 ): string {
   const sourceLineCount = Math.max(...page.lines.map((line) => line.lineNumber), 15);
   const rowOffset =
@@ -607,7 +692,7 @@ function createMushafHtml(
   const nameArtSymbols = [...nameArtSurahs]
     .map((number) => `<symbol id="sn-${number}" viewBox="${SURAH_NAME_ART[number][0]}">${SURAH_NAME_ART[number][1]}</symbol>`)
     .join('');
-  const linesHtml = renderMushafLinesHtml(page, rowOffset, nameArtSurahs);
+  const linesHtml = renderMushafLinesHtml(page, rowOffset, nameArtSurahs, shubaDiffWord);
   const baseFontSize = Math.min(Math.round(fontSize * 1.5), 120);
 
   const surahName = page.surahs && page.surahs.length > 0 ? page.surahs[0].nameArabic : '';
@@ -681,6 +766,33 @@ body {
   opacity: 0;
   touch-action: manipulation;
 }
+/* The page stays hidden until its fit has settled. This ring shows only when
+   that wait outlasts a couple of frames, so a fast layout stays silent and a
+   slow one says the page is on its way instead of showing a blank sheet. */
+body::after {
+  content: "";
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border-radius: 50%;
+  border: 2px solid ${isDark ? 'rgba(197, 182, 144, 0.22)' : 'rgba(138, 112, 61, 0.22)'};
+  border-top-color: ${isDark ? 'rgba(197, 182, 144, 0.8)' : 'rgba(138, 112, 61, 0.8)'};
+  animation: mushaf-wait 0.9s linear infinite;
+  opacity: 0;
+  transition: opacity 100ms ease;
+  pointer-events: none;
+  z-index: 9;
+}
+html:not(.page-ready) body::after {
+  opacity: 1;
+  transition-delay: 200ms;
+}
+@keyframes mushaf-wait {
+  to { transform: rotate(360deg); }
+}
 .page.is-ready {
   opacity: 1;
 }
@@ -694,12 +806,18 @@ body {
     );
   }
 }
-${scrollPage ? `
 /* Sideways the page is wider than it is tall. It is laid out at the full
    width, which sets the text size, so it runs taller than the screen and the
-   reader scrolls down through it instead of seeing the whole page at once. */
-html, body { height: auto; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-.page {
+   reader scrolls down through it instead of seeing the whole page at once.
+   The mode is a class on the document, not a different document: turning the
+   phone re-lays this page out instead of loading it again. */
+html.scroll-mode, html.scroll-mode body { height: auto; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+/* Only vertical panning belongs to the scroller. A sideways drag is left to the
+   page's own reporting, which is what turns to the next page; with plain
+   touch-action the scroller claims the drag, the pointer stream is cancelled,
+   and no turn is ever reported. */
+html.scroll-mode body { touch-action: pan-y; }
+html.scroll-mode .page {
   position: relative;
   left: auto;
   top: auto;
@@ -709,16 +827,15 @@ html, body { height: auto; overflow-x: hidden; overflow-y: auto; -webkit-overflo
   padding: 10px 12px 24px;
   container-type: inline-size;
 }
-.page .lines {
+html.scroll-mode .page .lines {
   flex: 0 0 auto;
   grid-template-rows: repeat(${sourceLineCount}, var(--mushaf-row-height, calc(var(--quran-rendered-font-size, var(--quran-font-size)) * 1.6)));
 }
 @supports (width: 1cqi) {
-  .page {
+  html.scroll-mode .page {
     --quran-font-size: min(${baseFontSize}px, 17cqi);
   }
 }
-` : ''}
 .page-header {
   display: flex;
   flex: 0 0 17px;
@@ -970,6 +1087,91 @@ body.tasmi3-hidden-page .word.tasmi3-revealed {
   background: rgba(198, 40, 40, 0.18);
   box-shadow: inset 0 -2px 0 #c62828;
 }
+/* Words the Shuba mushaf writes with different letters. The mark is a gold line
+   under the word, with a wash that rises from the line and fades out before it
+   reaches the line above, so the page still reads as text rather than as a row
+   of boxes. */
+body.shuba-diff-on .word[data-hafs] {
+  position: relative;
+  background-image: linear-gradient(
+    to top,
+    rgba(41, 98, 158, 0.28) 0%,
+    rgba(41, 98, 158, 0.10) 38%,
+    rgba(41, 98, 158, 0) 72%
+  );
+}
+body.shuba-diff-on .word[data-hafs]::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  bottom: -0.12em;
+  height: 3px;
+  border-radius: 2px;
+  background: #29629e;
+}
+body.shuba-diff-on .word[data-hafs].shuba-diff-active {
+  background-image: linear-gradient(
+    to top,
+    rgba(41, 98, 158, 0.40) 0%,
+    rgba(41, 98, 158, 0.16) 40%,
+    rgba(41, 98, 158, 0) 76%
+  );
+}
+#shuba-diff-pop {
+  position: fixed;
+  z-index: 70;
+  width: 216px;
+  padding: 10px 12px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(41, 98, 158, 0.45);
+  background: ${isDark ? '#0f2f24' : '#ffffff'};
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+  direction: rtl;
+}
+#shuba-diff-pop[hidden] { display: none; }
+#shuba-diff-pop .shuba-diff-title {
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: ${isDark ? '#9fbfae' : '#6c7d76'};
+}
+#shuba-diff-pop .shuba-diff-kind {
+  display: inline-block;
+  margin-bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  background: rgba(41, 98, 158, 0.12);
+  color: ${isDark ? '#a9cdf2' : '#29629e'};
+}
+#shuba-diff-pop .shuba-diff-kind:empty { display: none; }
+#shuba-diff-pop .shuba-diff-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 3px 0;
+}
+#shuba-diff-pop .shuba-diff-tag {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  background: rgba(14, 122, 87, 0.14);
+  color: ${isDark ? '#7fe0bb' : '#0e7a57'};
+}
+#shuba-diff-pop .shuba-diff-text[data-reading="shuba"] {
+  font-family: "ShubaSubset", "Noto Naskh Arabic", serif;
+}
+#shuba-diff-pop .shuba-diff-tag.shuba {
+  background: rgba(41, 98, 158, 0.16);
+  color: ${isDark ? '#a9cdf2' : '#29629e'};
+}
+#shuba-diff-pop .shuba-diff-text {
+  font-family: system-ui, -apple-system, "Noto Naskh Arabic", serif;
+  font-size: 21px;
+  line-height: 1.6;
+  color: ${isDark ? '#f2ead8' : '#12211c'};
+}
 #tasmi3-word-pop {
   position: fixed;
   left: 16px;
@@ -1092,10 +1294,11 @@ body.tasmi3-hidden-page .word.tasmi3-revealed {
    which ayah is sounding through a very light wash behind its words. */
 .recitation-box {
   border: 0;
-  /* Soft gold glow that fades in on each new ayah, so the light seems to move
-     from ayah to ayah. Opacity-only animation keeps it light on old phones. */
-  background: ${isDark ? 'rgba(226, 190, 90, 0.13)' : 'rgba(201, 150, 30, 0.14)'};
-  box-shadow: 0 0 14px ${isDark ? 'rgba(226, 190, 90, 0.28)' : 'rgba(201, 150, 30, 0.30)'};
+  /* Soft blue glow in the same family as the word box, fading in on each new
+     ayah, so the light seems to move from ayah to ayah. Opacity-only animation
+     keeps it light on old phones. */
+  background: ${isDark ? 'rgba(122, 180, 235, 0.18)' : 'rgba(41, 98, 158, 0.16)'};
+  box-shadow: 0 0 14px ${isDark ? 'rgba(122, 180, 235, 0.24)' : 'rgba(41, 98, 158, 0.22)'};
   animation: recitation-glow-in 420ms ease-out;
 }
 @keyframes recitation-glow-in {
@@ -1598,6 +1801,77 @@ function fillTasmi3Detail(pop, expected, raw, glyphs) {
   return true;
 }
 
+// Words the Shuba mushaf writes with different letters answer a tap with both
+// readings, in a small card next to the word. The page owns the card, so the
+// reader closes it by tapping anywhere on the page, like the word tools.
+let shubaDiffTapped = null;
+
+function hideShubaDiffPop() {
+  const pop = document.getElementById("shuba-diff-pop");
+  if (pop) pop.hidden = true;
+  if (shubaDiffTapped) shubaDiffTapped.classList.remove("shuba-diff-active");
+  shubaDiffTapped = null;
+}
+
+function shubaDiffText(value) {
+  // The dataset marks its sukun with U+06E1 and stretches a hamza seat with a
+  // tatweel; neither belongs in a line of ordinary text.
+  return (value || "").replace(/\u0640/g, "").replace(/\u06E1/g, "\u0652");
+}
+
+function showShubaDiffPop(element) {
+  if (shubaDiffTapped === element) {
+    hideShubaDiffPop();
+    return;
+  }
+  let pop = document.getElementById("shuba-diff-pop");
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "shuba-diff-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "\u0627\u0644\u0627\u062e\u062a\u0644\u0627\u0641 \u0645\u0639 \u0631\u0648\u0627\u064a\u0629 \u0634\u0639\u0628\u0629");
+    pop.innerHTML =
+      '<div class="shuba-diff-title">\u0627\u0644\u0627\u062e\u062a\u0644\u0627\u0641 \u0645\u0639 \u0631\u0648\u0627\u064a\u0629 \u0634\u0639\u0628\u0629</div>' +
+      '<div class="shuba-diff-kind" data-kind="kind"></div>' +
+      '<div class="shuba-diff-row"><span class="shuba-diff-tag">\u062d\u0641\u0635</span><span class="shuba-diff-text" data-reading="hafs"></span></div>' +
+      '<div class="shuba-diff-row"><span class="shuba-diff-tag shuba">\u0634\u0639\u0628\u0629</span><span class="shuba-diff-text" data-reading="shuba"></span></div>';
+    document.body.appendChild(pop);
+  }
+  if (shubaDiffTapped) shubaDiffTapped.classList.remove("shuba-diff-active");
+  shubaDiffTapped = element;
+  element.classList.add("shuba-diff-active");
+  pop.querySelector('[data-reading="hafs"]').textContent = shubaDiffText(element.dataset.hafs);
+  pop.querySelector('[data-reading="shuba"]').textContent = shubaDiffText(element.dataset.shuba);
+  pop.querySelector('[data-kind="kind"]').textContent = element.dataset.shubaKind || "";
+  pop.hidden = false;
+  const rect = element.getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const height = pop.offsetHeight;
+  const left = Math.min(
+    Math.max(rect.left + rect.width / 2 - width / 2, 8),
+    window.innerWidth - width - 8,
+  );
+  const below = rect.bottom + height + 16 < window.innerHeight;
+  pop.style.left = left + "px";
+  pop.style.top = Math.max(8, below ? rect.bottom + 10 : rect.top - height - 10) + "px";
+}
+
+// The Shuba font is 183 KB of base64. It is handed to the page only while the
+// difference marks are on, and only once per document, so a page that never
+// shows them never carries it and a page turn costs nothing extra.
+window.setShubaFont = function (src) {
+  if (!src || document.getElementById("shuba-subset-font")) return;
+  const style = document.createElement("style");
+  style.id = "shuba-subset-font";
+  style.textContent = '@font-face { font-family: "ShubaSubset"; src: url("' + src + '") format("truetype"); font-display: block; }';
+  document.head.appendChild(style);
+};
+
+window.setShubaDiff = function (on) {
+  document.body.classList.toggle("shuba-diff-on", !!on);
+  if (!on) hideShubaDiffPop();
+};
+
 function hideTasmi3WordPop() {
   const pop = document.getElementById("tasmi3-word-pop");
   if (pop) pop.hidden = true;
@@ -1893,6 +2167,7 @@ function signalPageReady() {
   if (pageReadySignalled) return;
   pageReadySignalled = true;
   if (pageElement) pageElement.classList.add("is-ready");
+  document.documentElement.classList.add("page-ready");
   postPageMessage({ type: "ready" });
 }
 
@@ -1960,7 +2235,120 @@ function preparePage() {
   waitForBoxAndLayOut();
 }
 
-const SCROLL_MODE = ${scrollPage ? 'true' : 'false'};
+let SCROLL_MODE = false;
+
+/**
+ * Sideways the page runs taller than the screen and the reader scrolls through
+ * it; upright the whole page is fitted to the screen. The mode follows the
+ * document's own box, so turning the phone re-lays this page out instead of
+ * rebuilding it: a rebuild is what left the reader watching a blank page that
+ * kept re-drawing itself.
+ */
+function setScrollMode(wanted) {
+  if (wanted === SCROLL_MODE) return false;
+  SCROLL_MODE = wanted;
+  document.documentElement.classList.toggle("scroll-mode", wanted);
+  // A page that was scrolled down would otherwise open halfway in the fitted
+  // view, with the top of the page above the screen.
+  if (!wanted) window.scrollTo(0, 0);
+  return true;
+}
+
+/** The mode the host last named, or null while the page decides for itself. */
+let hostScrollMode = null;
+
+/**
+ * The orientation to lay out for. Once the host has named it, that answer is
+ * the one used: a WebView can go on reporting the size it had before the turn,
+ * and a page that re-decides from that viewport would undo the host's re-layout
+ * and come back fitted to the wrong shape.
+ */
+function viewportScrollMode() {
+  if (hostScrollMode !== null) return hostScrollMode;
+  return window.innerWidth > window.innerHeight;
+}
+
+setScrollMode(viewportScrollMode());
+
+/** Runs done after count frames: that is when those frames have been drawn. */
+function afterFrames(count, done) {
+  if (count <= 0) {
+    done();
+    return;
+  }
+  requestAnimationFrame(function () {
+    afterFrames(count - 1, done);
+  });
+}
+
+/**
+ * Reveals the re-laid-out page and only then tells the host the refit is over.
+ * The fit rewrites every row height and every glyph size, so the page is not
+ * drawn on the frame that runs it: the metrics settle on the frame after, a
+ * font that lands later re-shapes the text on a second pass, and the reveal
+ * itself needs a frame to be painted. The host lifts its veil on this report,
+ * so reporting from the end of the fit is what lifted the veil off a page that
+ * was still being drawn.
+ */
+function finishRefit(reveal) {
+  const report = function () {
+    afterFrames(2, function () {
+      postPageMessage({ type: "refit-end" });
+    });
+  };
+  afterFrames(2, function () {
+    reveal();
+    const fonts = document.fonts && document.fonts.ready;
+    if (fonts && typeof fonts.then === "function") {
+      let reported = false;
+      const once = function () {
+        if (reported) return;
+        reported = true;
+        report();
+      };
+      fonts.then(once, once);
+      // A font that never lands must not keep the page covered.
+      setTimeout(once, 900);
+      return;
+    }
+    report();
+  });
+}
+
+/**
+ * Lays the page out again, on the host's word. The host knows the phone was
+ * turned; a WebView does not always report that as a resize, and a page that is
+ * never told keeps the size it was fitted to on the other side of the turn: the
+ * text stays huge, overflows the column and the rest of the page is left empty.
+ * The host names the mode too, so the page never guesses it from a viewport
+ * that may still be reporting the old size.
+ */
+function relayoutNow(scrollMode) {
+  if (typeof scrollMode === "boolean") hostScrollMode = scrollMode;
+  const modeChanged = setScrollMode(viewportScrollMode());
+  if (!boxIsMeasured() || !pageReadySignalled) {
+    postPageMessage({ type: "refit-end" });
+    return;
+  }
+  if (
+    !modeChanged &&
+    pageElement.clientWidth === fittedWidth &&
+    pageElement.clientHeight === fittedHeight
+  ) {
+    postPageMessage({ type: "refit-end" });
+    return;
+  }
+  postPageMessage({ type: "refit-start" });
+  document.documentElement.classList.remove("page-ready");
+  if (pageElement) pageElement.classList.remove("is-ready");
+  layOutPage();
+  finishRefit(function () {
+    if (pageElement) pageElement.classList.add("is-ready");
+    document.documentElement.classList.add("page-ready");
+  });
+}
+
+window.relayoutMushafPage = relayoutNow;
 
 const FONTS_FROM_FILE = ${fontsFromFile ? 'true' : 'false'};
 
@@ -2007,10 +2395,14 @@ function scheduleRefit() {
   refitScheduled = true;
   requestAnimationFrame(() => {
     refitScheduled = false;
+    // The box also decides the mode, so a rotation flips it here, on the
+    // document already on screen.
+    const modeChanged = setScrollMode(viewportScrollMode());
     // A box with no size is a layout in progress, not a new layout: the page is
     // left exactly as it is and the next real size brings the refit.
     if (!boxIsMeasured()) return;
     if (
+      !modeChanged &&
       pageReadySignalled &&
       pageElement.clientWidth === fittedWidth &&
       pageElement.clientHeight === fittedHeight
@@ -2020,9 +2412,14 @@ function scheduleRefit() {
     // Before the first fit, preparePage owns the layout: it runs once the fonts
     // are ready, and it already waits for a real box.
     if (!pageReadySignalled) return;
+    postPageMessage({ type: "refit-start" });
+    document.documentElement.classList.remove("page-ready");
     if (pageElement) pageElement.classList.remove("is-ready");
     layOutPage();
-    if (pageElement) pageElement.classList.add("is-ready");
+    finishRefit(function () {
+      if (pageElement) pageElement.classList.add("is-ready");
+      document.documentElement.classList.add("page-ready");
+    });
   });
 }
 window.addEventListener("resize", scheduleRefit);
@@ -2071,6 +2468,9 @@ document.body.addEventListener("pointerdown", (event) => {
       emitSelection(button, "longPress");
     }, 500);
   }
+  // Sideways the page scrolls, so the pointer is left to the scroller; the
+  // horizontal drag is still reported from the move events below, which is what
+  // turns the page there.
   if (!SCROLL_MODE) document.body.setPointerCapture(event.pointerId);
   pointerStart = { x: event.clientX, y: event.clientY, time: Date.now() };
   isPanning = false;
@@ -2086,14 +2486,14 @@ document.body.addEventListener("pointermove", (event) => {
     window.clearTimeout(longPressTimer);
     longPressTimer = null;
   }
-  if (!SCROLL_MODE && !isPanning && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.1) {
+  if (!isPanning && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.1) {
     isPanning = true;
     lastPostedDx = dx;
     postPageMessage({ type: "pan-start", x: event.clientX, y: event.clientY });
     postPageMessage({ type: "pan-update", dx: dx, dy: dy });
     return;
   }
-  if (!SCROLL_MODE && isPanning && Math.abs(dx - lastPostedDx) >= PAN_UPDATE_THRESHOLD_PX) {
+  if (isPanning && Math.abs(dx - lastPostedDx) >= PAN_UPDATE_THRESHOLD_PX) {
     lastPostedDx = dx;
     postPageMessage({ type: "pan-update", dx: dx, dy: dy });
   }
@@ -2144,6 +2544,14 @@ document.addEventListener("click", (event) => {
     return;
   }
   hideTasmi3WordPop();
+  // A tap on a marked word answers with the two readings; any other tap closes
+  // that card and behaves exactly as it did before.
+  const shubaWord = event.target.closest(".word[data-hafs]");
+  if (shubaWord && document.body.classList.contains("shuba-diff-on")) {
+    showShubaDiffPop(shubaWord);
+    return;
+  }
+  hideShubaDiffPop();
   // While the recitation runs the page is in focus mode: a tap never changes
   // the selection, so the only frame in view stays the one following the
   // reciter. The tap is still reported as a background tap, which the host uses
@@ -2200,11 +2608,20 @@ window.addEventListener("message", (event) => {
     if (event.data.tasmi3Reveal !== undefined) {
       setTasmi3Reveal(event.data.tasmi3Reveal);
     }
+    if (event.data.shubaDiff !== undefined) {
+      setShubaDiff(event.data.shubaDiff);
+    }
+    if (event.data.shubaFont !== undefined) {
+      setShubaFont(event.data.shubaFont);
+    }
     if (event.data.highlights !== undefined) {
       applyMushafHighlights(event.data.highlights);
     }
     if (event.data.topicBands !== undefined) {
       applyTopicBands(event.data.topicBands);
+    }
+    if (event.data.relayout) {
+      window.relayoutMushafPage?.(event.data.scrollMode);
     }
   }
 });
@@ -2229,7 +2646,12 @@ function isPageMessage(value: unknown): value is PageMessage {
   if (value.type === 'pan-cancel') {
     return true;
   }
-  if (value.type === 'ready' || value.type === 'font-failed') {
+  if (
+    value.type === 'ready' ||
+    value.type === 'font-failed' ||
+    value.type === 'refit-start' ||
+    value.type === 'refit-end'
+  ) {
     return true;
   }
   if (value.type === 'background') {
