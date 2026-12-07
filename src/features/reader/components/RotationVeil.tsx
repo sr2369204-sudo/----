@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { Animated, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { veilOpacity, veilSpin } from './rotationTurn';
 
 type Props = {
-  visible: boolean;
   isDark: boolean;
   accent: string;
   textColor: string;
@@ -15,61 +14,18 @@ type Props = {
  * keeps its place underneath, so lifting the veil shows it where it belongs
  * instead of flashing a white sheet.
  *
- * It arrives and leaves on a short fade. A hard cut from a full cover back to
- * the page is the flash the veil was meant to prevent.
+ * It is always mounted, and its opacity comes from rotationTurn rather than
+ * from state. A turn re-lays this whole screen out; a veil that had to be
+ * rendered in order to appear appeared after the page had already been redrawn
+ * in the old shape, and one that lived in state was rebuilt with the screen
+ * under it. Raised from outside React it is on screen on the first frame of the
+ * turn.
  */
-export function RotationVeil({ visible, isDark, accent, textColor }: Props) {
-  const spin = useRef(new Animated.Value(0)).current;
-  const fade = useRef(new Animated.Value(0)).current;
-  const [mounted, setMounted] = useState(visible);
-
-  useEffect(() => {
-    if (visible) {
-      setMounted(true);
-      Animated.timing(fade, {
-        toValue: 1,
-        duration: 130,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
-      }).start();
-      return;
-    }
-    const out = Animated.timing(fade, {
-      toValue: 0,
-      duration: 170,
-      easing: Easing.in(Easing.quad),
-      useNativeDriver: true,
-    });
-    out.start(({ finished }) => {
-      if (finished) {
-        setMounted(false);
-      }
-    });
-  }, [fade, visible]);
-
-  useEffect(() => {
-    if (!visible) {
-      spin.stopAnimation();
-      spin.setValue(0);
-      return;
-    }
-    // One slow full turn, repeated: a phone going round says "turn me" without
-    // the busy-spinner feel of a page that failed.
-    const loop = Animated.loop(
-      Animated.timing(spin, {
-        toValue: 1,
-        duration: 1600,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [spin, visible]);
-
-  if (!mounted) {
-    return null;
-  }
+export function RotationVeil({ isDark, accent, textColor }: Props) {
+  const spin = veilSpin.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '360deg'],
+  });
 
   return (
     <Animated.View
@@ -77,20 +33,10 @@ export function RotationVeil({ visible, isDark, accent, textColor }: Props) {
       accessibilityLabel="جاري تجهيز الصفحة"
       style={[
         styles.veil,
-        { backgroundColor: isDark ? '#191309' : '#fffdf7', opacity: fade },
+        { backgroundColor: isDark ? '#191309' : '#fffdf7', opacity: veilOpacity },
       ]}>
       <View style={styles.icon}>
-        <Animated.View
-          style={{
-            transform: [
-              {
-                rotate: spin.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: ['0deg', '360deg'],
-                }),
-              },
-            ],
-          }}>
+        <Animated.View style={{ transform: [{ rotate: spin }] }}>
           <Ionicons name="phone-portrait-outline" size={68} color={accent} />
         </Animated.View>
       </View>

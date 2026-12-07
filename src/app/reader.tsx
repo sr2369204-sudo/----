@@ -32,6 +32,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  Dimensions,
   Easing,
   Modal,
   PanResponder,
@@ -87,6 +88,12 @@ import {
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
 import { RotationVeil } from '@/features/reader/components/RotationVeil';
+import {
+  beginTurn,
+  noteRefitEnd,
+  noteRefitStart,
+  type RefitOrigin,
+} from '@/features/reader/components/rotationTurn';
 import { ShubaDiffIcon } from '@/features/reader/components/shuba-diff-icon';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
 import {
@@ -316,101 +323,39 @@ export default function ReaderScreen() {
   // Sideways, the page is a column in the middle of the screen and the empty
   // margins either side of it are the same background the page sits on.
   const isLandscape = windowWidth > windowHeight;
-  // Turning the phone re-lays the page out. The reader asks the page to lay
-  // itself out again on the new box, and asks twice more while the phone is
-  // still resizing: a WebView can keep reporting the old size for a moment, and
-  // a page fitted to the old box is the page that comes back huge with the rest
-  // of it left empty. The veil covers that work and lifts when the last of
-  // those re-layouts reports back, so it follows the page being ready instead of
-  // a timer.
-  const [pageRefitting, setPageRefitting] = useState(false);
-  const [rotationVeilVisible, setRotationVeilVisible] = useState(false);
-  const [relayoutRequest, setRelayoutRequest] = useState<{
-    token: number;
-    scrollMode: boolean;
-  } | null>(null);
-  const relayoutToken = useRef(0);
-  const outstandingRelayouts = useRef(0);
-  const pendingRelayouts = useRef(0);
-  const requestRelayout = useCallback((scrollMode: boolean) => {
-    relayoutToken.current += 1;
-    outstandingRelayouts.current += 1;
-    setPageRefitting(true);
-    setRelayoutRequest({ token: relayoutToken.current, scrollMode });
+  // Turning the phone re-lays the page out. The veil over that work, and the
+  // bookkeeping that keeps it up until the page is really drawn, live outside
+  // this screen's state (see rotationTurn): a veil that waited for this render
+  // arrived after the page had already been laid out in the old shape, and one
+  // held in state is torn down and rebuilt with the screen under it.
+  const startedLandscape = useRef(isLandscape);
+  useEffect(() => {
+    let landscape = startedLandscape.current;
+    const sub = Dimensions.addEventListener(
+      'change',
+      ({ window: next }: { window: { width: number; height: number } }) => {
+        const turned = next.width > next.height;
+        if (turned === landscape) {
+          return;
+        }
+        landscape = turned;
+        // The first thing a turn produces: the veil goes up here, before this
+        // screen has re-rendered for the new shape, and the page is told the mode.
+        beginTurn(turned);
+      },
+    );
+    return () => sub.remove();
   }, []);
-  useEffect(() => {
-    if (lastKnownOrientation === isLandscape) {
-      return;
-    }
-    const firstRun = lastKnownOrientation === null;
-    lastKnownOrientation = isLandscape;
-    if (firstRun) {
-      return;
-    }
-    setPageRefitting(true);
-    requestRelayout(isLandscape);
-    // The second ask lands after the phone has finished resizing: the first one
-    // can still be measuring the old box, which is the fit that comes back huge.
-    pendingRelayouts.current += 1;
-    const settleTimer = setTimeout(() => {
-      pendingRelayouts.current -= 1;
-      requestRelayout(isLandscape);
-    }, ROTATION_RELAYOUT_SETTLE_MS);
-    // Last resort only: the page's own report is what lifts the veil.
-    const failsafe = setTimeout(() => {
-      outstandingRelayouts.current = 0;
-      pendingRelayouts.current = 0;
-      setPageRefitting(false);
-    }, ROTATION_VEIL_FAILSAFE_MS);
-    return () => {
-      clearTimeout(settleTimer);
-      clearTimeout(failsafe);
-      pendingRelayouts.current = 0;
-    };
-  }, [isLandscape, requestRelayout]);
-  // The veil covers the turn from its first moment, and lifts on the page's last
-  // report, once the new layout is drawn. It also stays up long enough to read
-  // as a wait: a veil that comes and goes inside a few frames is a flash over
-  // the page, not an explanation of it.
-  const veilShownAt = useRef(0);
-  const veilHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (veilHideTimer.current) {
-      clearTimeout(veilHideTimer.current);
-      veilHideTimer.current = null;
-    }
-    if (pageRefitting) {
-      veilShownAt.current = Date.now();
-      setRotationVeilVisible(true);
-      return;
-    }
-    const remaining = ROTATION_VEIL_MIN_MS - (Date.now() - veilShownAt.current);
-    if (remaining <= 0) {
-      setRotationVeilVisible(false);
-      return;
-    }
-    veilHideTimer.current = setTimeout(() => {
-      veilHideTimer.current = null;
-      setRotationVeilVisible(false);
-    }, remaining);
-    return () => {
-      if (veilHideTimer.current) {
-        clearTimeout(veilHideTimer.current);
-        veilHideTimer.current = null;
+  const handleCurrentPageRefit = useCallback(
+    (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => {
+      if (refitting) {
+        noteRefitStart();
+        return;
       }
-    };
-  }, [pageRefitting]);
-  const handleCurrentPageRefit = useCallback((refitting: boolean) => {
-    if (refitting) {
-      return;
-    }
-    outstandingRelayouts.current = Math.max(0, outstandingRelayouts.current - 1);
-    // Only the last ask counts: an early report is the page fitted to the box it
-    // had before the phone finished resizing.
-    if (outstandingRelayouts.current === 0 && pendingRelayouts.current === 0) {
-      setPageRefitting(false);
-    }
-  }, []);
+      noteRefitEnd(origin, didLayout);
+    },
+    [],
+  );
   const [navFullHeight, setNavFullHeight] = useState(96);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('none');
   const [ayahRepeatCount, setAyahRepeatCount] = useState(1);
@@ -2646,7 +2591,7 @@ export default function ReaderScreen() {
           onPageTurn={handlePageTurn}
           onInteractionError={setInteractionError}
           onCurrentPageRefit={handleCurrentPageRefit}
-          relayoutRequest={relayoutRequest}
+          listenForRelayout
           loadingColor={colors.primary}
         />
       ) : null}
@@ -2972,28 +2917,10 @@ export default function ReaderScreen() {
       )}
       {/* The page keeps its place underneath: this only covers the moment it
           takes to lay it out again after the phone was turned. */}
-      <RotationVeil
-        visible={rotationVeilVisible}
-        isDark={isNightTheme}
-        accent={colors.primary}
-        textColor={colors.text}
-      />
+      <RotationVeil isDark={isNightTheme} accent={colors.primary} textColor={colors.text} />
     </View>
   );
 }
-
-/** How long the veil stays up at least, so a fast turn is not a flash. */
-const ROTATION_VEIL_MIN_MS = 400;
-/** When the page is asked again to lay itself out, after the phone resized. */
-const ROTATION_RELAYOUT_SETTLE_MS = 350;
-/** The veil never outlives this, even if the page's report is lost. */
-const ROTATION_VEIL_FAILSAFE_MS = 3000;
-/**
- * The orientation the reader last saw, kept outside the component: a rotation
- * that remounts the screen must still be seen as a change, or the page would
- * never be asked to lay itself out again.
- */
-let lastKnownOrientation: boolean | null = null;
 
 /** Navbar open: a circle drops in (first part), then fills out to the full bar. */
 const NAV_OPEN_MS = 650;

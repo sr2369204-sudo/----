@@ -15,6 +15,7 @@ import Animated, {
 
 import type { Highlight } from '@/features/annotations/types';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
+import type { RefitOrigin } from '@/features/reader/components/rotationTurn';
 import { resolvePagePull, resolvePageTurnIntent } from '@/features/reader/services/page-turn';
 import { perfEnd, perfStart } from '@/features/reader/services/reader-perf';
 import {
@@ -89,9 +90,9 @@ export type SwipePageViewerProps = {
    * Fired by the centred page when it starts and finishes laying itself out
    * again after its box changed size, so the host can cover the work.
    */
-  onCurrentPageRefit?: (refitting: boolean) => void;
+  onCurrentPageRefit?: (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => void;
   /** A host request to lay the centred page out again after the phone turned. */
-  relayoutRequest?: { token: number; scrollMode: boolean } | null;
+  listenForRelayout?: boolean;
 };
 
 const SWIPE_DISTANCE_RATIO = 0.18;
@@ -155,7 +156,7 @@ export function SwipePageViewer({
   onInteractionError,
   loadingColor,
   onCurrentPageRefit,
-  relayoutRequest,
+  listenForRelayout,
 }: SwipePageViewerProps) {
   const [containerWidth, setContainerWidth] = useState(0);
   const containerWidthRef = useRef(0);
@@ -471,7 +472,7 @@ export function SwipePageViewer({
                     onInteractionError={onInteractionError}
                     onReady={markPageReady}
                     onRefitChange={isCurrent ? onCurrentPageRefit : undefined}
-                    relayoutRequest={isCurrent ? relayoutRequest : undefined}
+                    listenForRelayout={isCurrent}
                     onPanStart={isCurrent ? handleWebPanStart : undefined}
                     onPanUpdate={isCurrent ? handleWebPanUpdate : undefined}
                     onPanEnd={isCurrent ? handleWebPanEnd : undefined}
@@ -538,8 +539,8 @@ type PageSlotProps = {
   onBackgroundPress?: () => void;
   onInteractionError: (message: string) => void;
   onReady: (pageNumber: number) => void;
-  onRefitChange?: (refitting: boolean) => void;
-  relayoutRequest?: { token: number; scrollMode: boolean } | null;
+  onRefitChange?: (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => void;
+  listenForRelayout?: boolean;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -577,7 +578,7 @@ const PageSlot = memo(function PageSlot({
   onInteractionError,
   onReady,
   onRefitChange,
-  relayoutRequest,
+  listenForRelayout,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -652,7 +653,7 @@ const PageSlot = memo(function PageSlot({
         onInteractionError={onInteractionError}
         onReady={handleReady}
         onRefitChange={onRefitChange}
-        relayoutRequest={relayoutRequest}
+        listenForRelayout={listenForRelayout}
         onPanStart={onPanStart}
         onPanUpdate={onPanUpdate}
         onPanEnd={onPanEnd}
