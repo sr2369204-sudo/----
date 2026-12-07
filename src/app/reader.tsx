@@ -368,15 +368,37 @@ export default function ReaderScreen() {
       pendingRelayouts.current = 0;
     };
   }, [isLandscape, requestRelayout]);
+  // The veil covers the turn from its first moment, and lifts on the page's last
+  // report, once the new layout is drawn. It also stays up long enough to read
+  // as a wait: a veil that comes and goes inside a few frames is a flash over
+  // the page, not an explanation of it.
+  const veilShownAt = useRef(0);
+  const veilHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (!pageRefitting) {
+    if (veilHideTimer.current) {
+      clearTimeout(veilHideTimer.current);
+      veilHideTimer.current = null;
+    }
+    if (pageRefitting) {
+      veilShownAt.current = Date.now();
+      setRotationVeilVisible(true);
+      return;
+    }
+    const remaining = ROTATION_VEIL_MIN_MS - (Date.now() - veilShownAt.current);
+    if (remaining <= 0) {
       setRotationVeilVisible(false);
       return;
     }
-    // A layout that finishes inside this window is too fast to explain itself:
-    // a veil there would be a flicker, so it never comes up.
-    const show = setTimeout(() => setRotationVeilVisible(true), ROTATION_VEIL_DELAY_MS);
-    return () => clearTimeout(show);
+    veilHideTimer.current = setTimeout(() => {
+      veilHideTimer.current = null;
+      setRotationVeilVisible(false);
+    }, remaining);
+    return () => {
+      if (veilHideTimer.current) {
+        clearTimeout(veilHideTimer.current);
+        veilHideTimer.current = null;
+      }
+    };
   }, [pageRefitting]);
   const handleCurrentPageRefit = useCallback((refitting: boolean) => {
     if (refitting) {
@@ -2960,8 +2982,8 @@ export default function ReaderScreen() {
   );
 }
 
-/** How long a page layout may run before the veil explains the wait. */
-const ROTATION_VEIL_DELAY_MS = 150;
+/** How long the veil stays up at least, so a fast turn is not a flash. */
+const ROTATION_VEIL_MIN_MS = 400;
 /** When the page is asked again to lay itself out, after the phone resized. */
 const ROTATION_RELAYOUT_SETTLE_MS = 350;
 /** The veil never outlives this, even if the page's report is lost. */
