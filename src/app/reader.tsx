@@ -98,8 +98,6 @@ import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
 import { perfStart } from '@/features/reader/services/reader-perf';
 import {
   buildRecitationQueue,
-  describeRecitationScope,
-  seekWindowFor,
   getAvailableAyahRepeatCounts,
   resolveAyahRepeatCount,
   type RecitationQueue,
@@ -1547,32 +1545,10 @@ export default function ReaderScreen() {
   const runRecitation = useCallback(async (scope: RecitationScope) => {
     audioRequest.current += 1;
     player.pause();
-    let queue: RecitationQueue;
-    if (
-      isFullSurahReciter(reciterId) &&
-      (scope.type === 'ayah' || scope.type === 'ayahRange')
-    ) {
-      // One file holds the whole surah: play that file from the start of the
-      // chosen ayah, using the ayah timings, and stop where the ayahs end.
-      const fromAyah = scope.type === 'ayah' ? scope.ayahNumber : scope.fromAyah;
-      const toAyah = scope.type === 'ayah' ? scope.ayahNumber : scope.toAyah;
-      const seek = seekWindowFor(
-        await loadFullSurahAyahTimings(reciterId, scope.surahNumber),
-        fromAyah,
-        toAyah,
-      );
-      if (!seek) {
-        throw new Error('هذا القارئ لا يدعم التشغيل من منتصف السورة.');
-      }
-      const surahQueue = await buildRecitationQueue(
-        reciterId,
-        { type: 'surah', surahNumber: scope.surahNumber },
-        { pageVerseKeys },
-      );
-      queue = { ...surahQueue, scope, label: describeRecitationScope(scope), seek };
-    } else {
-      queue = await buildRecitationQueue(reciterId, scope, { pageVerseKeys });
-    }
+    // The queue builder knows which scopes a reciter can play: a whole-surah
+    // recording with ayah timings plays any range inside it, from its first
+    // ayah to its last.
+    const queue = await buildRecitationQueue(reciterId, scope, { pageVerseKeys });
     queue.tracks = resolveOfflineTracks(reciterId, queue.tracks);
     loadRecitationQueue(queue, null);
   }, [loadRecitationQueue, pageVerseKeys, player, reciterId]);
@@ -1878,9 +1854,8 @@ export default function ReaderScreen() {
     try {
       if (
         isFullSurahReciter(reciterId) &&
-        scope.type !== 'surah' &&
-        scope.type !== 'ayah' &&
-        scope.type !== 'ayahRange'
+        !hasAyahTimings(reciterId) &&
+        scope.type !== 'surah'
       ) {
         setRecitationError(
           'هذا القارئ يدعم تشغيل السورة كاملة من بدايتها فقط، ولا يدعم التشغيل آية بآية.',
@@ -2783,7 +2758,9 @@ export default function ReaderScreen() {
           onSelectReciter={selectReciter}
           onConfirm={(scope) => void startRecitation(scope)}
           onTasmi3={startTasmi3}
-          chapterOnly={scopeIntent === 'play' && isFullSurahReciter(reciterId)}
+          chapterOnly={
+            scopeIntent === 'play' && isFullSurahReciter(reciterId) && !hasAyahTimings(reciterId)
+          }
           ayahSeek={hasAyahTimings(reciterId)}
           rewayah={rewayah}
           onSelectRewayah={selectRewayah}

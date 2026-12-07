@@ -1,12 +1,16 @@
 import {
   ContentUnavailableError,
+  hasAyahTimings,
   isFullSurahReciter,
   quranContentProvider,
   type AyahTimeSpan,
   type RecitationTrack,
 } from '@/features/quran/services/content-provider';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
-import { getOfflineTrackFile } from '@/features/reader/services/recitation-offline';
+import {
+  getOfflineTrackFile,
+  loadFullSurahAyahTimings,
+} from '@/features/reader/services/recitation-offline';
 
 /**
  * A user-chosen playback range. Ranges are resolved into an ordered list of
@@ -187,6 +191,17 @@ export async function buildRecitationQueue(
 ): Promise<RecitationQueue> {
   const label = describeRecitationScope(scope);
 
+  // A whole-surah recording with ayah timings plays any range inside it by
+  // starting the surah file at the range's first ayah and stopping at its
+  // last, so every scope except a whole surah goes through that path.
+  if (
+    isFullSurahReciter(reciterId) &&
+    hasAyahTimings(reciterId) &&
+    scope.type !== 'surah'
+  ) {
+    return buildWholeSurahSlice(reciterId, scope, label, options);
+  }
+
   if (scope.type === 'ayah') {
     // A downloaded surah plays with no connection: no lookup is needed.
     const stored = offlineTracksFor(reciterId, [
@@ -247,6 +262,32 @@ export async function buildRecitationQueue(
     return { scope, label, tracks: await resolveVerseKeyTracks(reciterId, verseKeys) };
   }
 
+  const verseKeys = await verseKeysForScope(scope, options);
+  return {
+    scope,
+    label,
+    tracks: await resolveVerseKeyTracks(reciterId, verseKeys),
+  };
+}
+
+/** Every ayah key of a scope, in reading order. */
+async function verseKeysForScope(
+  scope: Exclude<RecitationScope, { type: 'surah' }>,
+  options: RecitationQueueOptions,
+): Promise<string[]> {
+  if (scope.type === 'ayah') {
+    return [`${scope.surahNumber}:${scope.ayahNumber}`];
+  }
+  if (scope.type === 'ayahRange') {
+    const keys: string[] = [];
+    for (let ayahNumber = scope.fromAyah; ayahNumber <= scope.toAyah; ayahNumber += 1) {
+      keys.push(`${scope.surahNumber}:${ayahNumber}`);
+    }
+    return keys;
+  }
+  if (scope.type === 'juz') {
+    return quranContentProvider.getVerseKeysForJuz(scope.juzNumber);
+  }
   const pages = pageSequence(scope.fromPage, scope.toPage);
   const verseKeyLists = await Promise.all(
     pages.map(async (pageNumber) => {
@@ -263,11 +304,54 @@ export async function buildRecitationQueue(
       return quranContentProvider.getVerseKeysForPage(pageNumber);
     }),
   );
-  return {
-    scope,
-    label,
-    tracks: await resolveVerseKeyTracks(reciterId, verseKeyLists.flat()),
-  };
+  return verseKeyLists.flat();
+}
+
+/**
+ * Plays a range out of a whole-surah recording: the file of every surah the
+ * range touches, and, when it stays inside one surah, the window that starts
+ * at its first ayah and stops at its last. A range that runs across two surahs
+ * plays each file from its start, since one window cannot describe two files.
+ */
+async function buildWholeSurahSlice(
+  reciterId: number,
+  scope: Exclude<RecitationScope, { type: 'surah' }>,
+  label: string,
+  options: RecitationQueueOptions,
+): Promise<RecitationQueue> {
+  const verseKeys = await verseKeysForScope(scope, options);
+  if (verseKeys.length === 0) {
+    throw new ContentUnavailableError('invalid-data', 'لا توجد آيات في النطاق المحدد.');
+  }
+  const chapters = [...new Set(verseKeys.map((key) => Number(key.split(':')[0])))];
+  const stored = offlineTracksFor(
+    reciterId,
+    chapters.map((surahNumber) => ({ surahNumber, ayahNumber: 0 })),
+  );
+  const tracks =
+    stored ??
+    (
+      await Promise.all(
+        chapters.map((chapter) => quranContentProvider.getChapterRecitation(reciterId, chapter)),
+      )
+    ).flat();
+  if (chapters.length > 1) {
+    return { scope, label, tracks };
+  }
+  const firstAyah = Number(verseKeys[0].split(':')[1]);
+  const lastAyah = Number(verseKeys[verseKeys.length - 1].split(':')[1]);
+  const seek = seekWindowFor(
+    await loadFullSurahAyahTimings(reciterId, chapters[0]),
+    firstAyah,
+    lastAyah,
+  );
+  if (!seek) {
+    throw new ContentUnavailableError(
+      'invalid-data',
+      'هذا القارئ لا يدعم التشغيل من منتصف السورة.',
+    );
+  }
+  return { scope, label, tracks, seek };
 }
 
 function pageSequence(fromPage: number, toPage: number): number[] {
