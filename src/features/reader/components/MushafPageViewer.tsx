@@ -138,6 +138,12 @@ type Props = {
    * and the first paint committed. The parent must not reveal a page before this.
    */
   onReady?: () => void;
+  /**
+   * Fired when the page starts and finishes laying itself out again after its
+   * box changed size (a rotation, a split screen). The host covers that work
+   * with a veil instead of letting the reader watch the page rearrange.
+   */
+  onRefitChange?: (refitting: boolean) => void;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -162,6 +168,8 @@ type PageMessage =
     }
   | { type: 'background' }
   | { type: 'ready' }
+  | { type: 'refit-start' }
+  | { type: 'refit-end' }
   | { type: 'font-failed' }
   | { type: 'pan-start'; x: number; y: number }
   | { type: 'pan-update'; dx: number; dy: number }
@@ -230,6 +238,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   onInteractionError,
   onBackgroundPress,
   onReady,
+  onRefitChange,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -287,6 +296,14 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     (message: PageMessage): void => {
       if (message.type === 'ready') {
         handleReady();
+        return;
+      }
+      if (message.type === 'refit-start') {
+        onRefitChange?.(true);
+        return;
+      }
+      if (message.type === 'refit-end') {
+        onRefitChange?.(false);
         return;
       }
       if (message.type === 'font-failed') {
@@ -359,6 +376,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       onPanEnd,
       onPanStart,
       onPanUpdate,
+      onRefitChange,
       onWordPress,
       page.ayahs,
     ],
@@ -2272,11 +2290,13 @@ function scheduleRefit() {
     // Before the first fit, preparePage owns the layout: it runs once the fonts
     // are ready, and it already waits for a real box.
     if (!pageReadySignalled) return;
+    postPageMessage({ type: "refit-start" });
     document.documentElement.classList.remove("page-ready");
     if (pageElement) pageElement.classList.remove("is-ready");
     layOutPage();
     if (pageElement) pageElement.classList.add("is-ready");
     document.documentElement.classList.add("page-ready");
+    postPageMessage({ type: "refit-end" });
   });
 }
 window.addEventListener("resize", scheduleRefit);
@@ -2500,7 +2520,12 @@ function isPageMessage(value: unknown): value is PageMessage {
   if (value.type === 'pan-cancel') {
     return true;
   }
-  if (value.type === 'ready' || value.type === 'font-failed') {
+  if (
+    value.type === 'ready' ||
+    value.type === 'font-failed' ||
+    value.type === 'refit-start' ||
+    value.type === 'refit-end'
+  ) {
     return true;
   }
   if (value.type === 'background') {

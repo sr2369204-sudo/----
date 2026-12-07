@@ -85,6 +85,11 @@ export type SwipePageViewerProps = {
   onInteractionError: (message: string) => void;
   /** Tint of the indicator shown until the centred page has finished painting. */
   loadingColor?: string;
+  /**
+   * Fired by the centred page when it starts and finishes laying itself out
+   * again after its box changed size, so the host can cover the work.
+   */
+  onCurrentPageRefit?: (refitting: boolean) => void;
 };
 
 const SWIPE_DISTANCE_RATIO = 0.18;
@@ -147,6 +152,7 @@ export function SwipePageViewer({
   onPageTurn,
   onInteractionError,
   loadingColor,
+  onCurrentPageRefit,
 }: SwipePageViewerProps) {
   const [containerWidth, setContainerWidth] = useState(0);
   const containerWidthRef = useRef(0);
@@ -461,6 +467,7 @@ export function SwipePageViewer({
                     onBackgroundPress={isCurrent ? onBackgroundPress : undefined}
                     onInteractionError={onInteractionError}
                     onReady={markPageReady}
+                    onRefitChange={isCurrent ? onCurrentPageRefit : undefined}
                     onPanStart={isCurrent ? handleWebPanStart : undefined}
                     onPanUpdate={isCurrent ? handleWebPanUpdate : undefined}
                     onPanEnd={isCurrent ? handleWebPanEnd : undefined}
@@ -527,6 +534,7 @@ type PageSlotProps = {
   onBackgroundPress?: () => void;
   onInteractionError: (message: string) => void;
   onReady: (pageNumber: number) => void;
+  onRefitChange?: (refitting: boolean) => void;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -563,6 +571,7 @@ const PageSlot = memo(function PageSlot({
   onBackgroundPress,
   onInteractionError,
   onReady,
+  onRefitChange,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -636,6 +645,7 @@ const PageSlot = memo(function PageSlot({
         onBackgroundPress={onBackgroundPress}
         onInteractionError={onInteractionError}
         onReady={handleReady}
+        onRefitChange={onRefitChange}
         onPanStart={onPanStart}
         onPanUpdate={onPanUpdate}
         onPanEnd={onPanEnd}
