@@ -469,18 +469,32 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [topicBands]);
 
+  // Keyed by the document: a page reload for any other reason (a size change, a
+  // tajweed toggle) is handed the font again, and a page turn is not.
+  const shubaFontDocumentRef = useRef<string | null>(null);
   const syncShubaDiff = useCallback(() => {
+    const withFont = showShubaDiff && shubaFontDocumentRef.current !== html;
+    if (withFont) {
+      shubaFontDocumentRef.current = html;
+    }
     if (Platform.OS === 'web') {
-      iframeRef.current?.contentWindow?.postMessage(
-        { source: 'mushaf-page-parent', shubaDiff: showShubaDiff },
-        '*',
-      );
+      const frame = iframeRef.current?.contentWindow;
+      frame?.postMessage({ source: 'mushaf-page-parent', shubaDiff: showShubaDiff }, '*');
+      if (withFont) {
+        frame?.postMessage(
+          { source: 'mushaf-page-parent', shubaFont: SHUBA_SUBSET_FONT_SRC },
+          '*',
+        );
+      }
     } else {
+      const fontCall = withFont
+        ? `window.setShubaFont?.(${JSON.stringify(SHUBA_SUBSET_FONT_SRC)}); `
+        : '';
       webViewRef.current?.injectJavaScript(
-        `window.setShubaDiff?.(${JSON.stringify(showShubaDiff)}); true;`,
+        `${fontCall}window.setShubaDiff?.(${JSON.stringify(showShubaDiff)}); true;`,
       );
     }
-  }, [showShubaDiff]);
+  }, [html, showShubaDiff]);
 
   const syncOverlays = useCallback(() => {
     syncSelectedElement();
@@ -1031,11 +1045,6 @@ body.shuba-diff-on .word[data-hafs].shuba-diff-active {
     rgba(41, 98, 158, 0.16) 40%,
     rgba(41, 98, 158, 0) 76%
   );
-}
-@font-face {
-  font-family: "ShubaSubset";
-  src: url("${SHUBA_SUBSET_FONT_SRC}") format("truetype");
-  font-display: block;
 }
 #shuba-diff-pop {
   position: fixed;
@@ -1775,6 +1784,17 @@ function showShubaDiffPop(element) {
   pop.style.top = Math.max(8, below ? rect.bottom + 10 : rect.top - height - 10) + "px";
 }
 
+// The Shuba font is 183 KB of base64. It is handed to the page only while the
+// difference marks are on, and only once per document, so a page that never
+// shows them never carries it and a page turn costs nothing extra.
+window.setShubaFont = function (src) {
+  if (!src || document.getElementById("shuba-subset-font")) return;
+  const style = document.createElement("style");
+  style.id = "shuba-subset-font";
+  style.textContent = '@font-face { font-family: "ShubaSubset"; src: url("' + src + '") format("truetype"); font-display: block; }';
+  document.head.appendChild(style);
+};
+
 window.setShubaDiff = function (on) {
   document.body.classList.toggle("shuba-diff-on", !!on);
   if (!on) hideShubaDiffPop();
@@ -2395,6 +2415,9 @@ window.addEventListener("message", (event) => {
     }
     if (event.data.shubaDiff !== undefined) {
       setShubaDiff(event.data.shubaDiff);
+    }
+    if (event.data.shubaFont !== undefined) {
+      setShubaFont(event.data.shubaFont);
     }
     if (event.data.highlights !== undefined) {
       applyMushafHighlights(event.data.highlights);
