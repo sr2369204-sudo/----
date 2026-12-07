@@ -87,6 +87,7 @@ import {
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
 import { RotationVeil } from '@/features/reader/components/RotationVeil';
+import { ShubaDiffIcon } from '@/features/reader/components/shuba-diff-icon';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
 import {
   loadSelection,
@@ -2526,10 +2527,10 @@ export default function ReaderScreen() {
               pressed && { opacity: 0.75 },
             ]}
           >
-            <Ionicons
-              name="git-compare-outline"
+            <ShubaDiffIcon
               size={18}
               color={showShubaDiff ? SHUBA_DIFF_BLUE : colors.text}
+              accent={showShubaDiff ? SHUBA_DIFF_GOLD_ON : colors.accent}
             />
           </Pressable>
 
@@ -2984,6 +2985,8 @@ const NAV_EXT = 40;
 /** The blue the Shuba difference marks use, and the wash behind its nav button. */
 const SHUBA_DIFF_BLUE = '#29629E';
 const SHUBA_DIFF_WASH = '#E6EEF8';
+/** The gold reads on the pale wash the button turns on, where the theme's gold does not. */
+const SHUBA_DIFF_GOLD_ON = '#8C5E12';
 const NAV_VARIANT: 1 | 2 | 3 = 1;
 const NAV_EASING = {
   1: Easing.bezier(0.22, 0.61, 0.36, 1),
