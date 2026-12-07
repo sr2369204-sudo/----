@@ -19,6 +19,7 @@ import {
   type HighlightElementMap,
 } from '@/features/reader/services/mushaf-page-markup';
 
+import { onPageRelayoutRequest, type RefitOrigin } from '@/features/reader/components/rotationTurn';
 import { friendlyError } from '@/features/errors/friendly-error';
 export type PageTurnDirection = 'next' | 'previous';
 
@@ -141,15 +142,16 @@ type Props = {
   /**
    * Fired when the page starts and finishes laying itself out again after its
    * box changed size (a rotation, a split screen). The host covers that work
-   * with a veil instead of letting the reader watch the page rearrange.
+   * with a veil instead of letting the reader watch the page rearrange. A
+   * report that really laid the page out arrives after the frame that drew it.
    */
-  onRefitChange?: (refitting: boolean) => void;
+  onRefitChange?: (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => void;
   /**
-   * A request from the host to lay the page out again, because the phone was
-   * turned. It carries the mode the host wants, so the page never has to read
-   * an orientation from a viewport that may still be reporting the old size.
+   * Whether this page should take the host's re-layout requests. It carries the
+   * mode the host wants, so the page never has to read an orientation from a
+   * viewport that may still be reporting the old size.
    */
-  relayoutRequest?: { token: number; scrollMode: boolean } | null;
+  listenForRelayout?: boolean;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -174,8 +176,8 @@ type PageMessage =
     }
   | { type: 'background' }
   | { type: 'ready' }
-  | { type: 'refit-start' }
-  | { type: 'refit-end' }
+  | { type: 'refit-start'; origin?: RefitOrigin }
+  | { type: 'refit-end'; origin?: RefitOrigin; laidOut?: boolean }
   | { type: 'font-failed' }
   | { type: 'pan-start'; x: number; y: number }
   | { type: 'pan-update'; dx: number; dy: number }
@@ -245,7 +247,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   onBackgroundPress,
   onReady,
   onRefitChange,
-  relayoutRequest,
+  listenForRelayout,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -306,11 +308,15 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         return;
       }
       if (message.type === 'refit-start') {
-        onRefitChange?.(true);
+        onRefitChange?.(true, message.origin === 'host' ? 'host' : 'self', false);
         return;
       }
       if (message.type === 'refit-end') {
-        onRefitChange?.(false);
+        onRefitChange?.(
+          false,
+          message.origin === 'host' ? 'host' : 'self',
+          message.laidOut === true,
+        );
         return;
       }
       if (message.type === 'font-failed') {
@@ -581,26 +587,24 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(syncSelectedElement, [syncSelectedElement]);
 
   // The host asks for a re-layout when the phone is turned. Nothing here waits
-  // for a resize event the WebView may never deliver.
+  // for a resize event the WebView may never deliver, and the ask is not state:
+  // it comes straight from the turn, which is what lets the veil go up before
+  // this screen has re-rendered for the new shape.
   useEffect(() => {
-    if (!relayoutRequest) {
+    if (!listenForRelayout) {
       return;
     }
-    if (Platform.OS === 'web') {
-      iframeRef.current?.contentWindow?.postMessage(
-        {
-          source: 'mushaf-page-parent',
-          relayout: true,
-          scrollMode: relayoutRequest.scrollMode,
-        },
-        '*',
-      );
-    } else {
-      webViewRef.current?.injectJavaScript(
-        `window.relayoutMushafPage?.(${relayoutRequest.scrollMode}); true;`,
-      );
-    }
-  }, [relayoutRequest]);
+    return onPageRelayoutRequest((scrollMode) => {
+      if (Platform.OS === 'web') {
+        iframeRef.current?.contentWindow?.postMessage(
+          { source: 'mushaf-page-parent', relayout: true, scrollMode },
+          '*',
+        );
+      } else {
+        webViewRef.current?.injectJavaScript(`window.relayoutMushafPage?.(${scrollMode}); true;`);
+      }
+    });
+  }, [listenForRelayout]);
 
   useEffect(syncRecitationAyah, [syncRecitationAyah]);
 
@@ -2270,48 +2274,19 @@ function viewportScrollMode() {
 
 setScrollMode(viewportScrollMode());
 
-/** Runs done after count frames: that is when those frames have been drawn. */
-function afterFrames(count, done) {
-  if (count <= 0) {
-    done();
-    return;
-  }
-  requestAnimationFrame(function () {
-    afterFrames(count - 1, done);
-  });
-}
-
 /**
- * Reveals the re-laid-out page and only then tells the host the refit is over.
- * The fit rewrites every row height and every glyph size, so the page is not
- * drawn on the frame that runs it: the metrics settle on the frame after, a
- * font that lands later re-shapes the text on a second pass, and the reveal
- * itself needs a frame to be painted. The host lifts its veil on this report,
- * so reporting from the end of the fit is what lifted the veil off a page that
- * was still being drawn.
+ * Reveals the re-laid-out page and reports the refit over on the first frame
+ * the browser has actually painted. A frame callback runs before its frame is
+ * painted, so the task queued from inside it is the first moment the new
+ * metrics are on screen. The host lifts its veil on this report: anything later
+ * than this frame is the reader waiting at a page that is already drawn.
  */
-function finishRefit(reveal) {
-  const report = function () {
-    afterFrames(2, function () {
-      postPageMessage({ type: "refit-end" });
-    });
-  };
-  afterFrames(2, function () {
+function finishRefit(reveal, origin) {
+  requestAnimationFrame(function () {
     reveal();
-    const fonts = document.fonts && document.fonts.ready;
-    if (fonts && typeof fonts.then === "function") {
-      let reported = false;
-      const once = function () {
-        if (reported) return;
-        reported = true;
-        report();
-      };
-      fonts.then(once, once);
-      // A font that never lands must not keep the page covered.
-      setTimeout(once, 900);
-      return;
-    }
-    report();
+    setTimeout(function () {
+      postPageMessage({ type: "refit-end", origin: origin, laidOut: true });
+    }, 0);
   });
 }
 
@@ -2327,7 +2302,7 @@ function relayoutNow(scrollMode) {
   if (typeof scrollMode === "boolean") hostScrollMode = scrollMode;
   const modeChanged = setScrollMode(viewportScrollMode());
   if (!boxIsMeasured() || !pageReadySignalled) {
-    postPageMessage({ type: "refit-end" });
+    postPageMessage({ type: "refit-end", origin: "host", laidOut: false });
     return;
   }
   if (
@@ -2335,17 +2310,17 @@ function relayoutNow(scrollMode) {
     pageElement.clientWidth === fittedWidth &&
     pageElement.clientHeight === fittedHeight
   ) {
-    postPageMessage({ type: "refit-end" });
+    postPageMessage({ type: "refit-end", origin: "host", laidOut: false });
     return;
   }
-  postPageMessage({ type: "refit-start" });
+  postPageMessage({ type: "refit-start", origin: "host" });
   document.documentElement.classList.remove("page-ready");
   if (pageElement) pageElement.classList.remove("is-ready");
   layOutPage();
   finishRefit(function () {
     if (pageElement) pageElement.classList.add("is-ready");
     document.documentElement.classList.add("page-ready");
-  });
+  }, "host");
 }
 
 window.relayoutMushafPage = relayoutNow;
@@ -2412,14 +2387,14 @@ function scheduleRefit() {
     // Before the first fit, preparePage owns the layout: it runs once the fonts
     // are ready, and it already waits for a real box.
     if (!pageReadySignalled) return;
-    postPageMessage({ type: "refit-start" });
+    postPageMessage({ type: "refit-start", origin: "self" });
     document.documentElement.classList.remove("page-ready");
     if (pageElement) pageElement.classList.remove("is-ready");
     layOutPage();
     finishRefit(function () {
       if (pageElement) pageElement.classList.add("is-ready");
       document.documentElement.classList.add("page-ready");
-    });
+    }, "self");
   });
 }
 window.addEventListener("resize", scheduleRefit);
