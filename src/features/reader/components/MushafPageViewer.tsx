@@ -2270,6 +2270,51 @@ function viewportScrollMode() {
 
 setScrollMode(viewportScrollMode());
 
+/** Runs done after count frames: that is when those frames have been drawn. */
+function afterFrames(count, done) {
+  if (count <= 0) {
+    done();
+    return;
+  }
+  requestAnimationFrame(function () {
+    afterFrames(count - 1, done);
+  });
+}
+
+/**
+ * Reveals the re-laid-out page and only then tells the host the refit is over.
+ * The fit rewrites every row height and every glyph size, so the page is not
+ * drawn on the frame that runs it: the metrics settle on the frame after, a
+ * font that lands later re-shapes the text on a second pass, and the reveal
+ * itself needs a frame to be painted. The host lifts its veil on this report,
+ * so reporting from the end of the fit is what lifted the veil off a page that
+ * was still being drawn.
+ */
+function finishRefit(reveal) {
+  const report = function () {
+    afterFrames(2, function () {
+      postPageMessage({ type: "refit-end" });
+    });
+  };
+  afterFrames(2, function () {
+    reveal();
+    const fonts = document.fonts && document.fonts.ready;
+    if (fonts && typeof fonts.then === "function") {
+      let reported = false;
+      const once = function () {
+        if (reported) return;
+        reported = true;
+        report();
+      };
+      fonts.then(once, once);
+      // A font that never lands must not keep the page covered.
+      setTimeout(once, 900);
+      return;
+    }
+    report();
+  });
+}
+
 /**
  * Lays the page out again, on the host's word. The host knows the phone was
  * turned; a WebView does not always report that as a resize, and a page that is
@@ -2297,9 +2342,10 @@ function relayoutNow(scrollMode) {
   document.documentElement.classList.remove("page-ready");
   if (pageElement) pageElement.classList.remove("is-ready");
   layOutPage();
-  if (pageElement) pageElement.classList.add("is-ready");
-  document.documentElement.classList.add("page-ready");
-  postPageMessage({ type: "refit-end" });
+  finishRefit(function () {
+    if (pageElement) pageElement.classList.add("is-ready");
+    document.documentElement.classList.add("page-ready");
+  });
 }
 
 window.relayoutMushafPage = relayoutNow;
@@ -2370,9 +2416,10 @@ function scheduleRefit() {
     document.documentElement.classList.remove("page-ready");
     if (pageElement) pageElement.classList.remove("is-ready");
     layOutPage();
-    if (pageElement) pageElement.classList.add("is-ready");
-    document.documentElement.classList.add("page-ready");
-    postPageMessage({ type: "refit-end" });
+    finishRefit(function () {
+      if (pageElement) pageElement.classList.add("is-ready");
+      document.documentElement.classList.add("page-ready");
+    });
   });
 }
 window.addEventListener("resize", scheduleRefit);
