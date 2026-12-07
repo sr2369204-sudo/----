@@ -2,65 +2,40 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  DEFAULT_HAFS_RECITER_ID,
   DEFAULT_SHUBAH_RECITER_ID,
-  SHUBAH_COMING_SOON,
   SHUBAH_RECITERS,
+  SHUBAH_STYLE,
   QuranComContentProvider,
   getShubahReciter,
   hasAyahTimings,
   isFullSurahReciter,
   isRewayah,
   isShubahReciter,
+  reciterForRewayah,
 } from '../src/features/quran/services/content-provider.ts';
+import { getReciterPortrait } from '../src/features/quran/services/reciter-portraits.ts';
 
 const provider = new QuranComContentProvider();
 
-/** The folders verified on 7 Dec 2026, mp3quran first. */
-const VERIFIED_FOLDERS = [
-  'https://cdn.mp3quran.net/audio/ahmad-deeban/r2',
-  'https://cdn.mp3quran.net/audio/ali-hudhaifi/r3',
-  'https://cdn.mp3quran.net/audio/saber-abdulhakam/r7',
-  'https://archive.org/download/shayaa-altamimy-shuaba',
-  'https://archive.org/download/syed-abdul-sattar',
-  'https://archive.org/download/way2sona_20151222_2053',
-];
-
-test('the Shubah list holds the reciters whose Mushaf was verified whole', () => {
-  assert.deepEqual(
-    SHUBAH_RECITERS.map((reciter) => reciter.server),
-    VERIFIED_FOLDERS,
+test('the Shubah list holds the one recording that carries ayah timings', () => {
+  assert.equal(SHUBAH_RECITERS.length, 1);
+  const [reciter] = SHUBAH_RECITERS;
+  assert.equal(reciter.name, 'صابر عبد الحكم');
+  assert.equal(
+    reciter.server,
+    'https://media.way2quran.com/saber-abdel-hakam/shubah-an-asim',
+    'the folder whose files the bundled timings were measured on',
   );
-  for (const reciter of SHUBAH_RECITERS) {
-    assert.ok(reciter.name.trim().length > 0, 'every reciter carries a name');
-    assert.match(reciter.server, /^https:\/\//);
-    assert.ok(!reciter.server.endsWith('/'), 'the folder is stored without a trailing slash');
-    // No source publishes ayah timings measured on a Shubah recording yet.
-    assert.equal(reciter.timings, null);
-  }
-});
-
-test('the Shubah ids stay clear of the Hafs and timed reciter ids', () => {
-  const ids = new Set();
-  for (const reciter of SHUBAH_RECITERS) {
-    assert.ok(reciter.id < 0, 'a whole-surah reciter keeps a negative id');
-    assert.ok(!ids.has(reciter.id), 'ids are unique');
-    ids.add(reciter.id);
-    assert.ok(Math.abs(reciter.id) > 200000, 'the Shubah range is its own');
-    assert.equal(isShubahReciter(reciter.id), true);
-    assert.equal(getShubahReciter(reciter.id), reciter);
-    assert.equal(isFullSurahReciter(reciter.id), true);
-  }
-  assert.equal(isShubahReciter(7), false);
-  assert.equal(getShubahReciter(7), undefined);
-  assert.equal(DEFAULT_SHUBAH_RECITER_ID, SHUBAH_RECITERS[0].id);
-});
-
-test('a Shubah reciter claims no ayah timings until a timing source is filled in', () => {
-  // A Shubah id sits past the timed offset, so the list is asked first; without
-  // that check these reciters would advertise timings they do not have.
-  for (const reciter of SHUBAH_RECITERS) {
-    assert.equal(hasAyahTimings(reciter.id), false);
-  }
+  assert.ok(!reciter.server.endsWith('/'), 'the folder is stored without a trailing slash');
+  assert.equal(reciter.timings, 'bundled');
+  assert.equal(DEFAULT_SHUBAH_RECITER_ID, reciter.id);
+  assert.equal(isShubahReciter(reciter.id), true);
+  assert.equal(getShubahReciter(reciter.id), reciter);
+  assert.equal(isFullSurahReciter(reciter.id), true);
+  assert.equal(hasAyahTimings(reciter.id), true, 'the bundled timings start any ayah');
+  assert.equal(isShubahReciter(DEFAULT_HAFS_RECITER_ID), false);
+  assert.equal(getShubahReciter(DEFAULT_HAFS_RECITER_ID), undefined);
 });
 
 test('the riwaya values the setting stores are the two the app knows', () => {
@@ -70,41 +45,64 @@ test('the riwaya values the setting stores are the two the app knows', () => {
   assert.equal(isRewayah(''), false);
 });
 
-test('the Shubah riwaya offers no reciter until an ayah-level recording exists', async () => {
+test('the Shubah riwaya offers that reciter with no request', async () => {
   const reciters = await provider.getReciters('shubah');
-  assert.deepEqual(reciters, []);
-  assert.match(SHUBAH_COMING_SOON, /قريبًا/);
+  assert.deepEqual(reciters, [
+    { id: SHUBAH_RECITERS[0].id, name: 'صابر عبد الحكم', style: SHUBAH_STYLE },
+  ]);
 });
 
 test('every Shubah surah is one file inside the reciter folder', async () => {
-  for (const reciter of SHUBAH_RECITERS) {
-    const first = await provider.getChapterRecitation(reciter.id, 1);
-    assert.deepEqual(first, [
-      { surahNumber: 1, ayahNumber: 0, url: `${reciter.server}/001.mp3` },
+  const reciter = SHUBAH_RECITERS[0];
+  for (const surahNumber of [1, 50, 114]) {
+    const tracks = await provider.getChapterRecitation(reciter.id, surahNumber);
+    assert.deepEqual(tracks, [
+      {
+        surahNumber,
+        ayahNumber: 0,
+        url: `${reciter.server}/${String(surahNumber).padStart(3, '0')}.mp3`,
+      },
     ]);
-    const middle = await provider.getChapterRecitation(reciter.id, 50);
-    assert.equal(middle[0].url, `${reciter.server}/050.mp3`);
-    const last = await provider.getChapterRecitation(reciter.id, 114);
-    assert.equal(last[0].url, `${reciter.server}/114.mp3`);
   }
-  await assert.rejects(
-    provider.getChapterRecitation(SHUBAH_RECITERS[0].id, 115),
-    RangeError,
-  );
-  await assert.rejects(
-    provider.getChapterRecitation(SHUBAH_RECITERS[0].id, 0),
-    RangeError,
-  );
+  await assert.rejects(provider.getChapterRecitation(reciter.id, 115), RangeError);
+  await assert.rejects(provider.getChapterRecitation(reciter.id, 0), RangeError);
 });
 
-test('an ayah of a Shubah reciter plays the surah file it sits in', async () => {
+test('an ayah of the Shubah reciter plays the surah file it sits in', async () => {
   const reciter = SHUBAH_RECITERS[0];
   const url = await provider.getAyahAudioUrl(reciter.id, 2, 255);
   assert.equal(url, `${reciter.server}/002.mp3`);
 });
 
-test('a Shubah recording without timings reports none instead of guessing', async () => {
+test('the Shubah reciter answers every ayah of a surah from the bundled timings', async () => {
   const reciter = SHUBAH_RECITERS[0];
-  assert.equal(await provider.getFullSurahAyahTimings(reciter.id, 1), null);
-  assert.equal(await provider.getFullSurahAyahTimings(reciter.id, 114), null);
+  const spans = await provider.getFullSurahAyahTimings(reciter.id, 2);
+  assert.equal(spans.length, 286, 'البقرة carries 286 ayahs');
+  assert.equal(spans[0].ayahNumber, 1);
+  assert.equal(spans[spans.length - 1].ayahNumber, 286);
+  for (const span of spans) {
+    assert.ok(span.endMs > span.startMs, `${span.ayahNumber} lasts`);
+  }
+  assert.ok(spans[0].startMs > 0, 'the basmala comes before ayah 1');
+  assert.ok(spans[spans.length - 1].endMs < 9258000, 'the last ayah ends inside the file');
+  assert.equal(await provider.getFullSurahAyahTimings(reciter.id, 114).then((list) => list.length), 6);
+  await assert.rejects(provider.getFullSurahAyahTimings(reciter.id, 115), RangeError);
+});
+
+test('the Shubah reciter carries a photo taken from the source page', () => {
+  const portrait = getReciterPortrait(DEFAULT_SHUBAH_RECITER_ID);
+  assert.ok(portrait);
+  assert.equal(portrait.imageKey, 'saber-abdul-hakam');
+  assert.equal(
+    portrait.sourceUrl,
+    'https://way2quran.com/ar/reciters/saber-abdel-hakam/shubah-an-asim',
+  );
+  assert.equal(getReciterPortrait(-200000), undefined, 'no id outside the list gets a photo');
+});
+
+test('a riwaya only ever plays its own reciter', () => {
+  assert.equal(reciterForRewayah('shubah', DEFAULT_HAFS_RECITER_ID), DEFAULT_SHUBAH_RECITER_ID);
+  assert.equal(reciterForRewayah('shubah', SHUBAH_RECITERS[0].id), SHUBAH_RECITERS[0].id);
+  assert.equal(reciterForRewayah('hafs', SHUBAH_RECITERS[0].id), DEFAULT_HAFS_RECITER_ID);
+  assert.equal(reciterForRewayah('hafs', 217), 217);
 });

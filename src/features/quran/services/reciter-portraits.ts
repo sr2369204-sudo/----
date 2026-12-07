@@ -31,7 +31,8 @@ export type ReciterPortraitImageKey =
   | 'idris-abkar'
   | 'abdullah-juhani'
   | 'muhammad-ayyub'
-  | 'abdulmohsen-obaikan';
+  | 'abdulmohsen-obaikan'
+  | 'saber-abdul-hakam';
 
 export type ReciterPortrait = {
   imageKey: ReciterPortraitImageKey;
@@ -262,6 +263,14 @@ const portraits: Record<number, ReciterPortrait> = {
     sourceUrl: 'https://www.nourelquran.com/international/reader.php?id=151&lang=ar',
     credit: 'Noor Al-Quran',
     license: 'Unverified; permission required',
+  },
+  // صابر عبد الحكم, the Shubah reciter: the photo his own page carries at the
+  // source the audio streams from.
+  [-(200000 + 1)]: {
+    imageKey: 'saber-abdul-hakam',
+    sourceUrl: 'https://way2quran.com/ar/reciters/saber-abdel-hakam/shubah-an-asim',
+    credit: 'way2quran (media.way2quran.com/imgs/saber-abdel-hakam.jpg)',
+    license: 'Not stated on the page; used at the owner\'s decision',
   },
 };
 

@@ -24,7 +24,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 
 import { Spacing } from '@/constants/theme';
 import { ReciterAvatar } from '@/features/quran/components/reciter-avatar';
-import { SHUBAH_COMING_SOON, quranContentProvider } from '@/features/quran/services/content-provider';
+import { quranContentProvider, reciterForRewayah } from '@/features/quran/services/content-provider';
 import type { QuranSurahSummary } from '@/features/quran/types';
 import { LocalQuranCache } from '@/features/quran/services/local-quran-cache';
 import { normalizeSurahSearch } from '@/features/quran/services/surah-search';
@@ -90,8 +90,11 @@ export default function SettingsScreen() {
   const appVersion = Constants.expoConfig?.version;
   const database = useSQLiteContext();
   const themePreference = useReaderPreferencesStore((state) => state.themePreference);
-  const reciterId = useReaderPreferencesStore((state) => state.reciterId);
+  const storedReciterId = useReaderPreferencesStore((state) => state.reciterId);
   const rewayah = useReaderPreferencesStore((state) => state.rewayah);
+  // The reciter shown is the one the chosen riwaya owns, so a Hafs id left in
+  // storage never shows as the pick under شعبة.
+  const reciterId = reciterForRewayah(rewayah, storedReciterId);
   const savedError = useReaderPreferencesStore((state) => state.error);
   const setPreferences = useReaderPreferencesStore((state) => state.setPreferences);
   const setPreferenceError = useReaderPreferencesStore((state) => state.setError);
@@ -385,9 +388,7 @@ export default function SettingsScreen() {
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.text }]}>القارئ المفضّل</Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>
-            {rewayah === 'shubah'
-              ? SHUBAH_COMING_SOON
-              : 'تظهر هنا أسماء القرّاء الذين تتوفر لهم تسجيلات آيات من المصدر. تسجيل الكلمة متاح من المقاطع التي يوفرها المصدر.'}
+            {'تظهر هنا أسماء القرّاء الذين تتوفر لهم تسجيلات آيات من المصدر. تسجيل الكلمة متاح من المقاطع التي يوفرها المصدر.'}
           </Text>
           {recitersQuery.isPending ? (
             <Text style={[styles.body, { color: colors.textSecondary }]}>جارٍ تحميل القرّاء…</Text>
@@ -465,7 +466,10 @@ export default function SettingsScreen() {
           ملفات تلاوة ياسر الدوسري وإبراهيم الدوسري وبندر بليلة وإسلام صبحي وماهر المعيقلي، وتوقيتات الآيات المستخدمة لتتبع الآية أثناء التلاوة، من موقع mp3quran.net.
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
-          صور القرّاء من ويكيميديا كومنز بعد قصّها مربعة: أحمد العجمي (أحمد زين، CC BY-SA 3.0)، سعد الغامدي (هيثم الدخين، CC BY-SA 4.0)، صلاح البدير (Salah Al Budair، CC BY-SA 4.0)، أحمد نعينع (NeinaaQari، CC BY-SA 4.0)، عبدالمحسن القاسم (شيخ شريف، CC BY 4.0).
+          {'تلاوة رواية شعبة عن عاصم للقارئ صابر عبد الحكم من موقع way2quran.com، وتوقيتات آياتها من Qur\'anic Universal Audio الصادر عن QUD Technologies (https://qud.dev)، مستخدمة داخل التطبيق بموجب ترخيص QUA Dataset License 1.0، ولا تُعرض للتحميل. Credit: QUD Technologies - Qur\'anic Universal Audio (https://qud.dev).'}
+        </Text>
+        <Text style={[styles.version, { color: colors.textSecondary }]}>
+          صور القرّاء من ويكيميديا كومنز بعد قصّها مربعة: أحمد العجمي (أحمد زين، CC BY-SA 3.0)، سعد الغامدي (هيثم الدخين، CC BY-SA 4.0)، صلاح البدير (Salah Al Budair، CC BY-SA 4.0)، أحمد نعينع (NeinaaQari، CC BY-SA 4.0)، عبدالمحسن القاسم (شيخ شريف، CC BY 4.0)، وصورة صابر عبد الحكم من صفحة القارئ على way2quran.com.
         </Text>
       </ScrollView>
 

@@ -54,10 +54,10 @@ import { SqliteAnnotationRepository } from '@/features/annotations/repositories/
 import type { Highlight, SavedWord } from '@/features/annotations/types';
 import {
   ContentUnavailableError,
-  SHUBAH_COMING_SOON,
   hasAyahTimings,
   isFullSurahReciter,
   quranContentProvider,
+  reciterForRewayah,
   type AyahWordTiming,
   type RecitationTrack,
   type Rewayah,
@@ -195,8 +195,11 @@ export default function ReaderScreen() {
   // followed word by word, and a word only lasts a few hundred milliseconds.
   const recitationPlaylist = useAudioPlaylist({ loop: 'none', updateInterval: 150 });
   const recitationStatus = useAudioPlaylistStatus(recitationPlaylist);
-  const reciterId = useReaderPreferencesStore((state) => state.reciterId);
+  const storedReciterId = useReaderPreferencesStore((state) => state.reciterId);
   const rewayah = useReaderPreferencesStore((state) => state.rewayah);
+  // The two riwayat never share a reciter id, so the one that plays is the one
+  // the chosen riwaya owns; the stored id is kept for the other riwaya.
+  const reciterId = reciterForRewayah(rewayah, storedReciterId);
   const selection = useReaderSelectionStore((state) => state.selection);
   const selectWord = useReaderSelectionStore((state) => state.selectWord);
   const selectAyah = useReaderSelectionStore((state) => state.selectAyah);
@@ -1873,12 +1876,6 @@ export default function ReaderScreen() {
     setRecitationBusy(true);
     setRecitationError(null);
     try {
-      // Shubah has no reciter yet, so there is nothing to play; the reader says
-      // so instead of falling back to a whole-surah file.
-      if (rewayah === 'shubah') {
-        setRecitationError(SHUBAH_COMING_SOON);
-        return;
-      }
       if (
         isFullSurahReciter(reciterId) &&
         scope.type !== 'surah' &&
