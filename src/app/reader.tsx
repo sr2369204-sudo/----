@@ -95,6 +95,7 @@ import {
   type RefitOrigin,
 } from '@/features/reader/components/rotationTurn';
 import { ShubaDiffIcon } from '@/features/reader/components/shuba-diff-icon';
+import { useShubaWordAudio } from '@/features/reader/hooks/use-shuba-word-audio';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
 import {
   loadSelection,
@@ -201,7 +202,7 @@ export default function ReaderScreen() {
   // Resolves surah, juz, and ayah references from the on-device index so the
   // reader can navigate without a connection once the pages are saved.
   const quranCache = useMemo(() => new LocalQuranCache(database), [database]);
-  const player = useAudioPlayer(null);
+  const player = useAudioPlayer(null, { updateInterval: 100 });
   const playerStatus = useAudioPlayerStatus(player);
   // A tighter interval than the 500ms default: the word being recited has to be
   // followed word by word, and a word only lasts a few hundred milliseconds.
@@ -291,6 +292,26 @@ export default function ReaderScreen() {
   const [displaySaveError, setDisplaySaveError] = useState<string | null>(null);
   const [highlightError, setHighlightError] = useState<string | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
+  // The listen button in the شعبة difference card plays one word out of its
+  // surah's recording. It uses the same player as a word's pronunciation, so a
+  // word never sounds over the recitation or over another clip.
+  const pauseRecitationForWord = useCallback(() => {
+    recitationPlaylist.pause();
+  }, [recitationPlaylist]);
+  const shubaWordAudio = useShubaWordAudio(player, playerStatus, {
+    onBeforePlay: pauseRecitationForWord,
+    onError: setAudioError,
+  });
+  const stopShubaWordAudio = shubaWordAudio.stop;
+  const forgetShubaWordSource = shubaWordAudio.forgetSource;
+  // A recitation that starts from the player's own play button ends the word
+  // sound too: two recitations at once is exactly what this button must not
+  // cause.
+  useEffect(() => {
+    if (recitationStatus.playing) {
+      stopShubaWordAudio();
+    }
+  }, [recitationStatus.playing, stopShubaWordAudio]);
   const [interactionError, setInteractionError] = useState<string | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -1598,6 +1619,7 @@ export default function ReaderScreen() {
 
   const runRecitation = useCallback(async (scope: RecitationScope) => {
     const requestId = (audioRequest.current += 1);
+    stopShubaWordAudio();
     player.pause();
     // The queue builder knows which scopes a reciter can play: a whole-surah
     // recording with ayah timings plays any range inside it, from its first
@@ -1637,7 +1659,7 @@ export default function ReaderScreen() {
       }
     }
     loadRecitationQueue(queue, null);
-  }, [loadRecitationQueue, pageVerseKeys, player, reciterId]);
+  }, [loadRecitationQueue, pageVerseKeys, player, reciterId, stopShubaWordAudio]);
 
   const startTasmi3 = useCallback((requestedScope: RecitationScope) => {
     const selectedScope =
@@ -1739,6 +1761,8 @@ export default function ReaderScreen() {
     const requestId = ++audioRequest.current;
     setAudioError(null);
     recitationPlaylist.pause();
+    // The player is about to hold a word clip instead of a surah file.
+    forgetShubaWordSource();
     let audioUrl: string | null;
     if (currentSelection.type === 'word') {
       // Rebuilt from the word's position: the `audio_url` carried by the API
@@ -1768,7 +1792,7 @@ export default function ReaderScreen() {
     }
     player.replace({ uri: audioUrl });
     player.play();
-  }, [player, recitationPlaylist, runRecitation]);
+  }, [forgetShubaWordSource, player, recitationPlaylist, runRecitation]);
 
   const stopAudio = useCallback(() => {
     audioRequest.current += 1;
@@ -1785,8 +1809,9 @@ export default function ReaderScreen() {
     // reciter stays picked while the reader turns the page to look something up.
     hideNavbar();
     audioRequest.current += 1;
+    stopShubaWordAudio();
     player.pause();
-  }, [hideNavbar, player]);
+  }, [hideNavbar, player, stopShubaWordAudio]);
 
   const toggleBookmark = useCallback((surahNumber: number, ayahNumber: number) => {
     const repository = new SqliteAnnotationRepository(database);
@@ -2575,6 +2600,9 @@ export default function ReaderScreen() {
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
           showTajweed={showTajweed}
           showShubaDiff={showShubaDiff}
+          shubaWordAudio={shubaWordAudio.state}
+          onShubaWordAudioPress={shubaWordAudio.play}
+          onShubaWordAudioStop={shubaWordAudio.stop}
           isDark={isNightTheme}
           highlights={highlights}
           hiddenAyahIds={tasmi3HiddenAyahIds}

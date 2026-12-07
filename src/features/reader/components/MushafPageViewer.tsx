@@ -10,6 +10,10 @@ import type { MushafPage } from '@/features/quran/types';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import { shubaDiffWord } from '@/features/reader/data/hafs-shuba-diff';
+import type {
+  ShubaWordAudioState,
+  ShubaWordAudioTarget,
+} from '@/features/reader/hooks/use-shuba-word-audio';
 import { SHUBA_SUBSET_FONT_SRC } from '@/features/reader/assets/shuba-subset-font-base64';
 import {
   buildHighlightElements,
@@ -73,6 +77,15 @@ type Props = {
    * line under it, and answers a tap on one of those words with both readings.
    */
   showShubaDiff?: boolean;
+  /**
+   * The word whose Shuba sound is playing right now. The difference card shows
+   * a spinner while its surah file opens and a stop square while it is heard.
+   */
+  shubaWordAudio?: ShubaWordAudioState | null;
+  /** A press on the listen button next to the شعبة word. */
+  onShubaWordAudioPress?: (target: ShubaWordAudioTarget) => void;
+  /** The card closed, or its button was pressed again, while the word played. */
+  onShubaWordAudioStop?: () => void;
   isDark: boolean;
   highlights: Highlight[];
   /**
@@ -174,6 +187,13 @@ type PageMessage =
       rect: ElementRect;
       gesture: 'tap' | 'longPress';
     }
+  | {
+      type: 'shuba-word-audio';
+      surahNumber: number;
+      ayahNumber: number;
+      position: number;
+    }
+  | { type: 'shuba-word-audio-stop' }
   | { type: 'background' }
   | { type: 'ready' }
   | { type: 'refit-start'; origin?: RefitOrigin }
@@ -231,6 +251,9 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   markerScale = 1,
   showTajweed,
   showShubaDiff = false,
+  shubaWordAudio = null,
+  onShubaWordAudioPress,
+  onShubaWordAudioStop,
   isDark,
   highlights,
   selectedElementIds,
@@ -347,6 +370,18 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         onBackgroundPress?.();
         return;
       }
+      if (message.type === 'shuba-word-audio-stop') {
+        onShubaWordAudioStop?.();
+        return;
+      }
+      if (message.type === 'shuba-word-audio') {
+        onShubaWordAudioPress?.({
+          surahNumber: message.surahNumber,
+          ayahNumber: message.ayahNumber,
+          position: message.position,
+        });
+        return;
+      }
       const ayahExists = page.ayahs.some(
         (ayah) =>
           ayah.surahNumber === message.surahNumber &&
@@ -390,6 +425,8 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       onPanStart,
       onPanUpdate,
       onRefitChange,
+      onShubaWordAudioPress,
+      onShubaWordAudioStop,
       onWordPress,
       page.ayahs,
     ],
@@ -565,6 +602,30 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   }, [syncTasmi3Reveal]);
 
   useEffect(syncShubaDiff, [syncShubaDiff]);
+
+  // The listen button in the difference card follows the sound it started: it
+  // spins while the surah's file opens and turns into a stop square while the
+  // word is heard. The page keeps no player of its own, so the host is the one
+  // that knows when the word ends.
+  const syncShubaWordAudio = useCallback(() => {
+    const value = { key: shubaWordAudio?.key ?? null, phase: shubaWordAudio?.phase ?? 'idle' };
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(
+        { source: 'mushaf-page-parent', shubaWordAudio: value },
+        '*',
+      );
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.setShubaWordAudio?.(${JSON.stringify(value)}); true;`,
+      );
+    }
+  }, [shubaWordAudio]);
+
+  // A page that reloads its document (a size change, the tajweed toggle) is
+  // handed the current sound state again, exactly like the difference marks.
+  useEffect(() => {
+    syncShubaWordAudio();
+  }, [html, syncShubaWordAudio]);
 
   const onNativeMessage = useCallback(
     (event: WebViewMessageEvent): void => {
@@ -1125,7 +1186,7 @@ body.shuba-diff-on .word[data-hafs].shuba-diff-active {
 #shuba-diff-pop {
   position: fixed;
   z-index: 70;
-  width: 216px;
+  width: 228px;
   padding: 10px 12px 12px;
   border-radius: 14px;
   border: 1px solid rgba(41, 98, 158, 0.45);
@@ -1174,7 +1235,36 @@ body.shuba-diff-on .word[data-hafs].shuba-diff-active {
   font-family: system-ui, -apple-system, "Noto Naskh Arabic", serif;
   font-size: 21px;
   line-height: 1.6;
+  flex: 1 1 auto;
+  min-width: 0;
   color: ${isDark ? '#f2ead8' : '#12211c'};
+}
+/* The listen button sits beside the شعبة tag, so the reader hears exactly the
+   word printed next to it. It carries no data-kind: a press on it is a sound,
+   never a selection. */
+#shuba-diff-pop .shuba-diff-listen {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid ${isDark ? 'rgba(169, 205, 242, 0.34)' : 'rgba(41, 98, 158, 0.34)'};
+  background: ${isDark ? 'rgba(169, 205, 242, 0.12)' : 'rgba(41, 98, 158, 0.10)'};
+  color: ${isDark ? '#a9cdf2' : '#29629e'};
+  -webkit-tap-highlight-color: transparent;
+}
+#shuba-diff-pop .shuba-diff-listen[data-state="playing"] {
+  border-color: ${isDark ? 'rgba(169, 205, 242, 0.6)' : 'rgba(41, 98, 158, 0.6)'};
+  background: ${isDark ? 'rgba(169, 205, 242, 0.26)' : 'rgba(41, 98, 158, 0.22)'};
+}
+#shuba-diff-pop .shuba-diff-spin {
+  animation: shuba-diff-spin 0.9s linear infinite;
+}
+@keyframes shuba-diff-spin {
+  to { transform: rotate(360deg); }
 }
 #tasmi3-word-pop {
   position: fixed;
@@ -1810,9 +1900,56 @@ function fillTasmi3Detail(pop, expected, raw, glyphs) {
 // reader closes it by tapping anywhere on the page, like the word tools.
 let shubaDiffTapped = null;
 
+// The listen button's three faces. The spinner is drawn only while the surah's
+// file opens, so a reader on a slow connection sees that the press landed.
+const SHUBA_LISTEN_ICONS = {
+  idle: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>',
+  loading: '<svg class="shuba-diff-spin" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 4a8 8 0 1 1-8 8"/></svg>',
+  playing: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>',
+};
+// What the host last reported about the word being heard.
+let shubaWordAudio = { key: null, phase: "idle" };
+
+function paintShubaListen() {
+  const pop = document.getElementById("shuba-diff-pop");
+  const button = pop && pop.querySelector(".shuba-diff-listen");
+  if (!button) return;
+  const key = pop.dataset.key || "";
+  const phase = shubaWordAudio.key === key ? shubaWordAudio.phase : "idle";
+  button.dataset.state = phase;
+  button.innerHTML = SHUBA_LISTEN_ICONS[phase] || SHUBA_LISTEN_ICONS.idle;
+  button.setAttribute(
+    "aria-label",
+    phase === "playing"
+      ? "\u0625\u064a\u0642\u0627\u0641"
+      : phase === "loading"
+        ? "\u062c\u0627\u0631 \u062a\u062d\u0636\u064a\u0631 \u0627\u0644\u0635\u0648\u062a"
+        : "\u0627\u0633\u062a\u0645\u0627\u0639 \u0644\u0643\u0644\u0645\u0629 \u0634\u0639\u0628\u0629",
+  );
+}
+
+// The host owns the sound: it knows when the word ends, when another sound
+// starts, and whether the file is still opening.
+window.setShubaWordAudio = function (value) {
+  shubaWordAudio =
+    value && typeof value === "object"
+      ? { key: value.key || null, phase: value.phase || "idle" }
+      : { key: null, phase: "idle" };
+  paintShubaListen();
+};
+
 function hideShubaDiffPop() {
   const pop = document.getElementById("shuba-diff-pop");
-  if (pop) pop.hidden = true;
+  if (pop) {
+    // Closing the card ends its word too: the reader dismissed what he was
+    // looking at, and a word playing from a card that is gone is a sound with
+    // nothing on screen to explain it.
+    if (!pop.hidden && pop.dataset.key && shubaWordAudio.key === pop.dataset.key) {
+      shubaWordAudio = { key: null, phase: "idle" };
+      postPageMessage({ type: "shuba-word-audio-stop" });
+    }
+    pop.hidden = true;
+  }
   if (shubaDiffTapped) shubaDiffTapped.classList.remove("shuba-diff-active");
   shubaDiffTapped = null;
 }
@@ -1838,12 +1975,17 @@ function showShubaDiffPop(element) {
       '<div class="shuba-diff-title">\u0627\u0644\u0627\u062e\u062a\u0644\u0627\u0641 \u0645\u0639 \u0631\u0648\u0627\u064a\u0629 \u0634\u0639\u0628\u0629</div>' +
       '<div class="shuba-diff-kind" data-kind="kind"></div>' +
       '<div class="shuba-diff-row"><span class="shuba-diff-tag">\u062d\u0641\u0635</span><span class="shuba-diff-text" data-reading="hafs"></span></div>' +
-      '<div class="shuba-diff-row"><span class="shuba-diff-tag shuba">\u0634\u0639\u0628\u0629</span><span class="shuba-diff-text" data-reading="shuba"></span></div>';
+      '<div class="shuba-diff-row"><span class="shuba-diff-tag shuba">\u0634\u0639\u0628\u0629</span><button type="button" class="shuba-diff-listen" data-state="idle">' +
+      SHUBA_LISTEN_ICONS.idle +
+      '</button><span class="shuba-diff-text" data-reading="shuba"></span></div>';
     document.body.appendChild(pop);
   }
   if (shubaDiffTapped) shubaDiffTapped.classList.remove("shuba-diff-active");
   shubaDiffTapped = element;
   element.classList.add("shuba-diff-active");
+  // The card carries the word it belongs to, so the listen button and the host
+  // name the same word without a second lookup.
+  pop.dataset.key = element.dataset.surah + ":" + element.dataset.ayah + ":" + element.dataset.pos;
   pop.querySelector('[data-reading="hafs"]').textContent = shubaDiffText(element.dataset.hafs);
   pop.querySelector('[data-reading="shuba"]').textContent = shubaDiffText(element.dataset.shuba);
   pop.querySelector('[data-kind="kind"]').textContent = element.dataset.shubaKind || "";
@@ -1858,6 +2000,7 @@ function showShubaDiffPop(element) {
   const below = rect.bottom + height + 16 < window.innerHeight;
   pop.style.left = left + "px";
   pop.style.top = Math.max(8, below ? rect.bottom + 10 : rect.top - height - 10) + "px";
+  paintShubaListen();
 }
 
 // The Shuba font is 183 KB of base64. It is handed to the page only while the
@@ -2511,6 +2654,34 @@ document.addEventListener("click", (event) => {
     swallowClick = false;
     return;
   }
+  // The listen button of the difference card is a sound, not a selection: the
+  // press is answered before any of the page's own tap handling runs, so the
+  // card stays open while the word plays.
+  const listen = event.target.closest(".shuba-diff-listen");
+  if (listen) {
+    const card = listen.closest("#shuba-diff-pop");
+    const key = card && card.dataset.key;
+    if (key) {
+      const parts = key.split(":");
+      const sounding = shubaWordAudio.key === key && shubaWordAudio.phase !== "idle";
+      if (sounding) {
+        shubaWordAudio = { key: null, phase: "idle" };
+        paintShubaListen();
+        postPageMessage({ type: "shuba-word-audio-stop" });
+      } else {
+        // The spinner goes up at once; the host confirms it when the file opens.
+        shubaWordAudio = { key: key, phase: "loading" };
+        paintShubaListen();
+        postPageMessage({
+          type: "shuba-word-audio",
+          surahNumber: Number(parts[0]),
+          ayahNumber: Number(parts[1]),
+          position: Number(parts[2]),
+        });
+      }
+    }
+    return;
+  }
   // A word the take flagged answers a tap with the word and what he said for
   // it, and nothing else on the page moves.
   const flaggedWord = event.target.closest(".word.tasmi3-flagged");
@@ -2589,6 +2760,9 @@ window.addEventListener("message", (event) => {
     if (event.data.shubaFont !== undefined) {
       setShubaFont(event.data.shubaFont);
     }
+    if (event.data.shubaWordAudio !== undefined) {
+      window.setShubaWordAudio(event.data.shubaWordAudio);
+    }
     if (event.data.highlights !== undefined) {
       applyMushafHighlights(event.data.highlights);
     }
@@ -2628,6 +2802,22 @@ function isPageMessage(value: unknown): value is PageMessage {
     value.type === 'refit-end'
   ) {
     return true;
+  }
+  if (value.type === 'shuba-word-audio-stop') {
+    return true;
+  }
+  if (value.type === 'shuba-word-audio') {
+    return (
+      typeof value.surahNumber === 'number' &&
+      Number.isInteger(value.surahNumber) &&
+      value.surahNumber > 0 &&
+      typeof value.ayahNumber === 'number' &&
+      Number.isInteger(value.ayahNumber) &&
+      value.ayahNumber > 0 &&
+      typeof value.position === 'number' &&
+      Number.isInteger(value.position) &&
+      value.position > 0
+    );
   }
   if (value.type === 'background') {
     return true;
