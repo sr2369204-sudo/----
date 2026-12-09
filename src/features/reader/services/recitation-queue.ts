@@ -8,6 +8,7 @@ import {
   type RecitationTrack,
 } from '@/features/quran/services/content-provider';
 import { loadHaramSurah } from '@/features/quran/services/haram-word-timings';
+import { HARAM_COVERED_SURAHS } from '@/features/quran/services/haram-word-timings';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
 import {
   getOfflineTrackFile,
@@ -334,9 +335,12 @@ async function buildHaramQueue(
   if (scope.type === 'surah') {
     const slices = await slicesOf(scope.surahNumber);
     if (slices.length === 0) {
+      const name =
+        BUNDLED_SURAH_DIRECTORY.surahs.find((entry) => entry.surahNumber === scope.surahNumber)
+          ?.nameArabic ?? '';
       throw new ContentUnavailableError(
         'invalid-data',
-        'لا يوجد تسجيل من الحرم لهذه السورة.',
+        `لا يوجد تسجيل من الحرم لسورة ${name}. تسجيلات الحرم تغطي ${HARAM_COVERED_SURAHS.length} سورة فقط، والسور غير المتاحة باهتة في القائمة.`,
       );
     }
     return { scope, label, tracks: slices.map((slice) => trackOf(scope.surahNumber, slice)) };
@@ -363,7 +367,7 @@ async function buildHaramQueue(
   if (tracks.length === 0) {
     throw new ContentUnavailableError(
       'invalid-data',
-      'لا يوجد تسجيل من الحرم لهذه الآيات.',
+      `لا يوجد تسجيل من الحرم للآيات المختارة. تسجيلات الحرم تغطي ${HARAM_COVERED_SURAHS.length} سورة فقط، والسور غير المتاحة باهتة في القائمة.`,
     );
   }
   return { scope, label, tracks };

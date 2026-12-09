@@ -926,6 +926,14 @@ type ScopeDialogProps = {
   onClose: () => void;
   chapterOnly: boolean;
   ayahSeek?: boolean;
+  /**
+   * Surahs this reciter never recorded: still listed, so the reader sees the
+   * whole mushaf, but dimmed and not selectable. A reciter that covers only
+   * part of it must say so rather than stay silent when a surah is played.
+   */
+  unavailableSurahs?: readonly number[];
+  /** One line above the surah list saying what the reciter does cover. */
+  availabilityNote?: string;
   /** The reading the reciter list belongs to, and how to change it. */
   rewayah?: Rewayah;
   onSelectRewayah?: (rewayah: Rewayah) => void;
@@ -951,6 +959,8 @@ export function RecitationScopeDialog({
   onClose,
   chapterOnly,
   ayahSeek = false,
+  unavailableSurahs,
+  availabilityNote,
   rewayah,
   onSelectRewayah,
   intent = 'play',
@@ -1202,43 +1212,59 @@ export function RecitationScopeDialog({
           )}
 
           {mode === 'surah' && (
-            <ScrollView style={styles.scopeList} contentContainerStyle={styles.scopeListContent}>
-              {(surahs ?? []).map((surah) => {
-                const selected = surah.surahNumber === parseNumber(surahValue);
-                return (
-                  <Pressable
-                    key={surah.surahNumber}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => setSurahValue(String(surah.surahNumber))}
-                    style={[
-                      styles.scopeChoice,
-                      {
-                        backgroundColor: selected ? `${colors.primary}14` : colors.background,
-                        borderColor: selected ? colors.primary : colors.border,
-                      },
-                    ]}>
-                    <View
+            <>
+              {availabilityNote && (
+                <Text style={[styles.hintText, { color: colors.textSecondary }]}>
+                  {availabilityNote}
+                </Text>
+              )}
+              <ScrollView style={styles.scopeList} contentContainerStyle={styles.scopeListContent}>
+                {(surahs ?? []).map((surah) => {
+                  const selected = surah.surahNumber === parseNumber(surahValue);
+                  const unavailable = unavailableSurahs?.includes(surah.surahNumber) ?? false;
+                  return (
+                    <Pressable
+                      key={surah.surahNumber}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected, disabled: unavailable }}
+                      disabled={unavailable}
+                      onPress={() => setSurahValue(String(surah.surahNumber))}
                       style={[
-                        styles.scopeNumberBadge,
-                        { backgroundColor: selected ? colors.primary : colors.backgroundSelected },
+                        styles.scopeChoice,
+                        {
+                          backgroundColor: selected ? `${colors.primary}14` : colors.background,
+                          borderColor: selected ? colors.primary : colors.border,
+                          opacity: unavailable ? 0.45 : 1,
+                        },
                       ]}>
-                      <Text
+                      <View
                         style={[
-                          styles.scopeChoiceNumber,
-                          { color: selected ? colors.onPrimary : colors.primary },
+                          styles.scopeNumberBadge,
+                          { backgroundColor: selected ? colors.primary : colors.backgroundSelected },
                         ]}>
-                        {toArabicDigits(surah.surahNumber)}
+                        <Text
+                          style={[
+                            styles.scopeChoiceNumber,
+                            { color: selected ? colors.onPrimary : colors.primary },
+                          ]}>
+                          {toArabicDigits(surah.surahNumber)}
+                        </Text>
+                      </View>
+                      <Text style={[styles.scopeChoiceName, { color: colors.text }]}>
+                        {surah.nameArabic}
                       </Text>
-                    </View>
-                    <Text style={[styles.scopeChoiceName, { color: colors.text }]}>
-                      {surah.nameArabic}
-                    </Text>
-                    {selected && <Ionicons name="checkmark-circle" size={20} color={colors.primary} />}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+                      {unavailable ? (
+                        <Text style={[styles.scopeUnavailableText, { color: colors.textSecondary }]}>
+                          غير متاح
+                        </Text>
+                      ) : (
+                        selected && <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </>
           )}
 
           {mode === 'juz' && (
@@ -2087,6 +2113,10 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     textAlign: 'right',
+  },
+  scopeUnavailableText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   juzGrid: {
     flexDirection: 'row-reverse',

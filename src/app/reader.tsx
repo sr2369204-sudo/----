@@ -75,6 +75,10 @@ import {
 } from '@/features/reader/services/recitation-offline';
 import { isWindowedTrack, windowedRecordingUrls } from '@/features/reader/services/recording-cache';
 import {
+  HARAM_COVERED_SURAHS,
+  HARAM_UNCOVERED_SURAHS,
+} from '@/features/quran/services/haram-word-timings';
+import {
   downloadPercent,
   isStoredTrackUri,
 } from '@/features/reader/services/recitation-download-progress';
@@ -2062,13 +2066,19 @@ export default function ReaderScreen() {
       await runRecitation(scope);
       setScopeDialogOpen(false);
     } catch (error) {
-      setRecitationError(
-        friendlyError(error, 'تعذر تشغيل التلاوة.'),
-      );
+      const message = friendlyError(error, 'تعذر تشغيل التلاوة.');
+      setRecitationError(message);
+      // The dialog that showed the error closes on its own once a scope is
+      // picked, and a recitation started from the page's play menu has no
+      // dialog at all: without this banner a reciter that has nothing to play
+      // for this surah looked like a tap that did nothing.
+      if (!scopeDialogOpen && !playMenuOpen) {
+        setInteractionError(message);
+      }
     } finally {
       setRecitationBusy(false);
     }
-  }, [reciterId, rewayah, runRecitation]);
+  }, [playMenuOpen, reciterId, rewayah, runRecitation, scopeDialogOpen]);
 
   const closeRecitation = useCallback(() => {
     pendingSeekRef.current = null;
@@ -3084,6 +3094,12 @@ export default function ReaderScreen() {
           onTasmi3={startTasmi3}
           chapterOnly={
             scopeIntent === 'play' && isFullSurahReciter(reciterId) && !hasAyahTimings(reciterId)
+          }
+          unavailableSurahs={isHaramReciter(reciterId) ? HARAM_UNCOVERED_SURAHS : undefined}
+          availabilityNote={
+            isHaramReciter(reciterId)
+              ? `تسجيلات الحرم تغطي ${toArabicDigits(HARAM_COVERED_SURAHS.length)} سورة من ${toArabicDigits(114)}؛ السور الباهتة غير متاحة.`
+              : undefined
           }
           ayahSeek={hasAyahTimings(reciterId)}
           rewayah={rewayah}
