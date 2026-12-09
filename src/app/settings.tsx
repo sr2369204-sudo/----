@@ -2,7 +2,7 @@ import { Link } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import Constants from 'expo-constants';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -33,7 +33,16 @@ import {
 import type { QuranSurahSummary } from '@/features/quran/types';
 import { LocalQuranCache } from '@/features/quran/services/local-quran-cache';
 import { normalizeSurahSearch } from '@/features/quran/services/surah-search';
-import { downloadRecitationSurahs } from '@/features/reader/services/recitation-offline';
+import {
+  cancelRecitationDownload,
+  getRecitationDownloadSnapshot,
+  startRecitationDownload,
+  subscribeRecitationDownload,
+} from '@/features/reader/services/recitation-download-store';
+import {
+  downloadPercentOf,
+  downloadSummaryLine,
+} from '@/features/reader/services/recitation-download-state';
 import {
   deleteRecitations,
   getRecitationStoredBytes,
@@ -90,11 +99,16 @@ export default function SettingsScreen() {
   const setPreferenceError = useReaderPreferencesStore((state) => state.setError);
   const [saving, setSaving] = useState(false);
   const [recitationPickerOpen, setRecitationPickerOpen] = useState(false);
-  const [recitationDownloading, setRecitationDownloading] = useState(false);
-  const [recitationProgress, setRecitationProgress] = useState<RecitationDownloadProgress | null>(null);
   const [recitationStatuses, setRecitationStatuses] = useState<Record<number, boolean>>({});
-  const [surahStates, setSurahStates] = useState<Record<number, SurahDownloadState>>({});
-  const recitationCancelRef = useRef(false);
+  // The download lives outside this screen, so leaving Settings and coming back
+  // shows the same percentage, counts and sheikh instead of an empty box.
+  const downloadSnapshot = useSyncExternalStore(
+    subscribeRecitationDownload,
+    getRecitationDownloadSnapshot,
+    getRecitationDownloadSnapshot,
+  );
+  const recitationDownloading = downloadSnapshot?.running ?? false;
+  const surahStates = downloadSnapshot?.surahs ?? {};
   const [recitationRevision, setRecitationRevision] = useState(0);
   // The download asks for its own riwaya and sheikh instead of reading the
   // favourite reciter list, which no longer exists. Until he picks one, the
@@ -189,31 +203,11 @@ export default function SettingsScreen() {
     }
   }
 
-  async function downloadRecitations(surahNumbers: number[]): Promise<void> {
-    setRecitationDownloading(true);
-    recitationCancelRef.current = false;
+  function downloadRecitations(surahNumbers: number[]): void {
     setPreferenceError(null);
-    setSurahStates({});
-    try {
-      await downloadRecitationSurahs(downloadReciterId, surahNumbers, {
-        onProgress: setRecitationProgress,
-        onSurahProgress: setSurahStates,
-        shouldCancel: () => recitationCancelRef.current,
-      });
-    } catch (error) {
-      setPreferenceError(
-        friendlyError(error, 'تعذر تحميل التلاوة.'),
-      );
-    } finally {
-      if (directoryQuery.data?.surahs) {
-        setRecitationStatuses(
-          await getRecitationSurahStatuses(downloadReciterId, directoryQuery.data.surahs),
-        );
-      }
-      setRecitationRevision((value) => value + 1);
-      setRecitationDownloading(false);
-      setRecitationProgress(null);
-    }
+    const reciterName =
+      downloadRecitersQuery.data?.find((reciter) => reciter.id === downloadReciterId)?.name ?? '';
+    startRecitationDownload(downloadReciterId, reciterName, surahNumbers);
   }
 
   function removeRecitations(): void {
@@ -261,6 +255,22 @@ export default function SettingsScreen() {
       await getRecitationSurahStatuses(downloadReciterId, directoryQuery.data.surahs),
     );
   }, [directoryQuery.data, downloadReciterId]);
+
+  // The download finishes wherever the reader happens to be, so the statuses and
+  // the stored size are refreshed here when it ends, not inside the button that
+  // started it.
+  const downloadWasRunning = useRef(false);
+  useEffect(() => {
+    const running = downloadSnapshot?.running ?? false;
+    if (downloadWasRunning.current && !running) {
+      void refreshRecitationStatuses();
+      setRecitationRevision((value) => value + 1);
+      if (downloadSnapshot?.error) {
+        setPreferenceError(downloadSnapshot.error);
+      }
+    }
+    downloadWasRunning.current = running;
+  }, [downloadSnapshot, refreshRecitationStatuses]);
 
   return (
     <SafeAreaView style={StyleSheet.flatten([styles.safeArea, { backgroundColor: colors.background }])}>
@@ -479,12 +489,16 @@ export default function SettingsScreen() {
         failed={Boolean(directoryQuery.error)}
         onRetry={() => void directoryQuery.refetch()}
         onDownloadRecitation={(surahNumbers) => downloadRecitations(surahNumbers)}
-        onCancelRecitation={() => {
-          recitationCancelRef.current = true;
-        }}
+        onCancelRecitation={() => cancelRecitationDownload()}
         recitationDownloading={recitationDownloading}
         recitationStatuses={recitationStatuses}
-        recitationProgress={recitationProgress}
+        recitationProgress={
+          downloadSnapshot && downloadSnapshot.running
+            ? { done: downloadSnapshot.done, total: downloadSnapshot.total }
+            : null
+        }
+        downloadLabel={downloadSummaryLine(downloadSnapshot)}
+        downloadPercent={downloadPercentOf(downloadSnapshot)}
         surahStates={surahStates}
         onOpen={refreshRecitationStatuses}
         onClose={() => setRecitationPickerOpen(false)}
@@ -581,6 +595,8 @@ function SurahDownloadPicker({
   recitationDownloading,
   recitationStatuses,
   recitationProgress,
+  downloadLabel,
+  downloadPercent,
   surahStates,
   onOpen,
   onClose,
@@ -591,11 +607,14 @@ function SurahDownloadPicker({
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
-  onDownloadRecitation: (surahNumbers: number[]) => Promise<void>;
+  onDownloadRecitation: (surahNumbers: number[]) => void;
   onCancelRecitation: () => void;
   recitationDownloading: boolean;
   recitationStatuses: Record<number, boolean>;
   recitationProgress: RecitationDownloadProgress | null;
+  /** Which sheikh is being stored and how far, kept outside the screen. */
+  downloadLabel: string | null;
+  downloadPercent: number | null;
   surahStates: Record<number, SurahDownloadState>;
   onOpen?: () => void;
   onClose: () => void;
@@ -737,14 +756,10 @@ function SurahDownloadPicker({
                 <View style={styles.pickerProgress}>
                   <View style={styles.progressHeader}>
                     <Text style={[styles.progressTitle, { color: colors.text }]}>
-                      {`تحميل التلاوة: ${toArabicNumbers(recitationProgress.done)} من ${toArabicNumbers(recitationProgress.total)}`}
+                      {downloadLabel ?? `تحميل التلاوة: ${toArabicNumbers(recitationProgress.done)} من ${toArabicNumbers(recitationProgress.total)}`}
                     </Text>
                     <Text style={[styles.progressPercent, { color: colors.primary }]}>
-                      {`${toArabicNumbers(
-                        recitationProgress.total > 0
-                          ? Math.round((recitationProgress.done / recitationProgress.total) * 100)
-                          : 0,
-                      )}٪`}
+                      {`${toArabicNumbers(downloadPercent ?? 0)}٪`}
                     </Text>
                   </View>
                   <DownloadProgressBar
@@ -898,9 +913,8 @@ function SurahDownloadPicker({
                   onPress={() => {
                     const targets =
                       selected.length > 0 ? selected : summary?.failedNumbers ?? [];
-                    void onDownloadRecitation(targets).then(() => {
-                      setSelected([]);
-                    });
+                    onDownloadRecitation(targets);
+                    setSelected([]);
                   }}
                   style={[styles.primaryButton, { backgroundColor: colors.primary, borderColor: colors.primary }]}>
                   <Ionicons name="musical-notes-outline" size={18} color={colors.background} />
