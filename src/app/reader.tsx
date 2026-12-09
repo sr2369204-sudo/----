@@ -68,6 +68,7 @@ import {
   type Rewayah,
 } from '@/features/quran/services/content-provider';
 import {
+  downloadHaramPrayer,
   downloadRecitationTrack,
   loadFullSurahAyahTimings,
   resolveOfflineTracks,
@@ -156,6 +157,13 @@ const PAGE_QUERY_RETRY_COUNT = 2;
 const MUSHAF_FONT_SIZE = 44;
 /** Gap between the floating recitation player and the bottom safe area. */
 const RECITATION_PLAYER_BOTTOM_GAP = 10;
+/**
+ * How many different Haram prayers a single recitation fetches before it
+ * starts. One prayer holds a few ayat, so a page or a short range needs one or
+ * two; the cap keeps a long range from fetching hundreds of megabytes before
+ * the first ayah is heard.
+ */
+const MAX_HARAM_PREFETCH = 6;
 /**
  * Fills for the thematic-section bands, cycled in order so two neighbouring
  * sections on the same page never share a colour. Translucent, so the words
@@ -1671,13 +1679,58 @@ export default function ReaderScreen() {
     // file it leaves behind is the one the offline download keeps, so that ayah
     // stays on the device afterwards.
     const firstTrack = queue.tracks[0];
-    // An ayah that plays as a window inside a longer recording (a Haram prayer)
-    // is streamed, never fetched whole: the file runs for most of an hour, and
-    // the player only has to jump into it. Fetching it first is what left the
-    // play button spinning for minutes on a whole surah.
-    const windowedTrack =
-      firstTrack !== undefined &&
-      (firstTrack.startMs !== undefined || isHaramReciter(reciterId));
+    // A Haram ayah plays a window inside one long prayer, and a prayer streamed
+    // straight into the player never started on the phone: the dock sat on the
+    // ayah with an empty bar while every reciter that plays a file already on
+    // the device worked. So the prayer is fetched to the device first, once,
+    // and every ayah inside it then plays from there. A prayer that cannot be
+    // fetched keeps its network URL, which still gives the stream its chance.
+    if (firstTrack && isHaramReciter(reciterId)) {
+      const missing = [
+        ...new Set(queue.tracks.map((track) => track.url)),
+      ]
+        .filter((url) => !isStoredTrackUri(url))
+        .slice(0, MAX_HARAM_PREFETCH);
+      if (missing.length > 0) {
+        setRecitationLoad({ preparing: true, percent: null });
+        let reportedPercent: number | null = null;
+        try {
+          for (const url of missing) {
+            if (requestId !== audioRequest.current) {
+              return;
+            }
+            const stored = await downloadHaramPrayer(reciterId, url, (progress) => {
+              const percent = downloadPercent(progress);
+              if (percent === reportedPercent) {
+                return;
+              }
+              reportedPercent = percent;
+              setRecitationLoad({ preparing: percent === null, percent });
+            });
+            for (const track of queue.tracks) {
+              if (track.url === url) {
+                track.url = stored;
+              }
+            }
+          }
+        } catch {
+          // Whatever did not arrive stays on its network URL below.
+        } finally {
+          setRecitationLoad(null);
+        }
+        if (requestId !== audioRequest.current) {
+          return;
+        }
+      }
+      loadRecitationQueue(queue, null);
+      return;
+    }
+    // An ayah that plays as a window inside a longer recording is streamed, not
+    // fetched whole: the file runs for most of an hour, and the player only has
+    // to jump into it. Fetching it first is what left the play button spinning
+    // for minutes on a whole surah. (A Haram prayer never gets here: it was
+    // already fetched to the device above.)
+    const windowedTrack = firstTrack !== undefined && firstTrack.startMs !== undefined;
     if (
       firstTrack &&
       !windowedTrack &&
@@ -2233,6 +2286,40 @@ export default function ReaderScreen() {
     }, 12000);
     return () => clearTimeout(timer);
   }, [recitationQueue, recitationTrackStartMs, recitationStatus.isLoaded]);
+
+  /**
+   * The dock's play button. A windowed ayah is a slice of a long file, so
+   * pressing play outside that slice (before it, or after it ended) jumps back
+   * to the ayah's own start instead of playing the prayer from its beginning.
+   */
+  const toggleRecitationPlay = useCallback(() => {
+    if (recitationStatus.playing) {
+      recitationPlaylist.pause();
+      return;
+    }
+    const startMs = recitationTrackStartMs;
+    const endMs = recitationTrackEndMs;
+    const positionMs = recitationStatus.currentTime * 1000;
+    const outsideWindow =
+      startMs !== null &&
+      (positionMs < startMs - 500 || (endMs !== null && positionMs >= endMs - 60));
+    if (outsideWindow && startMs !== null) {
+      void recitationPlaylist
+        .seekTo(startMs / 1000)
+        .catch(() => undefined)
+        .then(() => {
+          recitationPlaylist.play();
+        });
+      return;
+    }
+    recitationPlaylist.play();
+  }, [
+    recitationPlaylist,
+    recitationStatus.currentTime,
+    recitationStatus.playing,
+    recitationTrackEndMs,
+    recitationTrackStartMs,
+  ]);
 
   useEffect(() => {
     if (recitationTrackEndMs === null || !recitationStatus.playing) {
@@ -2900,9 +2987,7 @@ export default function ReaderScreen() {
           onCycleRate={() => setPlaybackRate((rate) => nextPlaybackRate(rate))}
           sleepTimerMinutes={sleepTimerMinutes}
           onCycleSleepTimer={() => setSleepTimerMinutes((minutes) => nextSleepTimer(minutes))}
-          onTogglePlay={() =>
-            recitationStatus.playing ? recitationPlaylist.pause() : recitationPlaylist.play()
-          }
+          onTogglePlay={toggleRecitationPlay}
           onSeek={(seconds) => void recitationPlaylist.seekTo(seconds)}
           onNext={() => skipRecitationAyah(1)}
           onPrevious={() => skipRecitationAyah(-1)}
@@ -2927,7 +3012,13 @@ export default function ReaderScreen() {
       {visibleAudioError && (
         <Text accessibilityRole="alert" style={styles.error}>{visibleAudioError}</Text>
       )}
-      {interactionError && <Text accessibilityRole="alert" style={styles.error}>{interactionError}</Text>}
+      {interactionError && (
+        <Text
+          accessibilityRole="alert"
+          style={[styles.error, recitationQueue ? styles.errorAbovePlayer : null]}>
+          {interactionError}
+        </Text>
+      )}
       {navigationError && !navigationOpen && (
         <Text accessibilityRole="alert" style={styles.error}>{navigationError}</Text>
       )}
@@ -3876,6 +3967,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.two,
     textAlign: 'right',
+  },
+  /**
+   * The floating player is pinned over the bottom of the screen, so a message
+   * about the recitation has to clear it: an error hidden behind the player is
+   * the same as no error at all.
+   */
+  errorAbovePlayer: {
+    marginBottom: 200,
+    zIndex: 96,
   },
   navigationOverlay: {
     flex: 1,
