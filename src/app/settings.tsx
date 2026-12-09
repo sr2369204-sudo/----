@@ -434,7 +434,10 @@ export default function SettingsScreen() {
           ملفات تلاوة ياسر الدوسري وماهر المعيقلي من موقع everyayah.com، وباقي القراء وملفاتهم وتوقيتات الآيات من موقع quran.com.
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
-          {'تلاوة رواية شعبة عن عاصم للقارئ صابر عبد الحكم من موقع mp3quran.net، وتوقيتات آياتها من Qur\'anic Universal Audio الصادر عن QUD Technologies (https://qud.dev)، مستخدمة داخل التطبيق بموجب ترخيص QUA Dataset License 1.0، ولا تُعرض للتحميل. Credit: QUD Technologies - Qur\'anic Universal Audio (https://qud.dev).'}
+          {'تلاوة رواية شعبة عن عاصم للقارئ صابر عبد الحكم من موقع mp3quran.net، وتوقيتات آياتها وكلماتها من Qur\'anic Universal Audio الصادر عن QUD Technologies (https://qud.dev)، مستخدمة داخل التطبيق بموجب ترخيص QUA Dataset License 1.0، ولا تُعرض للتحميل. Credit: QUD Technologies - Qur\'anic Universal Audio (https://qud.dev).'}
+        </Text>
+        <Text style={[styles.version, { color: colors.textSecondary }]}>
+          {'صوت كلمة الشعبة يُشغَّل من تسجيل السورة نفسه على موقع way2quran.com (https://way2quran.com)، وهو التسجيل الذي قيست عليه التوقيتات.'}
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
           {'تلاوة «المصحف المجود» للقارئ ماهر المعيقلي وتوقيتات آياتها من موقع mp3quran.net (https://mp3quran.net).'}

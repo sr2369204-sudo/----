@@ -32,6 +32,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  Dimensions,
   Easing,
   Modal,
   PanResponder,
@@ -91,7 +92,14 @@ import {
 } from '@/features/reader/components/RecitationPlayer';
 import { SwipePageViewer } from '@/features/reader/components/SwipePageViewer';
 import { RotationVeil } from '@/features/reader/components/RotationVeil';
+import {
+  beginTurn,
+  noteRefitEnd,
+  noteRefitStart,
+  type RefitOrigin,
+} from '@/features/reader/components/rotationTurn';
 import { ShubaDiffIcon } from '@/features/reader/components/shuba-diff-icon';
+import { useCardWordAudio } from '@/features/reader/hooks/use-card-word-audio';
 import { SelectionToolbar } from '@/features/reader/components/SelectionToolbar';
 import {
   loadSelection,
@@ -200,7 +208,7 @@ export default function ReaderScreen() {
   // Resolves surah, juz, and ayah references from the on-device index so the
   // reader can navigate without a connection once the pages are saved.
   const quranCache = useMemo(() => new LocalQuranCache(database), [database]);
-  const player = useAudioPlayer(null);
+  const player = useAudioPlayer(null, { updateInterval: 100 });
   const playerStatus = useAudioPlayerStatus(player);
   // A tighter interval than the 500ms default: the word being recited has to be
   // followed word by word, and a word only lasts a few hundred milliseconds.
@@ -290,6 +298,43 @@ export default function ReaderScreen() {
   const [displaySaveError, setDisplaySaveError] = useState<string | null>(null);
   const [highlightError, setHighlightError] = useState<string | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
+  // A word's own recording, from the one place the reader already trusts: the
+  // copy it keeps offline, else the same word-by-word file a tap on the word
+  // plays. Both readings of the difference card and the page's own tap go
+  // through here, so they cannot drift to different files or numberings.
+  const wordAudioUrl = useCallback(
+    (surahNumber: number, ayahNumber: number, position: number): string =>
+      getOfflineWordUri(surahNumber, ayahNumber, position) ??
+      quranContentProvider.getWordAudioUrlForPosition(surahNumber, ayahNumber, position),
+    [],
+  );
+  // The listen buttons in the difference card play one word each: حفص out of the
+  // word's own clip, شعبة out of its surah's recording. Both use the same player
+  // as a word's pronunciation, so a word never sounds over the recitation or
+  // over another clip.
+  const pauseRecitationForWord = useCallback(() => {
+    recitationPlaylist.pause();
+  }, [recitationPlaylist]);
+  const cardHafsWordUrl = useCallback(
+    (target: { surahNumber: number; ayahNumber: number; position: number }): string =>
+      wordAudioUrl(target.surahNumber, target.ayahNumber, target.position),
+    [wordAudioUrl],
+  );
+  const cardWordAudio = useCardWordAudio(player, playerStatus, {
+    hafsWordUrl: cardHafsWordUrl,
+    onBeforePlay: pauseRecitationForWord,
+    onError: setAudioError,
+  });
+  const stopCardWordAudio = cardWordAudio.stop;
+  const forgetCardWordSource = cardWordAudio.forgetSource;
+  // A recitation that starts from the player's own play button ends the word
+  // sound too: two recitations at once is exactly what this button must not
+  // cause.
+  useEffect(() => {
+    if (recitationStatus.playing) {
+      stopCardWordAudio();
+    }
+  }, [recitationStatus.playing, stopCardWordAudio]);
   const [interactionError, setInteractionError] = useState<string | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -322,101 +367,39 @@ export default function ReaderScreen() {
   // Sideways, the page is a column in the middle of the screen and the empty
   // margins either side of it are the same background the page sits on.
   const isLandscape = windowWidth > windowHeight;
-  // Turning the phone re-lays the page out. The reader asks the page to lay
-  // itself out again on the new box, and asks twice more while the phone is
-  // still resizing: a WebView can keep reporting the old size for a moment, and
-  // a page fitted to the old box is the page that comes back huge with the rest
-  // of it left empty. The veil covers that work and lifts when the last of
-  // those re-layouts reports back, so it follows the page being ready instead of
-  // a timer.
-  const [pageRefitting, setPageRefitting] = useState(false);
-  const [rotationVeilVisible, setRotationVeilVisible] = useState(false);
-  const [relayoutRequest, setRelayoutRequest] = useState<{
-    token: number;
-    scrollMode: boolean;
-  } | null>(null);
-  const relayoutToken = useRef(0);
-  const outstandingRelayouts = useRef(0);
-  const pendingRelayouts = useRef(0);
-  const requestRelayout = useCallback((scrollMode: boolean) => {
-    relayoutToken.current += 1;
-    outstandingRelayouts.current += 1;
-    setPageRefitting(true);
-    setRelayoutRequest({ token: relayoutToken.current, scrollMode });
+  // Turning the phone re-lays the page out. The veil over that work, and the
+  // bookkeeping that keeps it up until the page is really drawn, live outside
+  // this screen's state (see rotationTurn): a veil that waited for this render
+  // arrived after the page had already been laid out in the old shape, and one
+  // held in state is torn down and rebuilt with the screen under it.
+  const startedLandscape = useRef(isLandscape);
+  useEffect(() => {
+    let landscape = startedLandscape.current;
+    const sub = Dimensions.addEventListener(
+      'change',
+      ({ window: next }: { window: { width: number; height: number } }) => {
+        const turned = next.width > next.height;
+        if (turned === landscape) {
+          return;
+        }
+        landscape = turned;
+        // The first thing a turn produces: the veil goes up here, before this
+        // screen has re-rendered for the new shape, and the page is told the mode.
+        beginTurn(turned);
+      },
+    );
+    return () => sub.remove();
   }, []);
-  useEffect(() => {
-    if (lastKnownOrientation === isLandscape) {
-      return;
-    }
-    const firstRun = lastKnownOrientation === null;
-    lastKnownOrientation = isLandscape;
-    if (firstRun) {
-      return;
-    }
-    setPageRefitting(true);
-    requestRelayout(isLandscape);
-    // The second ask lands after the phone has finished resizing: the first one
-    // can still be measuring the old box, which is the fit that comes back huge.
-    pendingRelayouts.current += 1;
-    const settleTimer = setTimeout(() => {
-      pendingRelayouts.current -= 1;
-      requestRelayout(isLandscape);
-    }, ROTATION_RELAYOUT_SETTLE_MS);
-    // Last resort only: the page's own report is what lifts the veil.
-    const failsafe = setTimeout(() => {
-      outstandingRelayouts.current = 0;
-      pendingRelayouts.current = 0;
-      setPageRefitting(false);
-    }, ROTATION_VEIL_FAILSAFE_MS);
-    return () => {
-      clearTimeout(settleTimer);
-      clearTimeout(failsafe);
-      pendingRelayouts.current = 0;
-    };
-  }, [isLandscape, requestRelayout]);
-  // The veil covers the turn from its first moment, and lifts on the page's last
-  // report, once the new layout is drawn. It also stays up long enough to read
-  // as a wait: a veil that comes and goes inside a few frames is a flash over
-  // the page, not an explanation of it.
-  const veilShownAt = useRef(0);
-  const veilHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (veilHideTimer.current) {
-      clearTimeout(veilHideTimer.current);
-      veilHideTimer.current = null;
-    }
-    if (pageRefitting) {
-      veilShownAt.current = Date.now();
-      setRotationVeilVisible(true);
-      return;
-    }
-    const remaining = ROTATION_VEIL_MIN_MS - (Date.now() - veilShownAt.current);
-    if (remaining <= 0) {
-      setRotationVeilVisible(false);
-      return;
-    }
-    veilHideTimer.current = setTimeout(() => {
-      veilHideTimer.current = null;
-      setRotationVeilVisible(false);
-    }, remaining);
-    return () => {
-      if (veilHideTimer.current) {
-        clearTimeout(veilHideTimer.current);
-        veilHideTimer.current = null;
+  const handleCurrentPageRefit = useCallback(
+    (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => {
+      if (refitting) {
+        noteRefitStart();
+        return;
       }
-    };
-  }, [pageRefitting]);
-  const handleCurrentPageRefit = useCallback((refitting: boolean) => {
-    if (refitting) {
-      return;
-    }
-    outstandingRelayouts.current = Math.max(0, outstandingRelayouts.current - 1);
-    // Only the last ask counts: an early report is the page fitted to the box it
-    // had before the phone finished resizing.
-    if (outstandingRelayouts.current === 0 && pendingRelayouts.current === 0) {
-      setPageRefitting(false);
-    }
-  }, []);
+      noteRefitEnd(origin, didLayout);
+    },
+    [],
+  );
   const [navFullHeight, setNavFullHeight] = useState(96);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('none');
   const [ayahRepeatCount, setAyahRepeatCount] = useState(1);
@@ -1098,7 +1081,12 @@ export default function ReaderScreen() {
   ) => {
     const position = { surahNumber, ayahNumber, pageNumber: currentPageNumber };
     saveLastReadingPosition(database, position)
-      .then(() => queryClient.setQueryData(['reading', 'last-position'], position))
+      .then((history) => {
+        queryClient.setQueryData(['reading', 'last-position'], position);
+        // The home card swipes through these places, so it is kept current from
+        // the same write that moves the reading position.
+        queryClient.setQueryData(['reading', 'position-history'], history);
+      })
       .catch((error: unknown) => {
         setNavigationError(
           friendlyError(error, 'تعذر حفظ موضع القراءة.'),
@@ -1666,6 +1654,7 @@ export default function ReaderScreen() {
 
   const runRecitation = useCallback(async (scope: RecitationScope) => {
     const requestId = (audioRequest.current += 1);
+    stopCardWordAudio();
     player.pause();
     // The queue builder knows which scopes a reciter can play: a whole-surah
     // recording with ayah timings plays any range inside it, from its first
@@ -1717,7 +1706,7 @@ export default function ReaderScreen() {
       }
     }
     loadRecitationQueue(queue, null);
-  }, [loadRecitationQueue, pageVerseKeys, player, reciterId]);
+  }, [loadRecitationQueue, pageVerseKeys, player, reciterId, stopCardWordAudio]);
 
   const startTasmi3 = useCallback((requestedScope: RecitationScope) => {
     const selectedScope =
@@ -1819,21 +1808,17 @@ export default function ReaderScreen() {
     const requestId = ++audioRequest.current;
     setAudioError(null);
     recitationPlaylist.pause();
+    // The player is about to hold a word clip instead of a surah file.
+    forgetCardWordSource();
     let audioUrl: string | null;
     if (currentSelection.type === 'word') {
       // Rebuilt from the word's position: the `audio_url` carried by the API
       // drifts one word ahead after every pause mark.
-      audioUrl =
-        getOfflineWordUri(
-          currentSelection.surahNumber,
-          currentSelection.ayah.ayahNumber,
-          currentSelection.word.position,
-        ) ??
-        quranContentProvider.getWordAudioUrlForPosition(
-          currentSelection.surahNumber,
-          currentSelection.ayah.ayahNumber,
-          currentSelection.word.position,
-        );
+      audioUrl = wordAudioUrl(
+        currentSelection.surahNumber,
+        currentSelection.ayah.ayahNumber,
+        currentSelection.word.position,
+      );
     } else {
       // This branch is now only for words or other types if added; ayah is handled above.
       audioUrl = null;
@@ -1848,7 +1833,7 @@ export default function ReaderScreen() {
     }
     player.replace({ uri: audioUrl });
     player.play();
-  }, [player, recitationPlaylist, runRecitation]);
+  }, [forgetCardWordSource, player, recitationPlaylist, runRecitation, wordAudioUrl]);
 
   const stopAudio = useCallback(() => {
     audioRequest.current += 1;
@@ -1865,8 +1850,9 @@ export default function ReaderScreen() {
     // reciter stays picked while the reader turns the page to look something up.
     hideNavbar();
     audioRequest.current += 1;
+    stopCardWordAudio();
     player.pause();
-  }, [hideNavbar, player]);
+  }, [hideNavbar, player, stopCardWordAudio]);
 
   const toggleBookmark = useCallback((surahNumber: number, ayahNumber: number) => {
     const repository = new SqliteAnnotationRepository(database);
@@ -2717,6 +2703,9 @@ export default function ReaderScreen() {
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
           showTajweed={showTajweed}
           showShubaDiff={showShubaDiff}
+          cardWordAudio={cardWordAudio.state}
+          onCardWordAudioPress={cardWordAudio.play}
+          onCardWordAudioStop={cardWordAudio.stop}
           isDark={isNightTheme}
           highlights={highlights}
           hiddenAyahIds={tasmi3HiddenAyahIds}
@@ -2733,7 +2722,7 @@ export default function ReaderScreen() {
           onPageTurn={handlePageTurn}
           onInteractionError={setInteractionError}
           onCurrentPageRefit={handleCurrentPageRefit}
-          relayoutRequest={relayoutRequest}
+          listenForRelayout
           loadingColor={colors.primary}
         />
       ) : null}
@@ -3059,28 +3048,10 @@ export default function ReaderScreen() {
       )}
       {/* The page keeps its place underneath: this only covers the moment it
           takes to lay it out again after the phone was turned. */}
-      <RotationVeil
-        visible={rotationVeilVisible}
-        isDark={isNightTheme}
-        accent={colors.primary}
-        textColor={colors.text}
-      />
+      <RotationVeil isDark={isNightTheme} accent={colors.primary} textColor={colors.text} />
     </View>
   );
 }
-
-/** How long the veil stays up at least, so a fast turn is not a flash. */
-const ROTATION_VEIL_MIN_MS = 400;
-/** When the page is asked again to lay itself out, after the phone resized. */
-const ROTATION_RELAYOUT_SETTLE_MS = 350;
-/** The veil never outlives this, even if the page's report is lost. */
-const ROTATION_VEIL_FAILSAFE_MS = 3000;
-/**
- * The orientation the reader last saw, kept outside the component: a rotation
- * that remounts the screen must still be seen as a change, or the page would
- * never be asked to lay itself out again.
- */
-let lastKnownOrientation: boolean | null = null;
 
 /** Navbar open: a circle drops in (first part), then fills out to the full bar. */
 const NAV_OPEN_MS = 650;
