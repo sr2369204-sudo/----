@@ -90,7 +90,13 @@ export function githubMirrorResolver(owner: string, repo: string, tag: string): 
 export const CONFIGURED_MIRROR:
   | { kind: 'base'; baseUrl: string }
   | { kind: 'github'; owner: string; repo: string; tag: string }
-  | null = null;
+  | null = {
+  kind: 'base',
+  // The same recordings, mirrored to a Cloudflare R2 bucket on the user's own
+  // free account. archive.org stays the fallback, so a mirror that is down or
+  // slow costs nothing but the time it takes to notice.
+  baseUrl: 'https://pub-68b93951043e414c8170c0b135f09879.r2.dev',
+};
 
 export function configuredMirrorResolver(): MirrorResolver | null {
   if (!CONFIGURED_MIRROR) {

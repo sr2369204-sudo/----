@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  CONFIGURED_MIRROR,
   archiveItemKey,
   baseMirrorResolver,
   configuredMirrorResolver,
@@ -41,11 +42,33 @@ test('a flat host gets a key without slashes', () => {
   assert.equal(flattenKey(archiveItemKey(HARAM_PRAYER)), 'haram__January182011MakkahMaghrib__SheikhMuayqali_Maghrib_1-18-11.mp3');
 });
 
+test('the configured mirror serves the audio and archive.org stays the fallback', () => {
+  assert.ok(CONFIGURED_MIRROR, 'a mirror is configured');
+  assert.equal(CONFIGURED_MIRROR.kind, 'base');
+  const base = CONFIGURED_MIRROR.baseUrl;
+  assert.equal(mirrorUrlFor(BARQI_40), `${base}/barqi/040.mp3`);
+  assert.equal(preferMirror(BARQI_40), `${base}/barqi/040.mp3`);
+  assert.equal(
+    mirrorUrlFor(HARAM_PRAYER),
+    `${base}/haram/January182011MakkahMaghrib/SheikhMuayqali_Maghrib_1-18-11.mp3`,
+    'the Haram prayers are on the mirror under their own folder',
+  );
+  assert.equal(
+    preferMirror('https://everyayah.com/data/x/040012.mp3'),
+    'https://everyayah.com/data/x/040012.mp3',
+    'a file with no mirror keeps its own URL',
+  );
+});
+
 test('with no mirror configured the app keeps using archive.org', () => {
-  assert.equal(configuredMirrorResolver(), null);
-  assert.equal(mirrorUrlFor(BARQI_40), null);
-  assert.equal(preferMirror(BARQI_40), BARQI_40);
-  assert.equal(preferMirror('https://everyayah.com/data/x/040012.mp3'), 'https://everyayah.com/data/x/040012.mp3');
+  setMirrorResolver(null);
+  try {
+    assert.equal(mirrorUrlFor(BARQI_40), null);
+    assert.equal(preferMirror(BARQI_40), BARQI_40);
+  } finally {
+    setMirrorResolver(configuredMirrorResolver());
+  }
+  assert.equal(preferMirror(BARQI_40), `${CONFIGURED_MIRROR.baseUrl}/barqi/040.mp3`, 'and the mirror comes back');
 });
 
 test('a bucket-style mirror puts the key under its base', () => {
