@@ -1,3 +1,8 @@
+import {
+  BARQI_RECORDING,
+  loadBarqiAyahSpans,
+  loadBarqiWordTimings,
+} from './barqi-word-timings.ts';
 import { MAHER_MUJAWWAD_VERSE_TIMINGS_MS } from './maher-mujawwad-verse-timings.ts';
 import { SHUBAH_VERSE_TIMINGS_MS } from './shubah-verse-timings.ts';
 import type {
@@ -19,28 +24,44 @@ export type AyahWordMeaning = {
 };
 
 /**
- * A whole-surah reciter of the Hafs reading, with ayah timings of its own.
- * `folder` holds `001.mp3` … `114.mp3`; `bundledTimings` is that recording's
- * ayah spans, shipped inside the app so an ayah starts with no request.
+ * A whole-surah reciter of the Hafs reading, with timings of its own that ship
+ * inside the app, so an ayah starts with no request.
+ *
+ * Either the files are named `001.mp3` … `114.mp3` under `folder`, or every
+ * surah has its own URL in `surahUrls`. The timings are either the ayah spans
+ * in `bundledTimings`, or the word spans loaded by `bundledWordTimings`, whose
+ * first and last word give the ayah spans.
  */
 export type TimedReciter = {
   timingId: number;
   name: string;
   /** The line the reciter list prints under the name. */
   style: string;
-  folder: string;
-  bundledTimings: readonly (readonly number[])[];
+  /** The folder holding `001.mp3` … `114.mp3`, when the files are named so. */
+  folder: string | null;
+  /** One URL per surah, index 0 being سورة الفاتحة, when the names vary. */
+  surahUrls: readonly string[] | null;
+  /** Ayah spans of this recording, shipped with the app. */
+  bundledTimings: readonly (readonly number[])[] | null;
+  /** Word spans of this recording, loaded on demand the first time they play. */
+  bundledWordTimings: ((surahNumber: number) => Promise<Map<string, AyahWordTiming[]>>) | null;
+  /** Ayah spans read off `bundledWordTimings`, in the same shape as `bundledTimings`. */
+  wordDerivedAyahSpans: ((surahNumber: number) => Promise<AyahTimeSpan[]>) | null;
 };
 
 /**
- * The whole-surah reciters of the Hafs list. One recording qualifies today:
- * «المصحف المجود» by ماهر المعيقلي, all 114 surahs on mp3quran, with the ayah
+ * The whole-surah reciters of the Hafs list, two recordings today.
+ *
+ * «المصحف المجود» by ماهر المعيقلي: all 114 surahs on mp3quran, with the ayah
  * timings of that same recording (mp3quran read 133) shipped inside the app.
  * It was checked on 7 Dec 2026: 6236 ayahs, every surah's last ayah ending
- * inside its own file.
+ * inside its own file. The murattal of the same reciter is a separate entry
+ * with one file per ayah (see EVERYAYAH_RECITERS), which is why the name here
+ * says المجود.
  *
- * The murattal of the same reciter is a separate entry with one file per ayah
- * (see EVERYAYAH_RECITERS), which is why the name here says المجود.
+ * «رمضان ١٤٤٦» by محمد زاهر البارقي: the whole mushaf on archive.org, with the
+ * word timings of those files shipped inside the app (see
+ * `barqi-word-timings.ts`).
  */
 export const TIMED_RECITERS: TimedReciter[] = [
   {
@@ -48,7 +69,20 @@ export const TIMED_RECITERS: TimedReciter[] = [
     name: 'ماهر المعيقلي (المجود)',
     style: 'حفص عن عاصم · المصحف المجود',
     folder: 'https://cdn.mp3quran.net/audio/maher-muaiqly/r3',
+    surahUrls: null,
     bundledTimings: MAHER_MUJAWWAD_VERSE_TIMINGS_MS,
+    bundledWordTimings: null,
+    wordDerivedAyahSpans: null,
+  },
+  {
+    timingId: BARQI_RECORDING.timingId,
+    name: BARQI_RECORDING.name,
+    style: BARQI_RECORDING.style,
+    folder: null,
+    surahUrls: BARQI_RECORDING.surahUrls,
+    bundledTimings: null,
+    bundledWordTimings: loadBarqiWordTimings,
+    wordDerivedAyahSpans: loadBarqiAyahSpans,
   },
 ];
 
@@ -177,7 +211,20 @@ export function hasAyahTimings(reciterId: number): boolean {
   if (shubah) {
     return shubah.timings !== null;
   }
-  return getTimedReciter(reciterId)?.bundledTimings != null;
+  const timed = getTimedReciter(reciterId);
+  return timed?.bundledTimings != null || timed?.bundledWordTimings != null;
+}
+
+/**
+ * True when the reader can mark the word being recited: the verse-by-verse
+ * reciters that carry word segments, and the whole-surah recordings whose word
+ * spans ship with the app.
+ */
+export function hasWordTimings(reciterId: number): boolean {
+  if (!isFullSurahReciter(reciterId)) {
+    return reciterId > 0;
+  }
+  return getTimedReciter(reciterId)?.bundledWordTimings != null;
 }
 
 /** The Hafs whole-surah reciter behind a negative id, if it is one. */
@@ -748,11 +795,13 @@ export class QuranComContentProvider implements QuranContentProvider {
       if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
         throw new ContentUnavailableError('invalid-data', 'لا تتوفر هذه السورة للقارئ المختار.');
       }
-      return [{
-        surahNumber,
-        ayahNumber: 0,
-        url: `${timed.folder}/${String(surahNumber).padStart(3, '0')}.mp3`,
-      }];
+      const url = timed.surahUrls
+        ? timed.surahUrls[surahNumber - 1]
+        : `${timed.folder}/${String(surahNumber).padStart(3, '0')}.mp3`;
+      if (!url) {
+        throw new ContentUnavailableError('invalid-data', 'لا تتوفر هذه السورة للقارئ المختار.');
+      }
+      return [{ surahNumber, ayahNumber: 0, url }];
     }
     if (isFullSurahReciter(reciterId)) {
       // No whole-surah reciter outside Shubah is offered any more, so an id
@@ -822,11 +871,18 @@ export class QuranComContentProvider implements QuranContentProvider {
     reciterId: number,
     surahNumber: number,
   ): Promise<Map<string, AyahWordTiming[]>> {
-    if (!Number.isInteger(reciterId) || reciterId < 1) {
-      throw new RangeError('Reciter id must be a positive integer.');
-    }
     if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
       throw new RangeError('Surah number must be between 1 and 114.');
+    }
+    // A whole-surah recording whose word spans ship with the app answers with
+    // no request. Its spans are read from the start of the surah file, which is
+    // what the player reports while it plays that file.
+    const bundled = getTimedReciter(reciterId)?.bundledWordTimings;
+    if (bundled) {
+      return bundled(surahNumber);
+    }
+    if (!Number.isInteger(reciterId) || reciterId < 1) {
+      throw new RangeError('Reciter id must be a positive integer.');
     }
 
     const payload = await this.requestJson(
@@ -914,7 +970,19 @@ export class QuranComContentProvider implements QuranContentProvider {
         : null;
     }
     const timed = getTimedReciter(reciterId);
-    return timed ? bundledAyahTimings(timed.bundledTimings, surahNumber) : null;
+    if (!timed) {
+      return null;
+    }
+    if (timed.bundledTimings) {
+      return bundledAyahTimings(timed.bundledTimings, surahNumber);
+    }
+    // A recording whose timings were measured word by word: the ayah runs from
+    // its first word to its last.
+    if (timed.wordDerivedAyahSpans) {
+      const spans = await timed.wordDerivedAyahSpans(surahNumber);
+      return spans.length > 0 ? spans : null;
+    }
+    return null;
   }
   private getEveryayahAyahAudioUrl(
     folder: string,

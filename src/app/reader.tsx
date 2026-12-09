@@ -56,6 +56,7 @@ import type { Highlight, SavedWord } from '@/features/annotations/types';
 import {
   ContentUnavailableError,
   hasAyahTimings,
+  hasWordTimings,
   isFullSurahReciter,
   quranContentProvider,
   reciterForRewayah,
@@ -972,16 +973,14 @@ export default function ReaderScreen() {
 
   // Word spans of the reciting surah, used to mark the word being read. They
   // are asked for as soon as a queue is loaded, so the spans are already there
-  // by the time the first word sounds, and only the verse-by-verse reciters
-  // carry them: a whole-surah reciter streams one file with no per-word timings
-  // at all.
+  // by the time the first word sounds. A verse-by-verse reciter carries them in
+  // the source; a whole-surah recording carries them inside the app.
   const wordTimingsQuery = useQuery({
     queryKey: ['quran', 'word-timings', reciterId, activeTrack?.surahNumber ?? 0],
     enabled:
       recitationQueue !== null &&
       activeTrack !== null &&
-      reciterId > 0 &&
-      !isFullSurahReciter(reciterId),
+      hasWordTimings(reciterId),
     staleTime: Infinity,
     queryFn: () => {
       if (!activeTrack) {
@@ -1021,9 +1020,18 @@ export default function ReaderScreen() {
         item.surahNumber === activeTrack.surahNumber &&
         item.ayahNumber === activeTrack.ayahNumber,
     );
-    const word = ayah?.words.find((candidate) => candidate.position === timing.position);
+    if (!ayah) {
+      return null;
+    }
+    // A whole-surah recording was timed by an aligner that counts words its own
+    // way, so its spans only stand for the printed words when both lists have
+    // the same length; otherwise the ayah frame stays and no word is marked.
+    if (isFullSurahReciter(reciterId) && timings.length !== ayah.words.length) {
+      return null;
+    }
+    const word = ayah.words.find((candidate) => candidate.position === timing.position);
     return word ? `word-${word.id}` : null;
-  }, [activeTrack, isReciting, page, recitationStatus.currentTime, wordTimingsQuery.data]);
+  }, [activeTrack, isReciting, page, recitationStatus.currentTime, reciterId, wordTimingsQuery.data]);
 
   // True whenever any audio is running — a single word/ayah file or a full
   // recitation queue. Both take the word tools and the navbar off screen so the
