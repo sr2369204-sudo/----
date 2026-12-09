@@ -56,6 +56,7 @@ import { SqliteAnnotationRepository } from '@/features/annotations/repositories/
 import type { Highlight, SavedWord } from '@/features/annotations/types';
 import {
   ContentUnavailableError,
+  HARAM_RECITER_ID,
   hasAyahTimings,
   hasWordTimings,
   isFullSurahReciter,
@@ -134,9 +135,11 @@ import {
 } from '@/features/reader/services/reading-progress';
 import {
   DEFAULT_READER_TOOLBAR_SHAPE,
+  DEFAULT_RECITER_ID,
   isReaderToolbarShape,
   useReaderPreferencesStore,
 } from '@/features/reader/state/reader-preferences-store';
+import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
 import {
   useReaderSelectionStore,
   type ReaderSelection,
@@ -791,9 +794,11 @@ export default function ReaderScreen() {
   } | null>(null);
   const [khatmaUndo, setKhatmaUndo] = useState<{ id: number; khatmaId: string; page: number } | null>(null);
 
+  const haramReciterEnabled = useDeveloperOptionsStore((state) => state.haramReciter);
   const recitersQuery = useQuery({
-    queryKey: ['quran', 'reciters', rewayah],
-    queryFn: () => quranContentProvider.getReciters(rewayah),
+    queryKey: ['quran', 'reciters', rewayah, haramReciterEnabled],
+    queryFn: () =>
+      quranContentProvider.getReciters(rewayah, { includeExperimental: haramReciterEnabled }),
     staleTime: 24 * 60 * 60 * 1000,
   });
 
@@ -2150,6 +2155,21 @@ export default function ReaderScreen() {
     setRecitationQueue(null);
     setRecitationError(null);
   }, [recitationPlaylist]);
+
+  // The Haram reciter is offered only while the developer switch is on. A
+  // reader left sitting on it would hold a reciter that no list carries any
+  // more, so the choice goes back to the default the moment the switch is off.
+  useEffect(() => {
+    if (haramReciterEnabled || reciterId !== HARAM_RECITER_ID) {
+      return;
+    }
+    const preferences = useReaderPreferencesStore.getState();
+    preferences.setPreferences(preferences.themePreference, DEFAULT_RECITER_ID);
+    saveSetting(database, 'reciterId', String(DEFAULT_RECITER_ID)).catch(() => undefined);
+    if (recitationQueue) {
+      closeRecitation();
+    }
+  }, [closeRecitation, database, haramReciterEnabled, recitationQueue, reciterId]);
 
   // The floating player belongs to a recitation that is actually running, so it
   // leaves the page on its own once the last selected ayah has been read
