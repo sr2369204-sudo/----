@@ -105,6 +105,8 @@ export type RecitationDownloadOptions = {
   onProgress?: (progress: RecitationDownloadProgress) => void;
   /** Reports the per-surah counts every time a track finishes or fails. */
   onSurahProgress?: (states: Record<number, SurahDownloadState>) => void;
+  /** Bytes of the file currently arriving, so a big surah shows its own bar. */
+  onFileProgress?: (surahNumber: number, progress: TrackDownloadProgress) => void;
   /** Checked between tracks; returning true stops the download cleanly. */
   shouldCancel?: () => boolean;
 };
@@ -171,7 +173,18 @@ export async function downloadRecitationTrack(
   return { uri: file.uri, stored: true };
 }
 
-async function downloadTrack(reciterId: number, track: RecitationTrack): Promise<void> {
+/**
+ * How long a single file may go without receiving a byte before it is treated
+ * as dead. A whole-surah recording is twenty-odd megabytes, and a transfer that
+ * stops moving must fail loudly instead of leaving the screen on 0% forever.
+ */
+const STALL_TIMEOUT_MS = 60_000;
+
+async function downloadTrack(
+  reciterId: number,
+  track: RecitationTrack,
+  onProgress?: (progress: TrackDownloadProgress) => void,
+): Promise<void> {
   const file = getOfflineTrackFile(reciterId, track);
   if (file.exists) {
     return;
@@ -184,7 +197,34 @@ async function downloadTrack(reciterId: number, track: RecitationTrack): Promise
       if (tempFile.exists) {
         tempFile.delete();
       }
-      await File.downloadFileAsync(track.url, tempFile);
+      // One big file reports bytes as they arrive, so the screen can show a
+      // percentage of the file itself and not just of the track count.
+      let lastByteAt = Date.now();
+      let stallTimer: ReturnType<typeof setTimeout> | null = null;
+      const download = createDownloadResumable(track.url, tempFile.uri, {}, (data) => {
+        lastByteAt = Date.now();
+        onProgress?.(trackDownloadProgress(data.totalBytesWritten, data.totalBytesExpectedToWrite));
+      });
+      const result = await Promise.race([
+        download.downloadAsync(),
+        new Promise<never>((_, reject) => {
+          const check = (): void => {
+            if (Date.now() - lastByteAt >= STALL_TIMEOUT_MS) {
+              reject(new Error('توقف التحميل: لا تصل بيانات. تحقق من الاتصال.'));
+              return;
+            }
+            stallTimer = setTimeout(check, 5_000);
+          };
+          stallTimer = setTimeout(check, STALL_TIMEOUT_MS);
+        }),
+      ]).finally(() => {
+        if (stallTimer !== null) {
+          clearTimeout(stallTimer);
+        }
+      });
+      if (!result || result.status < 200 || result.status >= 300) {
+        throw new Error(`تعذر تحميل التلاوة (${result?.status ?? 0}).`);
+      }
       await tempFile.move(file);
       return;
     } catch (error) {
@@ -277,7 +317,9 @@ export async function downloadRecitationSurahs(
         return;
       }
       try {
-        await downloadTrack(reciterId, tracks[index]);
+        await downloadTrack(reciterId, tracks[index], (progress) =>
+          options.onFileProgress?.(tracks[index].surahNumber, progress),
+        );
         if (isFullSurahReciter(reciterId)) {
           // Keep the ayah timings with the file so the highlight works offline.
           await loadFullSurahAyahTimings(reciterId, tracks[index].surahNumber).catch(() => null);

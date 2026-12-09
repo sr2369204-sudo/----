@@ -2,6 +2,7 @@ import { friendlyError } from '@/features/errors/friendly-error';
 import { downloadRecitationSurahs } from '@/features/reader/services/recitation-offline';
 import {
   startSnapshot,
+  withFileProgress,
   withFinished,
   withProgress,
   withSurahs,
@@ -69,6 +70,17 @@ export function startRecitationDownload(
     onSurahProgress: (surahs) => {
       if (snapshot) {
         publish(withSurahs(snapshot, surahs));
+      }
+    },
+    onFileProgress: (surahNumber, progress) => {
+      if (snapshot) {
+        publish(
+          withFileProgress(snapshot, {
+            surahNumber,
+            receivedBytes: progress.receivedBytes,
+            expectedBytes: progress.expectedBytes,
+          }),
+        );
       }
     },
     shouldCancel: () => cancelRequested,

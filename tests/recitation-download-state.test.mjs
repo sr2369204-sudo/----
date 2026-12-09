@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  downloadPercent,
   downloadPercentOf,
+  downloadProgressLine,
   downloadSummaryLine,
+  filePercentOf,
+  withFileProgress,
   startSnapshot,
   withFinished,
   withProgress,
@@ -55,4 +59,52 @@ test('the percentage never leaves 0–100', () => {
   assert.equal(downloadPercentOf(snapshot), 100);
   snapshot = withProgress(snapshot, { done: 0, total: 10 });
   assert.equal(downloadPercentOf(snapshot), 0);
+});
+
+test('a whole-surah file reports its own bytes, not the track count', () => {
+  // One surah, one file: "0 من 1" would sit there for the whole transfer.
+  let snapshot = startSnapshot(3, 'محمد زاهر البارقي', [40]);
+  snapshot = withProgress(snapshot, { done: 0, total: 1 });
+  snapshot = withFileProgress(snapshot, {
+    surahNumber: 40,
+    receivedBytes: 5_242_880,
+    expectedBytes: 22_687_466,
+  });
+  assert.equal(filePercentOf(snapshot.file), 23);
+  assert.equal(downloadPercent(snapshot), 23, 'the file beats the motionless count');
+  assert.equal(downloadPercentOf(snapshot), 0, 'the old count-based number is unchanged');
+  assert.equal(
+    downloadProgressLine(snapshot),
+    'جارٍ تحميل محمد زاهر البارقي… 23٪ (5.0 من 21.6 ميجابايت)',
+  );
+});
+
+test('without a file the count still drives the bar', () => {
+  let snapshot = startSnapshot(3, 'محمد زاهر البارقي', [1, 2]);
+  snapshot = withProgress(snapshot, { done: 1, total: 4 });
+  assert.equal(filePercentOf(null), null);
+  assert.equal(downloadPercent(snapshot), 25);
+  assert.equal(downloadProgressLine(snapshot), 'محمد زاهر البارقي: 1 من 4');
+});
+
+test('a file of unknown size shows bytes without a fake percentage', () => {
+  let snapshot = startSnapshot(3, 'محمد زاهر البارقي', [40]);
+  snapshot = withFileProgress(snapshot, {
+    surahNumber: 40,
+    receivedBytes: 1_048_576,
+    expectedBytes: 0,
+  });
+  assert.equal(filePercentOf(snapshot.file), null);
+  assert.equal(
+    downloadProgressLine(snapshot),
+    'جارٍ تحميل محمد زاهر البارقي… 1.0 ميجابايت',
+  );
+});
+
+test('finishing clears the file so the next surah starts clean', () => {
+  let snapshot = startSnapshot(3, 'محمد زاهر البارقي', [40]);
+  snapshot = withFileProgress(snapshot, { surahNumber: 40, receivedBytes: 10, expectedBytes: 100 });
+  snapshot = withFinished(snapshot, null);
+  assert.equal(snapshot.file, null);
+  assert.equal(snapshot.running, false);
 });

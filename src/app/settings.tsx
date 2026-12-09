@@ -40,8 +40,10 @@ import {
   subscribeRecitationDownload,
 } from '@/features/reader/services/recitation-download-store';
 import {
-  downloadPercentOf,
-  downloadSummaryLine,
+  downloadPercent,
+  downloadProgressLine,
+  filePercentOf,
+  type RecitationFileProgress,
 } from '@/features/reader/services/recitation-download-state';
 import {
   deleteRecitations,
@@ -404,6 +406,25 @@ export default function SettingsScreen() {
             <Ionicons name="download-outline" size={18} color={colors.background} />
             <Text style={[styles.primaryButtonText, { color: colors.background }]}>تحميل التلاوات</Text>
           </Pressable>
+          {downloadSnapshot && downloadSnapshot.running && (
+            <View style={styles.pickerProgress}>
+              <View style={styles.progressHeader}>
+                <Text style={[styles.progressTitle, { color: colors.text }]}>
+                  {downloadProgressLine(downloadSnapshot) ?? 'جارٍ تحميل التلاوة…'}
+                </Text>
+                <Text style={[styles.progressPercent, { color: colors.primary }]}>
+                  {`${toArabicNumbers(downloadPercent(downloadSnapshot) ?? 0)}٪`}
+                </Text>
+              </View>
+              <DownloadProgressBar
+                progress={(downloadPercent(downloadSnapshot) ?? 0) / 100}
+                colors={colors}
+              />
+            </View>
+          )}
+          {downloadSnapshot && !downloadSnapshot.running && downloadSnapshot.error && (
+            <Text style={[styles.body, { color: FAILED_COLOR }]}>{downloadSnapshot.error}</Text>
+          )}
           {recitationBytes > 0 && (
             <>
               <Text style={[styles.body, { color: colors.textSecondary }]}>
@@ -497,8 +518,10 @@ export default function SettingsScreen() {
             ? { done: downloadSnapshot.done, total: downloadSnapshot.total }
             : null
         }
-        downloadLabel={downloadSummaryLine(downloadSnapshot)}
-        downloadPercent={downloadPercentOf(downloadSnapshot)}
+        downloadLabel={downloadProgressLine(downloadSnapshot)}
+        downloadPercent={downloadPercent(downloadSnapshot)}
+        downloadFile={downloadSnapshot?.file ?? null}
+        downloadFilePercent={filePercentOf(downloadSnapshot?.file ?? null)}
         surahStates={surahStates}
         onOpen={refreshRecitationStatuses}
         onClose={() => setRecitationPickerOpen(false)}
@@ -561,6 +584,7 @@ function describeSurahStatus(
   state: SurahDownloadState | undefined,
   downloading: boolean,
   stored: boolean,
+  file: { percent: number; receivedBytes: number; expectedBytes: number } | null = null,
 ): SurahRowStatus {
   if (state) {
     const finished = state.done + state.failed >= state.total && state.total > 0;
@@ -569,6 +593,21 @@ function describeSurahStatus(
     }
     if (state.total > 0 && state.done >= state.total) {
       return { label: 'تم التحميل', progress: null, icon: 'checkmark-circle', done: true, failed: false };
+    }
+    // A surah that arrives as one whole recording has no finished tracks to
+    // count, so its own bytes are the only progress there is.
+    if (downloading && file) {
+      const sizes =
+        file.expectedBytes > 0
+          ? ` (${(file.receivedBytes / (1024 * 1024)).toFixed(1)} من ${(file.expectedBytes / (1024 * 1024)).toFixed(1)} ميجابايت)`
+          : '';
+      return {
+        label: `جارٍ التحميل ${toArabicNumbers(file.percent)}٪${sizes}`,
+        progress: file.percent / 100,
+        icon: 'sync-outline',
+        done: false,
+        failed: false,
+      };
     }
     if (downloading && state.done > 0) {
       const ratio = state.done / state.total;
@@ -597,6 +636,8 @@ function SurahDownloadPicker({
   recitationProgress,
   downloadLabel,
   downloadPercent,
+  downloadFile,
+  downloadFilePercent,
   surahStates,
   onOpen,
   onClose,
@@ -615,6 +656,8 @@ function SurahDownloadPicker({
   /** Which sheikh is being stored and how far, kept outside the screen. */
   downloadLabel: string | null;
   downloadPercent: number | null;
+  downloadFile: RecitationFileProgress | null;
+  downloadFilePercent: number | null;
   surahStates: Record<number, SurahDownloadState>;
   onOpen?: () => void;
   onClose: () => void;
@@ -764,9 +807,11 @@ function SurahDownloadPicker({
                   </View>
                   <DownloadProgressBar
                     progress={
-                      recitationProgress.total > 0
-                        ? recitationProgress.done / recitationProgress.total
-                        : 0
+                      downloadPercent !== null
+                        ? downloadPercent / 100
+                        : recitationProgress.total > 0
+                          ? recitationProgress.done / recitationProgress.total
+                          : 0
                     }
                     colors={colors}
                   />
@@ -849,6 +894,13 @@ function SurahDownloadPicker({
                     surahStates[item.surahNumber],
                     recitationDownloading,
                     recitationDownloaded,
+                    downloadFile && downloadFile.surahNumber === item.surahNumber && downloadFilePercent !== null
+                      ? {
+                          percent: downloadFilePercent,
+                          receivedBytes: downloadFile.receivedBytes,
+                          expectedBytes: downloadFile.expectedBytes,
+                        }
+                      : null,
                   );
                   return (
                     <Pressable
@@ -920,7 +972,9 @@ function SurahDownloadPicker({
                   <Ionicons name="musical-notes-outline" size={18} color={colors.background} />
                   <Text style={[styles.primaryButtonText, { color: colors.background }]}>
                     {recitationDownloading
-                      ? 'جارٍ تحميل التلاوة…'
+                      ? downloadPercent !== null
+                        ? `جارٍ التحميل ${toArabicNumbers(downloadPercent)}٪…`
+                        : 'جارٍ تحميل التلاوة…'
                       : selected.length === 0 && summary && summary.failed > 0
                         ? 'إعادة المحاولة للسور الفاشلة'
                         : 'تحميل التلاوة'}
