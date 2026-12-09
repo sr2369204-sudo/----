@@ -338,20 +338,48 @@ async function buildWholeSurahSlice(
   if (chapters.length > 1) {
     return { scope, label, tracks };
   }
+  const spans = await loadFullSurahAyahTimings(reciterId, chapters[0]);
   const firstAyah = Number(verseKeys[0].split(':')[1]);
   const lastAyah = Number(verseKeys[verseKeys.length - 1].split(':')[1]);
-  const seek = seekWindowFor(
-    await loadFullSurahAyahTimings(reciterId, chapters[0]),
-    firstAyah,
-    lastAyah,
-  );
+  // A recording can lack an ayah the printed page carries: the Barqi recording
+  // has no basmala in الفاتحة and does not recite الحجر ٢٠. A range that starts
+  // on such an ayah still plays, from the first ayah inside the range that the
+  // recording does carry; only asking for a missing ayah alone is refused.
+  const seek =
+    seekWindowFor(spans, firstAyah, lastAyah) ??
+    timedWindowWithin(spans, firstAyah, lastAyah);
   if (!seek) {
     throw new ContentUnavailableError(
       'invalid-data',
-      'هذا القارئ لا يدعم التشغيل من منتصف السورة.',
+      scope.type === 'ayah'
+        ? 'هذه الآية ليست في تسجيل هذا القارئ.'
+        : 'هذا القارئ لا يدعم التشغيل من منتصف السورة.',
     );
   }
   return { scope, label, tracks, seek };
+}
+
+/**
+ * The window of the ayat the recording carries inside `fromAyah..toAyah`: used
+ * when the range's own first or last ayah has no span.
+ */
+export function timedWindowWithin(
+  spans: AyahTimeSpan[] | null,
+  fromAyah: number,
+  toAyah: number,
+): { startMs: number; endMs: number } | null {
+  if (!spans) {
+    return null;
+  }
+  const inside = spans.filter(
+    (span) => span.ayahNumber >= fromAyah && span.ayahNumber <= toAyah,
+  );
+  if (inside.length === 0) {
+    return null;
+  }
+  const startMs = Math.min(...inside.map((span) => span.startMs));
+  const endMs = Math.max(...inside.map((span) => span.endMs));
+  return endMs > startMs ? { startMs, endMs } : null;
 }
 
 function pageSequence(fromPage: number, toPage: number): number[] {
