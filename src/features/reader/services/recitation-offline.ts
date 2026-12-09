@@ -13,6 +13,11 @@ import {
   isHaramReciter,
   quranContentProvider,
 } from '@/features/quran/services/content-provider';
+import {
+  isWindowedTrack,
+  recordingFileName,
+  windowedRecordingUrls,
+} from '@/features/reader/services/recording-cache';
 import type { QuranSurahSummary } from '@/features/quran/types';
 
 const RECITATION_DIRECTORY = 'recitations';
@@ -44,6 +49,19 @@ export function getOfflineTrackFile(reciterId: number, track: RecitationTrack): 
 
 export function getOfflineTrackUri(reciterId: number, track: RecitationTrack): string | null {
   const file = getOfflineTrackFile(reciterId, track);
+  return file.exists ? file.uri : null;
+}
+
+/**
+ * The stored copy of a recording that several ayat play from (a Haram prayer).
+ * It is kept once for the whole file, not once per ayah.
+ */
+function getRecordingFile(reciterId: number, url: string): File {
+  return new File(getDirectory(reciterId), recordingFileName(url));
+}
+
+export function getRecordingUri(reciterId: number, url: string): string | null {
+  const file = getRecordingFile(reciterId, url);
   return file.exists ? file.uri : null;
 }
 
@@ -122,21 +140,18 @@ function delay(milliseconds: number): Promise<void> {
  *
  * A whole-surah recording is left to the stream: it is one large file, and
  * fetching it before playing would turn a tap into a long download. A window
- * inside a longer recording (a Haram prayer) is refused outright, since the
- * file is one prayer for many ayat and belongs to no single one of them.
+ * inside a longer recording (a Haram prayer) stores the prayer once, under its
+ * own name, because every ayah it carries plays from that same file: a couple
+ * of megabytes, after which the whole prayer reads from the device.
  */
 export async function downloadRecitationTrack(
   reciterId: number,
   track: RecitationTrack,
   options: { onProgress?: (progress: TrackDownloadProgress) => void } = {},
 ): Promise<{ uri: string; stored: boolean }> {
-  if (isHaramReciter(reciterId) || track.startMs !== undefined) {
-    throw new ContentUnavailableError(
-      'invalid-data',
-      'تسجيلات الحرم تُبثّ من الشبكة ولا تُحمَّل على الجهاز.',
-    );
-  }
-  const file = getOfflineTrackFile(reciterId, track);
+  const file = isWindowedTrack(track)
+    ? getRecordingFile(reciterId, track.url)
+    : getOfflineTrackFile(reciterId, track);
   if (file.exists) {
     return { uri: file.uri, stored: true };
   }
@@ -171,8 +186,72 @@ export async function downloadRecitationTrack(
   return { uri: file.uri, stored: true };
 }
 
+/**
+ * Fetches one recording that several ayat play from (a Haram prayer) into the
+ * reciter's folder, under the name the URL gives it. Already stored counts as
+ * done: the same prayer is shared by every ayah it carries.
+ */
+async function downloadRecording(reciterId: number, url: string): Promise<string> {
+  const file = getRecordingFile(reciterId, url);
+  if (file.exists) {
+    return file.uri;
+  }
+  const tempFile = new File(file.parentDirectory, `${file.name}.part`);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      if (tempFile.exists) {
+        tempFile.delete();
+      }
+      await File.downloadFileAsync(url, tempFile);
+      await tempFile.move(file);
+      return file.uri;
+    } catch (error) {
+      try {
+        if (tempFile.exists) {
+          tempFile.delete();
+        }
+      } catch {
+        // Best-effort cleanup only.
+      }
+      if (attempt >= TRACK_ATTEMPTS) {
+        throw error;
+      }
+      await delay(TRACK_RETRY_BACKOFF_MS * attempt);
+    }
+  }
+}
+
+/** Recordings already being fetched, so two callers never download one twice. */
+const prefetching = new Map<string, Promise<unknown>>();
+
+/**
+ * Fetches the recordings of a queue in the background, in the order the queue
+ * reaches them, so the second ayah of a prayer plays from the device instead
+ * of reopening the file over the network. Nothing here blocks playback and a
+ * failure is simply dropped: the next ayah still streams.
+ */
+export function prefetchRecitationRecordings(reciterId: number, urls: readonly string[]): void {
+  void (async () => {
+    for (const url of urls) {
+      const key = `${reciterId}:${url}`;
+      if (prefetching.has(key)) {
+        continue;
+      }
+      const job = downloadRecording(reciterId, url)
+        .catch(() => null)
+        .finally(() => {
+          prefetching.delete(key);
+        });
+      prefetching.set(key, job);
+      await job;
+    }
+  })();
+}
+
 async function downloadTrack(reciterId: number, track: RecitationTrack): Promise<void> {
-  const file = getOfflineTrackFile(reciterId, track);
+  const file = isWindowedTrack(track)
+    ? getRecordingFile(reciterId, track.url)
+    : getOfflineTrackFile(reciterId, track);
   if (file.exists) {
     return;
   }
@@ -204,6 +283,127 @@ async function downloadTrack(reciterId: number, track: RecitationTrack): Promise
 }
 
 /**
+ * Stores the recordings a Haram surah plays from. One prayer holds a handful of
+ * ayat, so the surah is a list of recordings to fetch once each: a couple of
+ * megabytes per prayer, and every ayah it carries then reads from the device
+ * instead of reopening the file over the network.
+ */
+async function downloadWindowedSurahs(
+  reciterId: number,
+  surahNumbers: number[],
+  options: RecitationDownloadOptions,
+): Promise<{ failed: number; cancelled: boolean }> {
+  const surahStates: Record<number, SurahDownloadState> = {};
+  const surahRecordings: Record<number, string[]> = {};
+  const unavailableSurahs: number[] = [];
+  const order: string[] = [];
+  for (const surahNumber of surahNumbers) {
+    surahStates[surahNumber] = { done: 0, total: 0, failed: 0 };
+    if (options.shouldCancel?.()) {
+      return { failed: 0, cancelled: true };
+    }
+    try {
+      const urls = windowedRecordingUrls(
+        await quranContentProvider.getChapterRecitation(reciterId, surahNumber),
+      );
+      if (urls.length === 0) {
+        unavailableSurahs.push(surahNumber);
+        surahStates[surahNumber] = { done: 0, total: 0, failed: 1 };
+        continue;
+      }
+      surahRecordings[surahNumber] = urls;
+      surahStates[surahNumber].total = urls.length;
+      for (const url of urls) {
+        if (!order.includes(url)) {
+          order.push(url);
+        }
+      }
+    } catch (error) {
+      if (error instanceof ContentUnavailableError && error.reason === 'invalid-data') {
+        unavailableSurahs.push(surahNumber);
+        surahStates[surahNumber] = { done: 0, total: 0, failed: 1 };
+      } else {
+        throw error;
+      }
+    }
+  }
+  const total = order.length;
+  const emitSurahs = (): void => {
+    const copy: Record<number, SurahDownloadState> = {};
+    for (const key of Object.keys(surahStates)) {
+      copy[Number(key)] = { ...surahStates[Number(key)] };
+    }
+    options.onSurahProgress?.(copy);
+  };
+  let done = 0;
+  let failed = 0;
+  let cursor = 0;
+  let firstError: unknown = null;
+  options.onProgress?.({ done, total });
+  emitSurahs();
+
+  const noteSurah = (url: string, ok: boolean): void => {
+    for (const surahNumber of Object.keys(surahRecordings).map(Number)) {
+      if (!surahRecordings[surahNumber].includes(url)) {
+        continue;
+      }
+      if (ok) {
+        surahStates[surahNumber].done += 1;
+      } else {
+        surahStates[surahNumber].failed += 1;
+      }
+    }
+  };
+
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      if (options.shouldCancel?.()) {
+        return;
+      }
+      const index = cursor;
+      cursor += 1;
+      if (index >= order.length) {
+        return;
+      }
+      const url = order[index];
+      try {
+        await downloadRecording(reciterId, url);
+        done += 1;
+        noteSurah(url, true);
+      } catch (error) {
+        failed += 1;
+        firstError ??= error;
+        noteSurah(url, false);
+      }
+      options.onProgress?.({ done, total });
+      emitSurahs();
+    }
+  };
+  await Promise.all(Array.from({ length: TRACK_CONCURRENCY }, worker));
+
+  const cancelled = options.shouldCancel?.() ?? false;
+  if ((failed > 0 || unavailableSurahs.length > 0) && !cancelled) {
+    const problems: string[] = [];
+    if (failed > 0) {
+      problems.push(
+        friendlyError(firstError, '') === NETWORK_ERROR_MESSAGE
+          ? `${NETWORK_ERROR_MESSAGE} تعذر تحميل ${failed} تسجيل، أعد المحاولة لاستكمال الباقي.`
+          : `تعذر تحميل ${failed} تسجيل. أعد المحاولة لاستكمال الباقي.`,
+      );
+    }
+    if (unavailableSurahs.length > 0) {
+      problems.push(
+        unavailableSurahs.length === 1
+          ? 'سورة واحدة غير متوفرة بصوت هذا القارئ؛ اختر قارئًا آخر لتحميلها.'
+          : `${unavailableSurahs.length} سور غير متوفرة بصوت هذا القارئ؛ اختر قارئًا آخر لتحميلها.`,
+      );
+    }
+    throw new Error(problems.join(' '));
+  }
+  return { failed: failed + unavailableSurahs.length, cancelled };
+}
+
+/**
  * Stores the recitation of the given surahs. A track that keeps failing no
  * longer stops the whole download: the rest are still fetched and the failure
  * is reported at the end. Surahs the reciter never recorded are skipped and
@@ -215,16 +415,14 @@ export async function downloadRecitationSurahs(
   surahNumbers: number[],
   optionsOrProgress?: RecitationDownloadOptions | ((progress: RecitationDownloadProgress) => void),
 ): Promise<{ failed: number; cancelled: boolean }> {
-  // A Haram prayer is one long file holding a few ayat; storing it once per
-  // ayah would copy the same recording hundreds of times, so it streams.
-  if (isHaramReciter(reciterId)) {
-    throw new ContentUnavailableError(
-      'invalid-data',
-      'تسجيلات الحرم تُبثّ من الشبكة ولا تُحمَّل على الجهاز.',
-    );
-  }
   const options: RecitationDownloadOptions =
     typeof optionsOrProgress === 'function' ? { onProgress: optionsOrProgress } : optionsOrProgress ?? {};
+  // A Haram prayer holds a few ayat each; storing the prayer once per ayah
+  // would copy the same recording hundreds of times, so the surah is stored as
+  // the recordings it plays from, one copy each.
+  if (isHaramReciter(reciterId)) {
+    return downloadWindowedSurahs(reciterId, surahNumbers, options);
+  }
   const tracks: RecitationTrack[] = [];
   const surahStates: Record<number, SurahDownloadState> = {};
   for (const surahNumber of surahNumbers) {
@@ -340,6 +538,17 @@ export async function getRecitationSurahStatuses(
   const names = listStoredNames(reciterId);
   const statuses: Record<number, boolean> = {};
   for (const surah of surahs) {
+    if (isHaramReciter(reciterId)) {
+      // A prayer is stored once for every ayah it carries, so the surah is on
+      // the device when each of its recordings is.
+      const urls = await quranContentProvider
+        .getChapterRecitation(reciterId, surah.surahNumber)
+        .then(windowedRecordingUrls)
+        .catch(() => [] as string[]);
+      statuses[surah.surahNumber] =
+        urls.length > 0 && urls.every((url) => names.has(recordingFileName(url)));
+      continue;
+    }
     if (isFullSurahReciter(reciterId)) {
       statuses[surah.surahNumber] = names.has(`${surah.surahNumber}-0.mp3`);
       continue;
@@ -361,7 +570,9 @@ export function getRecitationStoredBytes(reciterId: number): number {
   let bytes = 0;
   try {
     for (const entry of getDirectory(reciterId).list()) {
-      if (entry instanceof File && entry.name.endsWith('.mp3')) {
+      // Every stored audio file counts, a Haram prayer included; the timing
+      // sidecars and part files left by an interrupted download do not.
+      if (entry instanceof File && !entry.name.endsWith('.json') && !entry.name.endsWith('.part')) {
         bytes += entry.size ?? 0;
       }
     }
@@ -390,6 +601,8 @@ export function resolveOfflineTracks(
 ): RecitationTrack[] {
   return tracks.map((track) => ({
     ...track,
-    url: getOfflineTrackUri(reciterId, track) ?? track.url,
+    url: isWindowedTrack(track)
+      ? getRecordingUri(reciterId, track.url) ?? track.url
+      : getOfflineTrackUri(reciterId, track) ?? track.url,
   }));
 }

@@ -18,6 +18,7 @@ const portraitImages: Record<ReciterPortraitImageKey, ImageSourcePropType> = {
   'khalifa-tunaiji': require('../../../../assets/images/reciters/khalifa-tunaiji.jpg'),
   'maher-muaiqly': require('../../../../assets/images/reciters/maher-muaiqly.png'),
   minshawi: require('../../../../assets/images/reciters/minshawi.jpg'),
+  'muhammad-barqi': require('../../../../assets/images/reciters/muhammad-barqi.jpg'),
   'mishary-rashid': require('../../../../assets/images/reciters/mishary-rashid.jpg'),
   'saud-shuraim': require('../../../../assets/images/reciters/shuraim.png'),
   sudais: require('../../../../assets/images/reciters/sudais.jpg'),
