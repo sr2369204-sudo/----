@@ -9,6 +9,7 @@ export type ReciterPortraitImageKey =
   | 'khalifa-tunaiji'
   | 'maher-muaiqly'
   | 'minshawi'
+  | 'muhammad-barqi'
   | 'mishary-rashid'
   | 'saud-shuraim'
   | 'sudais'
@@ -42,6 +43,14 @@ export type ReciterPortrait = {
 };
 
 const portraits: Record<number, ReciterPortrait> = {
+  // محمد زاهر البارقي, the Ramadan 1446 mushaf this app times word by word:
+  // the photo his own channel carries, and no licence stated on it.
+  [-(100000 + 901)]: {
+    imageKey: 'muhammad-barqi',
+    sourceUrl: 'https://www.youtube.com/channel/UCu2X1L13wrLCg8KltIY7N0A',
+    credit: 'قناة القارئ محمد زاهر البارقي على يوتيوب',
+    license: 'Not stated on the channel; used at the owner\'s decision',
+  },
   [-(100000 + 21)]: {
     imageKey: 'khalid-qahtani',
     sourceUrl: 'https://www.assabile.com/khalid-al-qahtani',
@@ -279,6 +288,9 @@ const reciterPortraitAliases: Record<number, number> = {
   [-102]: 102,
   // «المصحف المجود» of ماهر المعيقلي: the same reciter as 102, so his photo.
   [-100133]: 102,
+  // The Haram prayers of ماهر المعيقلي: the same man, so the same photo, which
+  // Wikimedia Commons carries under CC0.
+  [-300001]: 102,
   [-178]: 178,
   [-217]: 217,
   [-253]: 253,
