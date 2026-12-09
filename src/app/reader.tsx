@@ -70,10 +70,8 @@ import {
 import {
   downloadRecitationTrack,
   loadFullSurahAyahTimings,
-  prefetchRecitationRecordings,
   resolveOfflineTracks,
 } from '@/features/reader/services/recitation-offline';
-import { isWindowedTrack, windowedRecordingUrls } from '@/features/reader/services/recording-cache';
 import {
   HARAM_COVERED_SURAHS,
   HARAM_UNCOVERED_SURAHS,
@@ -1667,37 +1665,6 @@ export default function ReaderScreen() {
     // ayah to its last.
     const queue = await buildRecitationQueue(reciterId, scope, { pageVerseKeys });
     queue.tracks = resolveOfflineTracks(reciterId, queue.tracks);
-    // Tapping a second ayah of the surah already open in the player is a jump
-    // inside a file the player has loaded, not a reason to fetch it again: a
-    // reload throws the buffer away and pays for the file a second time.
-    const currentTrack = recitationQueue?.tracks.length === 1 ? recitationQueue.tracks[0] : null;
-    const nextTrack = queue.tracks.length === 1 ? queue.tracks[0] : null;
-    if (
-      currentTrack &&
-      nextTrack &&
-      queue.seek &&
-      recitationStatus.isLoaded &&
-      currentTrack.url === nextTrack.url
-    ) {
-      if (requestId !== audioRequest.current) {
-        return;
-      }
-      const window = queue.seek;
-      setRecitationQueue(queue);
-      setRecitationError(null);
-      pendingSeekRef.current = null;
-      void recitationPlaylist
-        .seekTo(window.startMs / 1000)
-        .catch(() => undefined)
-        .then(() => {
-          if (requestId !== audioRequest.current) {
-            return;
-          }
-          seekArmedRef.current = true;
-          recitationPlaylist.play();
-        });
-      return;
-    }
     // The recording the player opens on is fetched before it plays when it is
     // not on the device yet, so the ring around the reciter photo fills with a
     // real percentage instead of the player sitting on an open-ended wait. The
@@ -1743,16 +1710,7 @@ export default function ReaderScreen() {
       }
     }
     loadRecitationQueue(queue, null);
-  }, [
-    loadRecitationQueue,
-    pageVerseKeys,
-    player,
-    reciterId,
-    recitationQueue,
-    recitationStatus.isLoaded,
-    recitationPlaylist,
-    stopCardWordAudio,
-  ]);
+  }, [loadRecitationQueue, pageVerseKeys, player, reciterId, stopCardWordAudio]);
 
   const startTasmi3 = useCallback((requestedScope: RecitationScope) => {
     const selectedScope =
@@ -2189,63 +2147,6 @@ export default function ReaderScreen() {
   const recitationTrackStartMs = recitationTrackWindow?.startMs ?? null;
   const recitationTrackEndMs = recitationTrackWindow?.endMs ?? null;
 
-  /**
-   * Rebuilds the playlist from the copies on the device and starts `atTrack`.
-   * False when nothing new is stored, so the caller keeps playing the stream.
-   */
-  const refreshingSourcesRef = useRef(false);
-  const refreshRecitationSources = useCallback((atTrack: number): boolean => {
-    if (!recitationQueue || refreshingSourcesRef.current) {
-      return false;
-    }
-    const resolved = resolveOfflineTracks(reciterId, recitationQueue.tracks);
-    if (!resolved.some((track, index) => track.url !== recitationQueue.tracks[index].url)) {
-      return false;
-    }
-    refreshingSourcesRef.current = true;
-    recitationPlaylist.clear();
-    for (const track of resolved) {
-      for (let repetition = 0; repetition < ayahRepeatCount; repetition += 1) {
-        recitationPlaylist.add({ uri: track.url });
-      }
-    }
-    recitationPlaylist.loop = 'none';
-    recitationPlaylist.playbackRate = playbackRate;
-    setRecitationQueue({ ...recitationQueue, tracks: resolved });
-    recitationPlaylist.skipTo(atTrack * Math.max(1, ayahRepeatCount));
-    recitationPlaylist.play();
-    setTimeout(() => {
-      refreshingSourcesRef.current = false;
-    }, 600);
-    return true;
-  }, [ayahRepeatCount, playbackRate, recitationPlaylist, recitationQueue, reciterId]);
-
-  // Only what he actually plays is stored. Playback itself always starts on the
-  // stream, and the recording the current ayah sits in is fetched underneath
-  // it; once it has landed, every other ayah in that prayer reads from the
-  // device instead of reopening the file over the network. The recording the
-  // next ayah needs is fetched the same way, one ahead, so a prayer is never
-  // held on disk before it is reached.
-  useEffect(() => {
-    if (!recitationQueue || recitationTrackIndex < 0) {
-      return;
-    }
-    const current = recitationQueue.tracks[recitationTrackIndex];
-    if (!current || !isWindowedTrack(current)) {
-      return;
-    }
-    const urls = windowedRecordingUrls([current]);
-    const next = recitationQueue.tracks
-      .slice(recitationTrackIndex + 1)
-      .find((track) => isWindowedTrack(track) && track.url !== current.url);
-    if (next) {
-      urls.push(...windowedRecordingUrls([next]));
-    }
-    if (urls.length > 0) {
-      prefetchRecitationRecordings(reciterId, urls);
-    }
-  }, [recitationQueue, recitationTrackIndex, reciterId]);
-
   useEffect(() => {
     if (recitationTrackStartMs === null || !recitationStatus.isLoaded) {
       return;
@@ -2267,14 +2168,7 @@ export default function ReaderScreen() {
     }
     const nextTrack = recitationStatus.currentIndex + 1;
     if (nextTrack < recitationStatus.trackCount) {
-      // A prayer fetched in the background lands after the queue was built, so
-      // its later ayat still point at the network. At the boundary the ayah
-      // changes anyway: rebuilding the playlist from the stored copies there
-      // costs nothing extra, and every ayah after it reads from the device.
-      const nextIndex = Math.floor(nextTrack / Math.max(1, ayahRepeatCount));
-      if (!refreshRecitationSources(nextIndex)) {
-        recitationPlaylist.skipTo(nextTrack);
-      }
+      recitationPlaylist.skipTo(nextTrack);
       return;
     }
     if (repeatMode === 'all') {
@@ -2292,8 +2186,6 @@ export default function ReaderScreen() {
   }, [
     closeRecitation,
     recitationPlaylist,
-    refreshRecitationSources,
-    ayahRepeatCount,
     recitationStatus.currentIndex,
     recitationStatus.currentTime,
     recitationStatus.playing,
