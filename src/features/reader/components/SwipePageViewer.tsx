@@ -15,6 +15,7 @@ import Animated, {
 
 import type { Highlight } from '@/features/annotations/types';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
+import type { RefitOrigin } from '@/features/reader/components/rotationTurn';
 import { resolvePagePull, resolvePageTurnIntent } from '@/features/reader/services/page-turn';
 import { perfEnd, perfStart } from '@/features/reader/services/reader-perf';
 import {
@@ -29,6 +30,10 @@ import {
   type Tasmi3Reveal,
   type TopicBand,
 } from './MushafPageViewer';
+import type {
+  CardWordAudioState,
+  CardWordAudioTarget,
+} from '@/features/reader/hooks/use-card-word-audio';
 
 export type SwipePageViewerProps = {
   currentPage: CachedMushafPage;
@@ -44,6 +49,12 @@ export type SwipePageViewerProps = {
   showTajweed: boolean;
   /** Marks the words whose letters differ in the Shuba reading. */
   showShubaDiff?: boolean;
+  /** The word whose Shuba sound is playing right now, if any. */
+  cardWordAudio?: CardWordAudioState | null;
+  /** A press on the listen button of a difference card. */
+  onCardWordAudioPress?: (target: CardWordAudioTarget) => void;
+  /** The card closed, or its button was pressed again, while the word played. */
+  onCardWordAudioStop?: () => void;
   isDark: boolean;
   highlights: Highlight[];
   /** Document ids of the selected elements: one word, or a run of ayahs. */
@@ -89,9 +100,9 @@ export type SwipePageViewerProps = {
    * Fired by the centred page when it starts and finishes laying itself out
    * again after its box changed size, so the host can cover the work.
    */
-  onCurrentPageRefit?: (refitting: boolean) => void;
+  onCurrentPageRefit?: (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => void;
   /** A host request to lay the centred page out again after the phone turned. */
-  relayoutRequest?: { token: number; scrollMode: boolean } | null;
+  listenForRelayout?: boolean;
 };
 
 const SWIPE_DISTANCE_RATIO = 0.18;
@@ -138,6 +149,9 @@ export function SwipePageViewer({
   markerScale = 1,
   showTajweed,
   showShubaDiff = false,
+  cardWordAudio = null,
+  onCardWordAudioPress,
+  onCardWordAudioStop,
   isDark,
   highlights,
   selectedElementIds,
@@ -155,7 +169,7 @@ export function SwipePageViewer({
   onInteractionError,
   loadingColor,
   onCurrentPageRefit,
-  relayoutRequest,
+  listenForRelayout,
 }: SwipePageViewerProps) {
   const [containerWidth, setContainerWidth] = useState(0);
   const containerWidthRef = useRef(0);
@@ -452,6 +466,9 @@ export function SwipePageViewer({
                     markerScale={markerScale}
                     showTajweed={showTajweed}
                     showShubaDiff={showShubaDiff}
+                    cardWordAudio={isCurrent ? cardWordAudio : null}
+                    onCardWordAudioPress={onCardWordAudioPress}
+                    onCardWordAudioStop={onCardWordAudioStop}
                     isDark={isDark}
                     highlights={isCurrent ? highlights : NO_HIGHLIGHTS}
                     selectedElementIds={isCurrent ? selectedElementIds : null}
@@ -471,7 +488,7 @@ export function SwipePageViewer({
                     onInteractionError={onInteractionError}
                     onReady={markPageReady}
                     onRefitChange={isCurrent ? onCurrentPageRefit : undefined}
-                    relayoutRequest={isCurrent ? relayoutRequest : undefined}
+                    listenForRelayout={isCurrent}
                     onPanStart={isCurrent ? handleWebPanStart : undefined}
                     onPanUpdate={isCurrent ? handleWebPanUpdate : undefined}
                     onPanEnd={isCurrent ? handleWebPanEnd : undefined}
@@ -505,6 +522,10 @@ type PageSlotProps = {
   showTajweed: boolean;
   /** Marks the words whose letters differ in the Shuba reading. */
   showShubaDiff: boolean;
+  /** The word whose Shuba sound is playing right now, if any. */
+  cardWordAudio: CardWordAudioState | null;
+  onCardWordAudioPress?: (target: CardWordAudioTarget) => void;
+  onCardWordAudioStop?: () => void;
   isDark: boolean;
   highlights: Highlight[];
   /** Document ids of the selected elements: one word, or a run of ayahs. */
@@ -538,8 +559,8 @@ type PageSlotProps = {
   onBackgroundPress?: () => void;
   onInteractionError: (message: string) => void;
   onReady: (pageNumber: number) => void;
-  onRefitChange?: (refitting: boolean) => void;
-  relayoutRequest?: { token: number; scrollMode: boolean } | null;
+  onRefitChange?: (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => void;
+  listenForRelayout?: boolean;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -560,6 +581,9 @@ const PageSlot = memo(function PageSlot({
   markerScale,
   showTajweed,
   showShubaDiff = false,
+  cardWordAudio = null,
+  onCardWordAudioPress,
+  onCardWordAudioStop,
   isDark,
   highlights,
   selectedElementIds,
@@ -577,7 +601,7 @@ const PageSlot = memo(function PageSlot({
   onInteractionError,
   onReady,
   onRefitChange,
-  relayoutRequest,
+  listenForRelayout,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -636,6 +660,9 @@ const PageSlot = memo(function PageSlot({
         markerScale={markerScale}
         showTajweed={showTajweed}
         showShubaDiff={showShubaDiff}
+        cardWordAudio={cardWordAudio}
+        onCardWordAudioPress={onCardWordAudioPress}
+        onCardWordAudioStop={onCardWordAudioStop}
         isDark={isDark}
         highlights={highlights}
         selectedElementIds={selectedElementIds}
@@ -652,7 +679,7 @@ const PageSlot = memo(function PageSlot({
         onInteractionError={onInteractionError}
         onReady={handleReady}
         onRefitChange={onRefitChange}
-        relayoutRequest={relayoutRequest}
+        listenForRelayout={listenForRelayout}
         onPanStart={onPanStart}
         onPanUpdate={onPanUpdate}
         onPanEnd={onPanEnd}

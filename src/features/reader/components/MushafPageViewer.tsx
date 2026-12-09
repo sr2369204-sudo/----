@@ -10,7 +10,13 @@ import type { MushafPage } from '@/features/quran/types';
 import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import { shubaDiffWord } from '@/features/reader/data/hafs-shuba-diff';
+import type {
+  CardWordAudioState,
+  CardWordAudioTarget,
+} from '@/features/reader/hooks/use-card-word-audio';
 import { SHUBA_SUBSET_FONT_SRC } from '@/features/reader/assets/shuba-subset-font-base64';
+import { shubaDiffFontRules, shubaSubsetFontFace } from '@/features/reader/services/shuba-diff-font';
+import { shubaSubsetFontUri } from '@/features/reader/services/shuba-font-file';
 import {
   buildHighlightElements,
   getMushafPageCenteringOffset,
@@ -19,6 +25,7 @@ import {
   type HighlightElementMap,
 } from '@/features/reader/services/mushaf-page-markup';
 
+import { onPageRelayoutRequest, type RefitOrigin } from '@/features/reader/components/rotationTurn';
 import { friendlyError } from '@/features/errors/friendly-error';
 export type PageTurnDirection = 'next' | 'previous';
 
@@ -72,6 +79,16 @@ type Props = {
    * line under it, and answers a tap on one of those words with both readings.
    */
   showShubaDiff?: boolean;
+  /**
+   * The word whose sound is playing right now, and its reading. Each line of
+   * the difference card shows a spinner while its sound opens and a stop
+   * square while it is heard.
+   */
+  cardWordAudio?: CardWordAudioState | null;
+  /** A press on the listen button at the end of either line. */
+  onCardWordAudioPress?: (target: CardWordAudioTarget) => void;
+  /** The card closed, or its button was pressed again, while the word played. */
+  onCardWordAudioStop?: () => void;
   isDark: boolean;
   highlights: Highlight[];
   /**
@@ -141,15 +158,16 @@ type Props = {
   /**
    * Fired when the page starts and finishes laying itself out again after its
    * box changed size (a rotation, a split screen). The host covers that work
-   * with a veil instead of letting the reader watch the page rearrange.
+   * with a veil instead of letting the reader watch the page rearrange. A
+   * report that really laid the page out arrives after the frame that drew it.
    */
-  onRefitChange?: (refitting: boolean) => void;
+  onRefitChange?: (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => void;
   /**
-   * A request from the host to lay the page out again, because the phone was
-   * turned. It carries the mode the host wants, so the page never has to read
-   * an orientation from a viewport that may still be reporting the old size.
+   * Whether this page should take the host's re-layout requests. It carries the
+   * mode the host wants, so the page never has to read an orientation from a
+   * viewport that may still be reporting the old size.
    */
-  relayoutRequest?: { token: number; scrollMode: boolean } | null;
+  listenForRelayout?: boolean;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -172,10 +190,18 @@ type PageMessage =
       rect: ElementRect;
       gesture: 'tap' | 'longPress';
     }
+  | {
+      type: 'card-word-audio';
+      reading: 'hafs' | 'shuba';
+      surahNumber: number;
+      ayahNumber: number;
+      position: number;
+    }
+  | { type: 'card-word-audio-stop' }
   | { type: 'background' }
   | { type: 'ready' }
-  | { type: 'refit-start' }
-  | { type: 'refit-end' }
+  | { type: 'refit-start'; origin?: RefitOrigin }
+  | { type: 'refit-end'; origin?: RefitOrigin; laidOut?: boolean }
   | { type: 'font-failed' }
   | { type: 'pan-start'; x: number; y: number }
   | { type: 'pan-update'; dx: number; dy: number }
@@ -229,6 +255,9 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   markerScale = 1,
   showTajweed,
   showShubaDiff = false,
+  cardWordAudio = null,
+  onCardWordAudioPress,
+  onCardWordAudioStop,
   isDark,
   highlights,
   selectedElementIds,
@@ -245,7 +274,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   onBackgroundPress,
   onReady,
   onRefitChange,
-  relayoutRequest,
+  listenForRelayout,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -265,6 +294,17 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   const fontsFromFile =
     !fontFilesFailed && Platform.OS !== 'web' && fonts.fontUri !== null &&
     (fonts.basmalaFontUri !== null || page.basmalaWords === null);
+  // The Shuba font travels as a file beside the page font, so the card's
+  // @font-face points at that file and the font is there before the card is
+  // ever opened. The bundled copy stands in when the file could not be written,
+  // and it is the only route on the web.
+  const shubaFontSrc = useMemo(
+    () =>
+      Platform.OS === 'web'
+        ? SHUBA_SUBSET_FONT_SRC
+        : shubaSubsetFontUri() ?? SHUBA_SUBSET_FONT_SRC,
+    [],
+  );
   // Reload only when memorisation starts or exits, so the concealment class is
   // present before the WebView's first paint instead of waiting for injection.
   const html = useMemo(() => {
@@ -282,8 +322,19 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       showTajweed,
       isDark,
       tasmi3Active,
+      shubaFontSrc,
     );
-  }, [fonts, fontsFromFile, fontSize, isDark, markerScale, page, showTajweed, tasmi3Active]);
+  }, [
+    fonts,
+    fontsFromFile,
+    fontSize,
+    isDark,
+    markerScale,
+    page,
+    shubaFontSrc,
+    showTajweed,
+    tasmi3Active,
+  ]);
   // A stable source object prevents react-native-webview from reloading the
   // document on unrelated parent re-renders, which would flash and re-fit.
   const source = useMemo(
@@ -306,11 +357,15 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         return;
       }
       if (message.type === 'refit-start') {
-        onRefitChange?.(true);
+        onRefitChange?.(true, message.origin === 'host' ? 'host' : 'self', false);
         return;
       }
       if (message.type === 'refit-end') {
-        onRefitChange?.(false);
+        onRefitChange?.(
+          false,
+          message.origin === 'host' ? 'host' : 'self',
+          message.laidOut === true,
+        );
         return;
       }
       if (message.type === 'font-failed') {
@@ -339,6 +394,19 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       }
       if (message.type === 'background') {
         onBackgroundPress?.();
+        return;
+      }
+      if (message.type === 'card-word-audio-stop') {
+        onCardWordAudioStop?.();
+        return;
+      }
+      if (message.type === 'card-word-audio') {
+        onCardWordAudioPress?.({
+          reading: message.reading === 'hafs' ? 'hafs' : 'shuba',
+          surahNumber: message.surahNumber,
+          ayahNumber: message.ayahNumber,
+          position: message.position,
+        });
         return;
       }
       const ayahExists = page.ayahs.some(
@@ -384,6 +452,8 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       onPanStart,
       onPanUpdate,
       onRefitChange,
+      onCardWordAudioPress,
+      onCardWordAudioStop,
       onWordPress,
       page.ayahs,
     ],
@@ -493,32 +563,16 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [topicBands]);
 
-  // Keyed by the document: a page reload for any other reason (a size change, a
-  // tajweed toggle) is handed the font again, and a page turn is not.
-  const shubaFontDocumentRef = useRef<string | null>(null);
   const syncShubaDiff = useCallback(() => {
-    const withFont = showShubaDiff && shubaFontDocumentRef.current !== html;
-    if (withFont) {
-      shubaFontDocumentRef.current = html;
-    }
     if (Platform.OS === 'web') {
       const frame = iframeRef.current?.contentWindow;
       frame?.postMessage({ source: 'mushaf-page-parent', shubaDiff: showShubaDiff }, '*');
-      if (withFont) {
-        frame?.postMessage(
-          { source: 'mushaf-page-parent', shubaFont: SHUBA_SUBSET_FONT_SRC },
-          '*',
-        );
-      }
     } else {
-      const fontCall = withFont
-        ? `window.setShubaFont?.(${JSON.stringify(SHUBA_SUBSET_FONT_SRC)}); `
-        : '';
       webViewRef.current?.injectJavaScript(
-        `${fontCall}window.setShubaDiff?.(${JSON.stringify(showShubaDiff)}); true;`,
+        `window.setShubaDiff?.(${JSON.stringify(showShubaDiff)}); true;`,
       );
     }
-  }, [html, showShubaDiff]);
+  }, [showShubaDiff]);
 
   const syncOverlays = useCallback(() => {
     syncSelectedElement();
@@ -560,6 +614,30 @@ export const MushafPageViewer = memo(function MushafPageViewer({
 
   useEffect(syncShubaDiff, [syncShubaDiff]);
 
+  // The listen buttons in the difference card follow the sound they started:
+  // one spins while its sound opens and turns into a stop square while the word
+  // is heard. The page keeps no player of its own, so the host is the one that
+  // knows when a word ends.
+  const syncCardWordAudio = useCallback(() => {
+    const value = { key: cardWordAudio?.key ?? null, phase: cardWordAudio?.phase ?? 'idle' };
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(
+        { source: 'mushaf-page-parent', cardWordAudio: value },
+        '*',
+      );
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.setCardWordAudio?.(${JSON.stringify(value)}); true;`,
+      );
+    }
+  }, [cardWordAudio]);
+
+  // A page that reloads its document (a size change, the tajweed toggle) is
+  // handed the current sound state again, exactly like the difference marks.
+  useEffect(() => {
+    syncCardWordAudio();
+  }, [html, syncCardWordAudio]);
+
   const onNativeMessage = useCallback(
     (event: WebViewMessageEvent): void => {
       try {
@@ -581,26 +659,24 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(syncSelectedElement, [syncSelectedElement]);
 
   // The host asks for a re-layout when the phone is turned. Nothing here waits
-  // for a resize event the WebView may never deliver.
+  // for a resize event the WebView may never deliver, and the ask is not state:
+  // it comes straight from the turn, which is what lets the veil go up before
+  // this screen has re-rendered for the new shape.
   useEffect(() => {
-    if (!relayoutRequest) {
+    if (!listenForRelayout) {
       return;
     }
-    if (Platform.OS === 'web') {
-      iframeRef.current?.contentWindow?.postMessage(
-        {
-          source: 'mushaf-page-parent',
-          relayout: true,
-          scrollMode: relayoutRequest.scrollMode,
-        },
-        '*',
-      );
-    } else {
-      webViewRef.current?.injectJavaScript(
-        `window.relayoutMushafPage?.(${relayoutRequest.scrollMode}); true;`,
-      );
-    }
-  }, [relayoutRequest]);
+    return onPageRelayoutRequest((scrollMode) => {
+      if (Platform.OS === 'web') {
+        iframeRef.current?.contentWindow?.postMessage(
+          { source: 'mushaf-page-parent', relayout: true, scrollMode },
+          '*',
+        );
+      } else {
+        webViewRef.current?.injectJavaScript(`window.relayoutMushafPage?.(${scrollMode}); true;`);
+      }
+    });
+  }, [listenForRelayout]);
 
   useEffect(syncRecitationAyah, [syncRecitationAyah]);
 
@@ -682,6 +758,7 @@ function createMushafHtml(
   showTajweed: boolean,
   isDark: boolean,
   tasmi3Active: boolean,
+  shubaFontSrc: string,
 ): string {
   const sourceLineCount = Math.max(...page.lines.map((line) => line.lineNumber), 15);
   const rowOffset =
@@ -716,6 +793,7 @@ ${basmalaFontSrc ? `@font-face {
   src: url("${basmalaFontSrc}") format("woff2");
   font-display: block;
 }` : ''}
+${shubaSubsetFontFace(shubaFontSrc)}
 @font-palette-values --QcfLight {
   font-family: "QcfTajweedPage";
   base-palette: 0;
@@ -1159,18 +1237,37 @@ body.shuba-diff-on .word[data-hafs].shuba-diff-active {
   background: rgba(14, 122, 87, 0.14);
   color: ${isDark ? '#7fe0bb' : '#0e7a57'};
 }
-#shuba-diff-pop .shuba-diff-text[data-reading="shuba"] {
-  font-family: "ShubaSubset", "Noto Naskh Arabic", serif;
-}
 #shuba-diff-pop .shuba-diff-tag.shuba {
   background: rgba(41, 98, 158, 0.16);
   color: ${isDark ? '#a9cdf2' : '#29629e'};
 }
-#shuba-diff-pop .shuba-diff-text {
-  font-family: system-ui, -apple-system, "Noto Naskh Arabic", serif;
-  font-size: 21px;
-  line-height: 1.6;
-  color: ${isDark ? '#f2ead8' : '#12211c'};
+${shubaDiffFontRules(isDark)}
+/* Each line ends with its own listen button, at the same far edge: the word
+   reads undisturbed beside its tag, and the two buttons line up as one column.
+   A button carries no data-kind: a press on it is a sound, never a selection. */
+#shuba-diff-pop .card-word-listen {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid ${isDark ? 'rgba(169, 205, 242, 0.34)' : 'rgba(41, 98, 158, 0.34)'};
+  background: ${isDark ? 'rgba(169, 205, 242, 0.12)' : 'rgba(41, 98, 158, 0.10)'};
+  color: ${isDark ? '#a9cdf2' : '#29629e'};
+  -webkit-tap-highlight-color: transparent;
+}
+#shuba-diff-pop .card-word-listen[data-state="playing"] {
+  border-color: ${isDark ? 'rgba(169, 205, 242, 0.6)' : 'rgba(41, 98, 158, 0.6)'};
+  background: ${isDark ? 'rgba(169, 205, 242, 0.26)' : 'rgba(41, 98, 158, 0.22)'};
+}
+#shuba-diff-pop .shuba-diff-spin {
+  animation: shuba-diff-spin 0.9s linear infinite;
+}
+@keyframes shuba-diff-spin {
+  to { transform: rotate(360deg); }
 }
 #tasmi3-word-pop {
   position: fixed;
@@ -1806,9 +1903,75 @@ function fillTasmi3Detail(pop, expected, raw, glyphs) {
 // reader closes it by tapping anywhere on the page, like the word tools.
 let shubaDiffTapped = null;
 
+// The listen button's three faces. The spinner is drawn only while the sound
+// opens, so a reader on a slow connection sees that the press landed.
+const CARD_LISTEN_ICONS = {
+  idle: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>',
+  loading: '<svg class="shuba-diff-spin" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 4a8 8 0 1 1-8 8"/></svg>',
+  playing: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>',
+};
+// What the host last reported about the word being heard. The key carries the
+// reading, so the two buttons of one card are never lit at the same time.
+let cardWordAudio = { key: null, phase: "idle" };
+
+function cardListenButton(reading) {
+  return (
+    '<button type="button" class="card-word-listen" data-reading="' + reading +
+    '" data-state="idle">' + CARD_LISTEN_ICONS.idle + "</button>"
+  );
+}
+
+function paintCardListen() {
+  const pop = document.getElementById("shuba-diff-pop");
+  if (!pop) return;
+  const word = pop.dataset.key || "";
+  const buttons = pop.querySelectorAll(".card-word-listen");
+  for (let index = 0; index < buttons.length; index += 1) {
+    const button = buttons[index];
+    const reading = button.dataset.reading === "hafs" ? "hafs" : "shuba";
+    const key = word ? reading + ":" + word : "";
+    const phase = key && cardWordAudio.key === key ? cardWordAudio.phase : "idle";
+    button.dataset.state = phase;
+    button.innerHTML = CARD_LISTEN_ICONS[phase] || CARD_LISTEN_ICONS.idle;
+    button.setAttribute(
+      "aria-label",
+      phase === "playing"
+        ? "\u0625\u064a\u0642\u0627\u0641"
+        : phase === "loading"
+          ? "\u062c\u0627\u0631 \u062a\u062d\u0636\u064a\u0631 \u0627\u0644\u0635\u0648\u062a"
+          : "\u0627\u0633\u062a\u0645\u0627\u0639 \u0644\u0643\u0644\u0645\u0629 " +
+            (reading === "hafs" ? "\u062d\u0641\u0635" : "\u0634\u0639\u0628\u0629"),
+    );
+  }
+}
+
+// The host owns the sound: it knows when the word ends, when another sound
+// starts, and whether the file is still opening.
+window.setCardWordAudio = function (value) {
+  cardWordAudio =
+    value && typeof value === "object"
+      ? { key: value.key || null, phase: value.phase || "idle" }
+      : { key: null, phase: "idle" };
+  paintCardListen();
+};
+
 function hideShubaDiffPop() {
   const pop = document.getElementById("shuba-diff-pop");
-  if (pop) pop.hidden = true;
+  if (pop) {
+    // Closing the card ends its word too: the reader dismissed what he was
+    // looking at, and a word playing from a card that is gone is a sound with
+    // nothing on screen to explain it.
+    if (
+      !pop.hidden &&
+      pop.dataset.key &&
+      cardWordAudio.key &&
+      cardWordAudio.key.slice(-pop.dataset.key.length - 1) === ":" + pop.dataset.key
+    ) {
+      cardWordAudio = { key: null, phase: "idle" };
+      postPageMessage({ type: "card-word-audio-stop" });
+    }
+    pop.hidden = true;
+  }
   if (shubaDiffTapped) shubaDiffTapped.classList.remove("shuba-diff-active");
   shubaDiffTapped = null;
 }
@@ -1833,15 +1996,32 @@ function showShubaDiffPop(element) {
     pop.innerHTML =
       '<div class="shuba-diff-title">\u0627\u0644\u0627\u062e\u062a\u0644\u0627\u0641 \u0645\u0639 \u0631\u0648\u0627\u064a\u0629 \u0634\u0639\u0628\u0629</div>' +
       '<div class="shuba-diff-kind" data-kind="kind"></div>' +
-      '<div class="shuba-diff-row"><span class="shuba-diff-tag">\u062d\u0641\u0635</span><span class="shuba-diff-text" data-reading="hafs"></span></div>' +
-      '<div class="shuba-diff-row"><span class="shuba-diff-tag shuba">\u0634\u0639\u0628\u0629</span><span class="shuba-diff-text" data-reading="shuba"></span></div>';
+      '<div class="shuba-diff-row"><span class="shuba-diff-tag">\u062d\u0641\u0635</span><span class="shuba-diff-text" data-reading="hafs"></span>' +
+      cardListenButton("hafs") +
+      '</div>' +
+      '<div class="shuba-diff-row"><span class="shuba-diff-tag shuba">\u0634\u0639\u0628\u0629</span><span class="shuba-diff-text" data-reading="shuba"></span>' +
+      cardListenButton("shuba") +
+      '</div>';
     document.body.appendChild(pop);
   }
   if (shubaDiffTapped) shubaDiffTapped.classList.remove("shuba-diff-active");
   shubaDiffTapped = element;
   element.classList.add("shuba-diff-active");
-  pop.querySelector('[data-reading="hafs"]').textContent = shubaDiffText(element.dataset.hafs);
-  pop.querySelector('[data-reading="shuba"]').textContent = shubaDiffText(element.dataset.shuba);
+  // The card carries the word it belongs to, so the listen buttons and the host
+  // name the same word without a second lookup. A sound started from another
+  // word ends here: the card in front of the reader is a different word now.
+  const nextWord = element.dataset.surah + ":" + element.dataset.ayah + ":" + element.dataset.pos;
+  if (pop.dataset.key && pop.dataset.key !== nextWord && cardWordAudio.key) {
+    cardWordAudio = { key: null, phase: "idle" };
+    postPageMessage({ type: "card-word-audio-stop" });
+  }
+  pop.dataset.key = nextWord;
+  pop.querySelector('.shuba-diff-text[data-reading="hafs"]').textContent = shubaDiffText(
+    element.dataset.hafs,
+  );
+  pop.querySelector('.shuba-diff-text[data-reading="shuba"]').textContent = shubaDiffText(
+    element.dataset.shuba,
+  );
   pop.querySelector('[data-kind="kind"]').textContent = element.dataset.shubaKind || "";
   pop.hidden = false;
   const rect = element.getBoundingClientRect();
@@ -1854,19 +2034,11 @@ function showShubaDiffPop(element) {
   const below = rect.bottom + height + 16 < window.innerHeight;
   pop.style.left = left + "px";
   pop.style.top = Math.max(8, below ? rect.bottom + 10 : rect.top - height - 10) + "px";
+  paintCardListen();
 }
 
-// The Shuba font is 183 KB of base64. It is handed to the page only while the
-// difference marks are on, and only once per document, so a page that never
-// shows them never carries it and a page turn costs nothing extra.
-window.setShubaFont = function (src) {
-  if (!src || document.getElementById("shuba-subset-font")) return;
-  const style = document.createElement("style");
-  style.id = "shuba-subset-font";
-  style.textContent = '@font-face { font-family: "ShubaSubset"; src: url("' + src + '") format("truetype"); font-display: block; }';
-  document.head.appendChild(style);
-};
-
+// The Shuba font is named by the document itself (see shubaDiffFontRules): the
+// card never asks the page for it, so a page turn cannot lose it.
 window.setShubaDiff = function (on) {
   document.body.classList.toggle("shuba-diff-on", !!on);
   if (!on) hideShubaDiffPop();
@@ -2270,48 +2442,19 @@ function viewportScrollMode() {
 
 setScrollMode(viewportScrollMode());
 
-/** Runs done after count frames: that is when those frames have been drawn. */
-function afterFrames(count, done) {
-  if (count <= 0) {
-    done();
-    return;
-  }
-  requestAnimationFrame(function () {
-    afterFrames(count - 1, done);
-  });
-}
-
 /**
- * Reveals the re-laid-out page and only then tells the host the refit is over.
- * The fit rewrites every row height and every glyph size, so the page is not
- * drawn on the frame that runs it: the metrics settle on the frame after, a
- * font that lands later re-shapes the text on a second pass, and the reveal
- * itself needs a frame to be painted. The host lifts its veil on this report,
- * so reporting from the end of the fit is what lifted the veil off a page that
- * was still being drawn.
+ * Reveals the re-laid-out page and reports the refit over on the first frame
+ * the browser has actually painted. A frame callback runs before its frame is
+ * painted, so the task queued from inside it is the first moment the new
+ * metrics are on screen. The host lifts its veil on this report: anything later
+ * than this frame is the reader waiting at a page that is already drawn.
  */
-function finishRefit(reveal) {
-  const report = function () {
-    afterFrames(2, function () {
-      postPageMessage({ type: "refit-end" });
-    });
-  };
-  afterFrames(2, function () {
+function finishRefit(reveal, origin) {
+  requestAnimationFrame(function () {
     reveal();
-    const fonts = document.fonts && document.fonts.ready;
-    if (fonts && typeof fonts.then === "function") {
-      let reported = false;
-      const once = function () {
-        if (reported) return;
-        reported = true;
-        report();
-      };
-      fonts.then(once, once);
-      // A font that never lands must not keep the page covered.
-      setTimeout(once, 900);
-      return;
-    }
-    report();
+    setTimeout(function () {
+      postPageMessage({ type: "refit-end", origin: origin, laidOut: true });
+    }, 0);
   });
 }
 
@@ -2327,7 +2470,7 @@ function relayoutNow(scrollMode) {
   if (typeof scrollMode === "boolean") hostScrollMode = scrollMode;
   const modeChanged = setScrollMode(viewportScrollMode());
   if (!boxIsMeasured() || !pageReadySignalled) {
-    postPageMessage({ type: "refit-end" });
+    postPageMessage({ type: "refit-end", origin: "host", laidOut: false });
     return;
   }
   if (
@@ -2335,17 +2478,17 @@ function relayoutNow(scrollMode) {
     pageElement.clientWidth === fittedWidth &&
     pageElement.clientHeight === fittedHeight
   ) {
-    postPageMessage({ type: "refit-end" });
+    postPageMessage({ type: "refit-end", origin: "host", laidOut: false });
     return;
   }
-  postPageMessage({ type: "refit-start" });
+  postPageMessage({ type: "refit-start", origin: "host" });
   document.documentElement.classList.remove("page-ready");
   if (pageElement) pageElement.classList.remove("is-ready");
   layOutPage();
   finishRefit(function () {
     if (pageElement) pageElement.classList.add("is-ready");
     document.documentElement.classList.add("page-ready");
-  });
+  }, "host");
 }
 
 window.relayoutMushafPage = relayoutNow;
@@ -2412,14 +2555,14 @@ function scheduleRefit() {
     // Before the first fit, preparePage owns the layout: it runs once the fonts
     // are ready, and it already waits for a real box.
     if (!pageReadySignalled) return;
-    postPageMessage({ type: "refit-start" });
+    postPageMessage({ type: "refit-start", origin: "self" });
     document.documentElement.classList.remove("page-ready");
     if (pageElement) pageElement.classList.remove("is-ready");
     layOutPage();
     finishRefit(function () {
       if (pageElement) pageElement.classList.add("is-ready");
       document.documentElement.classList.add("page-ready");
-    });
+    }, "self");
   });
 }
 window.addEventListener("resize", scheduleRefit);
@@ -2536,6 +2679,37 @@ document.addEventListener("click", (event) => {
     swallowClick = false;
     return;
   }
+  // The listen button of the difference card is a sound, not a selection: the
+  // press is answered before any of the page's own tap handling runs, so the
+  // card stays open while the word plays.
+  const listen = event.target.closest(".card-word-listen");
+  if (listen) {
+    const card = listen.closest("#shuba-diff-pop");
+    const word = card && card.dataset.key;
+    if (word) {
+      const parts = word.split(":");
+      const reading = listen.dataset.reading === "hafs" ? "hafs" : "shuba";
+      const key = reading + ":" + word;
+      const sounding = cardWordAudio.key === key && cardWordAudio.phase !== "idle";
+      if (sounding) {
+        cardWordAudio = { key: null, phase: "idle" };
+        paintCardListen();
+        postPageMessage({ type: "card-word-audio-stop" });
+      } else {
+        // The spinner goes up at once; the host confirms it when the sound opens.
+        cardWordAudio = { key: key, phase: "loading" };
+        paintCardListen();
+        postPageMessage({
+          type: "card-word-audio",
+          reading: reading,
+          surahNumber: Number(parts[0]),
+          ayahNumber: Number(parts[1]),
+          position: Number(parts[2]),
+        });
+      }
+    }
+    return;
+  }
   // A word the take flagged answers a tap with the word and what he said for
   // it, and nothing else on the page moves.
   const flaggedWord = event.target.closest(".word.tasmi3-flagged");
@@ -2546,9 +2720,9 @@ document.addEventListener("click", (event) => {
   hideTasmi3WordPop();
   // A tap on a marked word answers with the two readings; any other tap closes
   // that card and behaves exactly as it did before.
-  const shubaWord = event.target.closest(".word[data-hafs]");
-  if (shubaWord && document.body.classList.contains("shuba-diff-on")) {
-    showShubaDiffPop(shubaWord);
+  const diffWord = event.target.closest(".word[data-hafs]");
+  if (diffWord && document.body.classList.contains("shuba-diff-on")) {
+    showShubaDiffPop(diffWord);
     return;
   }
   hideShubaDiffPop();
@@ -2611,8 +2785,8 @@ window.addEventListener("message", (event) => {
     if (event.data.shubaDiff !== undefined) {
       setShubaDiff(event.data.shubaDiff);
     }
-    if (event.data.shubaFont !== undefined) {
-      setShubaFont(event.data.shubaFont);
+    if (event.data.cardWordAudio !== undefined) {
+      window.setCardWordAudio(event.data.cardWordAudio);
     }
     if (event.data.highlights !== undefined) {
       applyMushafHighlights(event.data.highlights);
@@ -2653,6 +2827,23 @@ function isPageMessage(value: unknown): value is PageMessage {
     value.type === 'refit-end'
   ) {
     return true;
+  }
+  if (value.type === 'card-word-audio-stop') {
+    return true;
+  }
+  if (value.type === 'card-word-audio') {
+    return (
+      (value.reading === 'hafs' || value.reading === 'shuba') &&
+      typeof value.surahNumber === 'number' &&
+      Number.isInteger(value.surahNumber) &&
+      value.surahNumber > 0 &&
+      typeof value.ayahNumber === 'number' &&
+      Number.isInteger(value.ayahNumber) &&
+      value.ayahNumber > 0 &&
+      typeof value.position === 'number' &&
+      Number.isInteger(value.position) &&
+      value.position > 0
+    );
   }
   if (value.type === 'background') {
     return true;
