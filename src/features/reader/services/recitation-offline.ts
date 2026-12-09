@@ -7,6 +7,7 @@ import {
   type TrackDownloadProgress,
 } from '@/features/reader/services/recitation-download-progress';
 import { planChunks, probeRange, resolveSource } from '@/features/reader/services/recitation-source';
+import { haramPrayerFileName } from '@/features/reader/services/haram-prayer-file';
 import { preferMirror } from '../../quran/services/recitation-mirror.ts';
 import type { AyahTimeSpan, RecitationTrack } from '@/features/quran/services/content-provider';
 import {
@@ -47,6 +48,20 @@ export function getOfflineTrackFile(reciterId: number, track: RecitationTrack): 
 export function getOfflineTrackUri(reciterId: number, track: RecitationTrack): string | null {
   const file = getOfflineTrackFile(reciterId, track);
   return file.exists ? file.uri : null;
+}
+
+/**
+ * The file one Haram prayer is stored in. Every ayah inside a prayer shares it:
+ * the recording is one long file, not one file per ayah.
+ */
+export function getHaramPrayerFile(reciterId: number, url: string): File | null {
+  const name = haramPrayerFileName(url);
+  return name ? new File(getDirectory(reciterId), name) : null;
+}
+
+export function getHaramPrayerUri(reciterId: number, url: string): string | null {
+  const file = getHaramPrayerFile(reciterId, url);
+  return file && file.exists ? file.uri : null;
 }
 
 function getTimingFile(reciterId: number, surahNumber: number): File {
@@ -350,20 +365,16 @@ async function downloadWhole(
   }
 }
 
-async function downloadTrack(
-  reciterId: number,
-  track: RecitationTrack,
+async function downloadUrlToFile(
+  url: string,
+  file: File,
   onProgress?: (progress: TrackDownloadProgress) => void,
 ): Promise<void> {
-  const file = getOfflineTrackFile(reciterId, track);
-  if (file.exists) {
-    return;
-  }
-  // Download to a temporary .part file first, so an interrupted download
-  // never looks like a completed track.
+  // Download to a temporary .part file first, so an interrupted download never
+  // looks like a completed file.
   const tempFile = new File(file.parentDirectory, `${file.name}.part`);
   try {
-    const source = await resolveSource(track.url);
+    const source = await resolveSource(url);
     const probe = await probeRange(source.url);
     const totalBytes = probe.sizeBytes > 0 ? probe.sizeBytes : source.sizeBytes;
     if (probe.supportsRanges && totalBytes > 0) {
@@ -379,6 +390,44 @@ async function downloadTrack(
     deleteQuietly(tempFile);
     throw error;
   }
+}
+
+async function downloadTrack(
+  reciterId: number,
+  track: RecitationTrack,
+  onProgress?: (progress: TrackDownloadProgress) => void,
+): Promise<void> {
+  const file = getOfflineTrackFile(reciterId, track);
+  if (file.exists) {
+    return;
+  }
+  await downloadUrlToFile(track.url, file, onProgress);
+}
+
+/**
+ * Fetches one Haram prayer to the device and answers with the file it now
+ * plays from. The prayers are the only recitation that has to come off the
+ * network to be heard: every other reciter plays a file that is already on the
+ * phone, and a prayer streamed straight into the player never started at all.
+ * One copy serves every ayah inside that prayer.
+ */
+export async function downloadHaramPrayer(
+  reciterId: number,
+  url: string,
+  onProgress?: (progress: TrackDownloadProgress) => void,
+): Promise<string> {
+  const file = getHaramPrayerFile(reciterId, url);
+  if (!file) {
+    throw new ContentUnavailableError(
+      'invalid-data',
+      'تعذر تجهيز تسجيل الحرم على الجهاز.',
+    );
+  }
+  if (file.exists) {
+    return file.uri;
+  }
+  await downloadUrlToFile(url, file, onProgress);
+  return file.uri;
 }
 
 export async function downloadRecitationSurahs(
@@ -534,7 +583,9 @@ export function getRecitationStoredBytes(reciterId: number): number {
   let bytes = 0;
   try {
     for (const entry of getDirectory(reciterId).list()) {
-      if (entry instanceof File && entry.name.endsWith('.mp3')) {
+      // A Haram prayer is stored as the file it came as, which may be an ogg;
+      // the card is about space on the device, not about one format.
+      if (entry instanceof File && (entry.name.endsWith('.mp3') || entry.name.endsWith('.ogg'))) {
         bytes += entry.size ?? 0;
       }
     }
@@ -561,8 +612,16 @@ export function resolveOfflineTracks(
   reciterId: number,
   tracks: RecitationTrack[],
 ): RecitationTrack[] {
-  return tracks.map((track) => ({
-    ...track,
-    url: getOfflineTrackUri(reciterId, track) ?? preferMirror(track.url),
-  }));
+  return tracks.map((track) => {
+    // A Haram ayah plays a window inside a prayer, so its stored copy is the
+    // prayer file every ayah in that recording shares.
+    if (isHaramReciter(reciterId) || track.startMs !== undefined) {
+      const prayer = getHaramPrayerUri(reciterId, track.url);
+      return { ...track, url: prayer ?? preferMirror(track.url) };
+    }
+    return {
+      ...track,
+      url: getOfflineTrackUri(reciterId, track) ?? preferMirror(track.url),
+    };
+  });
 }
