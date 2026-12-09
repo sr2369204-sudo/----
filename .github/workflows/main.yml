@@ -7,6 +7,10 @@ on:
       - main
   workflow_dispatch:
 
+# The size map is pushed to its own branch, so the token needs write access.
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build Android APK
@@ -98,3 +102,29 @@ jobs:
         env:
           UPDATE_MESSAGE: Automated update for commit ${{ github.sha }}
         run: eas update --channel preview --platform android --message "$UPDATE_MESSAGE" --non-interactive
+      # The app tells the reader how big an update is before they download it.
+      # Expo's manifest carries no sizes and its asset CDN refuses anything but
+      # the updater, so the size is measured here from the same export the update
+      # is built from, and published next to it. Both steps may fail: an update
+      # must never be held back by its size line.
+      - name: Measure the update
+        continue-on-error: true
+        run: |
+          npx expo export --platform android --output-dir ota-export
+          node scripts/ota-size-map.mjs ota-export > ota-size.json
+
+      - name: Publish the size map
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p "$RUNNER_TEMP/size-map"
+          cp ota-size.json "$RUNNER_TEMP/size-map/ota-size.json"
+          cd "$RUNNER_TEMP/size-map"
+          git init -q
+          git checkout -q -b ota-size
+          git add ota-size.json
+          git commit -q -m "size map for ${{ github.sha }}"
+          git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" ota-size

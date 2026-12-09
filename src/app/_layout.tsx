@@ -40,6 +40,7 @@ import { resolveSavedRewayah } from '@/features/reader/state/rewayah-default';
 import { reciterForRewayah } from '@/features/quran/services/content-provider';
 
 import { friendlyError } from '@/features/errors/friendly-error';
+import { updateSizeLabel as loadUpdateSizeLabel } from '@/features/updates/update-size';
 // Every screen is laid out by hand (right-to-left rows, fixed arrows), so the
 // app must look the same on every phone. On a phone set to Arabic, Android
 // would also flip the layout by itself and mirror those screens a second time.
@@ -72,6 +73,7 @@ function AppLayout() {
   const [availableUpdate, setAvailableUpdate] = useState<Updates.Manifest | null>(null);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState(false);
+  const [updateSize, setUpdateSize] = useState<string | null>(null);
   const [downloadPromptVisible, setDownloadPromptVisible] = useState(false);
   const colorScheme = useColorScheme();
   const { downloadProgress } = Updates.useUpdates();
@@ -172,6 +174,27 @@ function AppLayout() {
       active = false;
     };
   }, [introFinished]);
+
+  // The update dialog says what the download costs before the reader commits to
+  // it. The sizes come from the release workflow; when they are missing the
+  // line simply does not appear.
+  useEffect(() => {
+    setUpdateSize(null);
+    if (!availableUpdate || Platform.OS === 'web') {
+      return;
+    }
+    let active = true;
+    void loadUpdateSizeLabel(availableUpdate, Updates.manifest)
+      .then((label) => {
+        if (active && label) {
+          setUpdateSize(label);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [availableUpdate]);
 
   useEffect(() => {
     let active = true;
@@ -328,6 +351,7 @@ function AppLayout() {
           colors={palette}
           downloading={downloadingUpdate}
           progress={downloadProgress}
+          sizeLabel={updateSize}
           failed={updateError}
           onDismiss={dismissUpdate}
           onUpdate={() => void downloadAndReload()}
@@ -522,6 +546,7 @@ function UpdateModal({
   colors,
   downloading,
   progress,
+  sizeLabel,
   failed,
   onDismiss,
   onUpdate,
@@ -531,6 +556,7 @@ function UpdateModal({
   colors: (typeof Colors)[keyof typeof Colors];
   downloading: boolean;
   progress?: number;
+  sizeLabel?: string | null;
   failed: boolean;
   onDismiss: () => void;
   onUpdate: () => void;
@@ -671,6 +697,15 @@ function UpdateModal({
               </Text>
             </View>
           )}
+
+          {sizeLabel ? (
+            <View style={updateStyles.sizeRow}>
+              <Ionicons name="cloud-download-outline" size={15} color={colors.textSecondary} />
+              <Text style={[updateStyles.sizeText, { color: colors.textSecondary }]}>
+                حجم التحديث {sizeLabel}
+              </Text>
+            </View>
+          ) : null}
 
           <View style={updateStyles.actions}>
             {!downloading && (
@@ -879,6 +914,16 @@ const updateStyles = StyleSheet.create({
   progressHint: {
     fontSize: 11,
     textAlign: 'right',
+  },
+  sizeRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 10,
+  },
+  sizeText: {
+    fontSize: 12,
   },
   errorBox: {
     flexDirection: 'row-reverse',
