@@ -2162,6 +2162,17 @@ export default function ReaderScreen() {
       recitationPlaylist.skipTo(nextTrack);
       return;
     }
+    if (repeatMode === 'all') {
+      // Repeating: wind the same window back to its start. The track does not
+      // change, so the seek above would not fire on its own.
+      if (recitationTrackStartMs !== null) {
+        void recitationPlaylist.seekTo(recitationTrackStartMs / 1000).catch(() => undefined);
+      } else {
+        recitationPlaylist.skipTo(0);
+        recitationPlaylist.play();
+      }
+      return;
+    }
     closeRecitation();
   }, [
     closeRecitation,
@@ -2171,6 +2182,8 @@ export default function ReaderScreen() {
     recitationStatus.playing,
     recitationStatus.trackCount,
     recitationTrackEndMs,
+    recitationTrackStartMs,
+    repeatMode,
   ]);
 
   // Safety net for a one-track queue: if the player stops at the very end of the
