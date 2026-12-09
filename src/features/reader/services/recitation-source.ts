@@ -8,6 +8,8 @@
  * hand out byte ranges.
  */
 
+import { mirrorUrlFor } from '../../quran/services/recitation-mirror.ts';
+
 const ARCHIVE_DOWNLOAD_PREFIX = 'https://archive.org/download/';
 const METADATA_TIMEOUT_MS = 6_000;
 const PROBE_TIMEOUT_MS = 4_000;
@@ -207,8 +209,16 @@ export async function resolveSource(url: string): Promise<ResolvedSource> {
   }
   const metadata = await readMetadata(archive.item);
   if (!metadata) {
-    sourceCache.set(url, fallback);
-    return fallback;
+    const mirror = mirrorUrlFor(url);
+    if (!mirror) {
+      sourceCache.set(url, fallback);
+      return fallback;
+    }
+    // No metadata to compare against, but the mirror can still be checked.
+    const mirrorTime = await timeCandidate(mirror);
+    const answer = mirrorTime !== null ? { url: mirror, sizeBytes: 0 } : fallback;
+    sourceCache.set(url, answer);
+    return answer;
   }
   const fileName = decodeURIComponent(archive.fileName);
   const listed = metadata.files?.find((file) => file.name === fileName);
@@ -218,9 +228,11 @@ export async function resolveSource(url: string): Promise<ResolvedSource> {
     sizeBytes: Number.isFinite(sizeBytes) && sizeBytes > 0 ? sizeBytes : 0,
   };
   if (resolved.sizeBytes > 0 && resolved.sizeBytes < PROBE_MIN_FILE_BYTES) {
-    // Small files arrive quickly from wherever the redirect points.
-    sourceCache.set(url, resolved);
-    return resolved;
+    // Small files arrive quickly from wherever they come, so the mirror is used
+    // when there is one and archive.org otherwise.
+    const small = { url: mirrorUrlFor(url) ?? url, sizeBytes: resolved.sizeBytes };
+    sourceCache.set(url, small);
+    return small;
   }
   const dir = metadata.dir ?? '';
   const hosts = new Set<string>();
@@ -229,7 +241,14 @@ export async function resolveSource(url: string): Promise<ResolvedSource> {
       hosts.add(host);
     }
   }
+  // The mirror, when one is configured, is timed against archive.org's own
+  // nodes: the quickest answer wins, and a mirror that does not answer simply
+  // drops out and archive.org carries the download.
   const candidates = new Set<string>([url]);
+  const mirror = mirrorUrlFor(url);
+  if (mirror) {
+    candidates.add(mirror);
+  }
   for (const host of hosts) {
     candidates.add(`https://${host}${dir}/${archive.fileName}`);
   }

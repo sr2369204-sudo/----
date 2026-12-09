@@ -7,6 +7,7 @@ import {
   type TrackDownloadProgress,
 } from '@/features/reader/services/recitation-download-progress';
 import { planChunks, probeRange, resolveSource } from '@/features/reader/services/recitation-source';
+import { preferMirror } from '../../quran/services/recitation-mirror.ts';
 import type { AyahTimeSpan, RecitationTrack } from '@/features/quran/services/content-provider';
 import {
   ContentUnavailableError,
@@ -562,6 +563,6 @@ export function resolveOfflineTracks(
 ): RecitationTrack[] {
   return tracks.map((track) => ({
     ...track,
-    url: getOfflineTrackUri(reciterId, track) ?? track.url,
+    url: getOfflineTrackUri(reciterId, track) ?? preferMirror(track.url),
   }));
 }
