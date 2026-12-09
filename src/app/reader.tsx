@@ -2151,13 +2151,37 @@ export default function ReaderScreen() {
     if (recitationTrackStartMs === null || !recitationStatus.isLoaded) {
       return;
     }
-    void recitationPlaylist.seekTo(recitationTrackStartMs / 1000).catch(() => undefined);
+    // The play that the queue loader asks for lands before the native side has
+    // an item to play, and is lost: the player then sits docked on the ayah with
+    // an empty bar and never starts. Asking again once the file is loaded, after
+    // the jump to the ayah, is what actually starts a windowed recording.
+    void recitationPlaylist
+      .seekTo(recitationTrackStartMs / 1000)
+      .catch(() => undefined)
+      .then(() => {
+        recitationPlaylist.play();
+      });
   }, [
     recitationPlaylist,
     recitationStatus.currentIndex,
     recitationStatus.isLoaded,
     recitationTrackStartMs,
   ]);
+
+  // A windowed recording that never loads leaves the player docked on the ayah
+  // with an empty bar and nothing said. Silence there looks like a dead button,
+  // so after a few seconds the reader is told what happened instead.
+  useEffect(() => {
+    if (!recitationQueue || recitationTrackStartMs === null || recitationStatus.isLoaded) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setInteractionError(
+        'تعذر تشغيل هذا التسجيل من الحرم. تأكد من الاتصال وحاول مرة أخرى، أو اختر قارئًا آخر.',
+      );
+    }, 12000);
+    return () => clearTimeout(timer);
+  }, [recitationQueue, recitationTrackStartMs, recitationStatus.isLoaded]);
 
   useEffect(() => {
     if (recitationTrackEndMs === null || !recitationStatus.playing) {
