@@ -1,4 +1,5 @@
 import type { SurahDownloadState } from '@/features/reader/services/recitation-offline';
+import { estimateTransfer } from './recitation-source.ts';
 
 /**
  * One download as the settings screen shows it. The download itself outlives
@@ -12,6 +13,8 @@ export type RecitationFileProgress = {
   receivedBytes: number;
   /** 0 when the server did not send a length, which leaves the file size unknown. */
   expectedBytes: number;
+  /** Smoothed bytes per second, or null until two samples have arrived. */
+  bytesPerSecond: number | null;
 };
 
 export type RecitationDownloadSnapshot = {
@@ -127,7 +130,11 @@ export function downloadProgressLine(snapshot: RecitationDownloadSnapshot | null
         ? `${megabytes(file.receivedBytes)} من ${megabytes(file.expectedBytes)} ميجابايت`
         : `${megabytes(file.receivedBytes)} ميجابايت`;
     const head = name.length > 0 ? `جارٍ تحميل ${name}…` : 'جارٍ التحميل…';
-    return percent !== null ? `${head} ${percent}٪ (${sizes})` : `${head} ${sizes}`;
+    const main = percent !== null ? `${head} ${percent}٪ (${sizes})` : `${head} ${sizes}`;
+    // How fast it is going and how much longer it needs: on a slow line the
+    // difference between "stuck" and "slow" is exactly these two numbers.
+    const { rate, eta } = estimateTransfer(file.receivedBytes, file.expectedBytes, file.bytesPerSecond);
+    return [main, rate, eta].filter((part): part is string => Boolean(part)).join(' • ');
   }
   return downloadSummaryLine(snapshot);
 }

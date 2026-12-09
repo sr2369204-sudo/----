@@ -108,3 +108,18 @@ test('finishing clears the file so the next surah starts clean', () => {
   assert.equal(snapshot.file, null);
   assert.equal(snapshot.running, false);
 });
+
+test('the line adds the speed and the time left when they are known', () => {
+  let snapshot = startSnapshot(3, 'محمد زاهر البارقي', [40]);
+  snapshot = withProgress(snapshot, { done: 0, total: 1 });
+  snapshot = withFileProgress(snapshot, {
+    surahNumber: 40,
+    receivedBytes: 5_242_880,
+    expectedBytes: 22_687_466,
+    bytesPerSecond: 1_048_576,
+  });
+  assert.equal(
+    downloadProgressLine(snapshot),
+    'جارٍ تحميل محمد زاهر البارقي… 23٪ (5.0 من 21.6 ميجابايت) • 1.0 ميجابايت/ث • باقي 17 ثانية',
+  );
+});

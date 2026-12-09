@@ -17,6 +17,32 @@ import {
  */
 let snapshot: RecitationDownloadSnapshot | null = null;
 let cancelRequested = false;
+/** Last bytes-and-time sample, so the screen can show a speed and a time left. */
+let rateSample: { surahNumber: number; at: number; bytes: number; rate: number | null } | null = null;
+/** How often the screen is told about new bytes. */
+const PROGRESS_PUBLISH_INTERVAL_MS = 250;
+let lastPublishAt = 0;
+
+/**
+ * Bytes per second, smoothed so the number does not jump with every callback.
+ * A file that starts over resets the sample instead of reporting a negative
+ * speed.
+ */
+function rateOf(surahNumber: number, bytes: number): number | null {
+  const now = Date.now();
+  if (!rateSample || rateSample.surahNumber !== surahNumber || bytes < rateSample.bytes) {
+    rateSample = { surahNumber, at: now, bytes, rate: null };
+    return null;
+  }
+  const elapsed = (now - rateSample.at) / 1000;
+  if (elapsed < 0.5) {
+    return rateSample.rate;
+  }
+  const instant = (bytes - rateSample.bytes) / elapsed;
+  const smoothed = rateSample.rate === null ? instant : rateSample.rate * 0.6 + instant * 0.4;
+  rateSample = { surahNumber, at: now, bytes, rate: smoothed };
+  return smoothed;
+}
 const listeners = new Set<() => void>();
 
 function publish(next: RecitationDownloadSnapshot): void {
@@ -60,6 +86,8 @@ export function startRecitationDownload(
     return;
   }
   cancelRequested = false;
+  rateSample = null;
+  lastPublishAt = 0;
   publish(startSnapshot(reciterId, reciterName, surahNumbers));
   void downloadRecitationSurahs(reciterId, [...surahNumbers], {
     onProgress: (progress) => {
@@ -73,12 +101,21 @@ export function startRecitationDownload(
       }
     },
     onFileProgress: (surahNumber, progress) => {
+      // The download reports every few kilobytes; redrawing the screen that
+      // often is what made a fast download feel like a frozen phone.
+      const now = Date.now();
+      const finished = progress.expectedBytes > 0 && progress.receivedBytes >= progress.expectedBytes;
+      if (!finished && now - lastPublishAt < PROGRESS_PUBLISH_INTERVAL_MS) {
+        return;
+      }
+      lastPublishAt = now;
       if (snapshot) {
         publish(
           withFileProgress(snapshot, {
             surahNumber,
             receivedBytes: progress.receivedBytes,
             expectedBytes: progress.expectedBytes,
+            bytesPerSecond: rateOf(surahNumber, progress.receivedBytes),
           }),
         );
       }
