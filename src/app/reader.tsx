@@ -148,7 +148,7 @@ import { SurahTopicsSheet } from '@/features/surah-topics/components/SurahTopics
 import type { TopicSection } from '@/features/surah-topics/types';
 import { useIsNightTheme, useTheme, useThemeName } from '@/hooks/use-theme';
 
-import { friendlyError } from '@/features/errors/friendly-error';
+import { friendlyError, NETWORK_ERROR_MESSAGE } from '@/features/errors/friendly-error';
 type NavigationMode = 'page' | 'surah' | 'juz';
 type BookmarkedAyah = { surahNumber: number; ayahNumber: number };
 const PAGE_QUERY_RETRY_COUNT = 2;
@@ -1783,17 +1783,54 @@ export default function ReaderScreen() {
     };
   }, [page, selection]);
 
+  /**
+   * "No connection" on its own left the reader guessing why a downloaded surah
+   * still would not play. This says which sheikh it was and whether his
+   * recording is on the device at all.
+   */
+  const offlineRecitationMessage = useCallback(
+    (scope: RecitationScope): string => {
+      const name = reciters.find((reciter) => reciter.id === reciterId)?.name ?? '';
+      const surahNumber = 'surahNumber' in scope ? scope.surahNumber : 0;
+      const surah = BUNDLED_SURAH_DIRECTORY.surahs.find((entry) => entry.surahNumber === surahNumber);
+      const surahName = surah ? surah.nameArabic : '';
+      if (isHaramReciter(reciterId)) {
+        return `تسجيلات ${name || 'الشيخ'} في الحرم تُبثّ من الشبكة ولا تُحمَّل على الجهاز، فتحتاج اتصالًا. اختر قارئًا محمّلًا لتسمع بلا إنترنت.`;
+      }
+      const who = name ? `تسجيل ${name}` : 'تسجيل هذا القارئ';
+      const where = surahName ? ` لسورة ${surahName}` : '';
+      return `${who}${where} غير محمّل على جهازك. حمّله من الإعدادات ← تلاوات بلا إنترنت، أو شغّل الإنترنت ثم حاول.`;
+    },
+    [reciterId, reciters],
+  );
+
   const playSelection = useCallback(async (currentSelection: ReaderSelection) => {
     if (currentSelection.type === 'range') {
       // A run of ayahs is a playlist, not a single file: it is loaded into the
       // recitation player so it can be browsed, repeated and sped up.
       useReaderSelectionStore.getState().clearSelection();
-      await runRecitation({
-        type: 'ayahRange',
-        surahNumber: currentSelection.surahNumber,
-        fromAyah: currentSelection.startAyah,
-        toAyah: currentSelection.endAyah,
-      });
+      try {
+        await runRecitation({
+          type: 'ayahRange',
+          surahNumber: currentSelection.surahNumber,
+          fromAyah: currentSelection.startAyah,
+          toAyah: currentSelection.endAyah,
+        });
+      } catch (error) {
+        // A tap on the page had no error path at all: offline, the recitation
+        // simply never started and nothing said why.
+        const message = friendlyError(error, 'تعذر تشغيل التلاوة.');
+        setInteractionError(
+          message === NETWORK_ERROR_MESSAGE
+            ? offlineRecitationMessage({
+                type: 'ayahRange',
+                surahNumber: currentSelection.surahNumber,
+                fromAyah: currentSelection.startAyah,
+                toAyah: currentSelection.endAyah,
+              })
+            : message,
+        );
+      }
       return;
     }
 
@@ -1801,11 +1838,24 @@ export default function ReaderScreen() {
       // A single ayah is also loaded into the recitation player to provide
       // consistent controls (repeat, speed, reciter info).
       useReaderSelectionStore.getState().clearSelection();
-      await runRecitation({
-        type: 'ayah',
-        surahNumber: currentSelection.surahNumber,
-        ayahNumber: currentSelection.ayah.ayahNumber,
-      });
+      try {
+        await runRecitation({
+          type: 'ayah',
+          surahNumber: currentSelection.surahNumber,
+          ayahNumber: currentSelection.ayah.ayahNumber,
+        });
+      } catch (error) {
+        const message = friendlyError(error, 'تعذر تشغيل التلاوة.');
+        setInteractionError(
+          message === NETWORK_ERROR_MESSAGE
+            ? offlineRecitationMessage({
+                type: 'ayah',
+                surahNumber: currentSelection.surahNumber,
+                ayahNumber: currentSelection.ayah.ayahNumber,
+              })
+            : message,
+        );
+      }
       return;
     }
 
@@ -1837,7 +1887,7 @@ export default function ReaderScreen() {
     }
     player.replace({ uri: audioUrl });
     player.play();
-  }, [forgetCardWordSource, player, recitationPlaylist, runRecitation, wordAudioUrl]);
+  }, [forgetCardWordSource, offlineRecitationMessage, player, recitationPlaylist, runRecitation, wordAudioUrl]);
 
   const stopAudio = useCallback(() => {
     audioRequest.current += 1;
@@ -2025,18 +2075,19 @@ export default function ReaderScreen() {
       setScopeDialogOpen(false);
     } catch (error) {
       const message = friendlyError(error, 'تعذر تشغيل التلاوة.');
-      setRecitationError(message);
+      const shown = message === NETWORK_ERROR_MESSAGE ? offlineRecitationMessage(scope) : message;
+      setRecitationError(shown);
       // The dialog that showed the error closes on its own once a scope is
       // picked, and a recitation started from the page's play menu has no
       // dialog at all: without this banner a reciter that has nothing to play
       // for this surah looked like a tap that did nothing.
       if (!scopeDialogOpen && !playMenuOpen) {
-        setInteractionError(message);
+        setInteractionError(shown);
       }
     } finally {
       setRecitationBusy(false);
     }
-  }, [playMenuOpen, reciterId, rewayah, runRecitation, scopeDialogOpen]);
+  }, [offlineRecitationMessage, playMenuOpen, reciterId, rewayah, runRecitation, scopeDialogOpen]);
 
   const closeRecitation = useCallback(() => {
     pendingSeekRef.current = null;

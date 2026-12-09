@@ -6,6 +6,7 @@ import {
   trackDownloadProgress,
   type TrackDownloadProgress,
 } from '@/features/reader/services/recitation-download-progress';
+import { planChunks, probeRange, resolveSource } from '@/features/reader/services/recitation-source';
 import type { AyahTimeSpan, RecitationTrack } from '@/features/quran/services/content-provider';
 import {
   ContentUnavailableError,
@@ -174,11 +175,179 @@ export async function downloadRecitationTrack(
 }
 
 /**
- * How long a single file may go without receiving a byte before it is treated
- * as dead. A whole-surah recording is twenty-odd megabytes, and a transfer that
- * stops moving must fail loudly instead of leaving the screen on 0% forever.
+ * How long a single request may go without receiving a byte before it is
+ * treated as dead. A whole-surah recording is twenty-odd megabytes, and a
+ * transfer that stops moving must fail loudly instead of leaving the screen on
+ * 0% forever.
  */
 const STALL_TIMEOUT_MS = 60_000;
+/** One piece of a large file: each piece is retried on its own, so a drop costs seconds. */
+const CHUNK_ATTEMPTS = 4;
+const CHUNK_RETRY_BACKOFF_MS = 800;
+/**
+ * Pieces fetched at once. A single connection to archive.org often runs well
+ * under the phone's bandwidth, so three at a time turns a slow line into a
+ * usable one; they are appended in order, so the file stays correct.
+ */
+const PARALLEL_CHUNKS = 3;
+
+function deleteQuietly(file: File): void {
+  try {
+    if (file.exists) {
+      file.delete();
+    }
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
+/**
+ * Fetches one URL into one file, giving up when no byte arrives for a minute.
+ * The caller decides what to do next, which is what makes a piece of a big file
+ * restartable without touching the pieces already stored.
+ */
+async function fetchInto(
+  url: string,
+  destination: File,
+  headers: Record<string, string> | undefined,
+  onBytes: (written: number, total: number) => void,
+): Promise<void> {
+  const controller = new AbortController();
+  let lastByteAt = Date.now();
+  const watchdog = setInterval(() => {
+    if (Date.now() - lastByteAt >= STALL_TIMEOUT_MS) {
+      controller.abort();
+    }
+  }, 5_000);
+  try {
+    await File.downloadFileAsync(url, destination, {
+      headers,
+      idempotent: true,
+      signal: controller.signal,
+      onProgress: ({ bytesWritten, totalBytes }) => {
+        lastByteAt = Date.now();
+        onBytes(bytesWritten, totalBytes);
+      },
+    });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('توقف التحميل: لا تصل بيانات. تحقق من الاتصال.');
+    }
+    throw error;
+  } finally {
+    clearInterval(watchdog);
+  }
+}
+
+/**
+ * Stores a large file in byte ranges. Every piece that lands is appended to the
+ * file being built, so a piece that fails is the only thing fetched again: on a
+ * line that keeps dropping, a twenty-megabyte surah no longer starts over from
+ * zero each time.
+ */
+async function downloadInChunks(
+  url: string,
+  tempFile: File,
+  totalBytes: number,
+  onProgress: (receivedBytes: number) => void,
+): Promise<void> {
+  const chunks = planChunks(totalBytes);
+  const parts = new Map<number, File>();
+  const written = new Map<number, number>();
+  let received = 0;
+  const report = (): void => {
+    let arriving = 0;
+    for (const value of written.values()) {
+      arriving += value;
+    }
+    onProgress(Math.min(totalBytes, received + arriving));
+  };
+  const partFor = (index: number): File => {
+    const existing = parts.get(index);
+    if (existing) {
+      return existing;
+    }
+    const part = new File(tempFile.parentDirectory, `${tempFile.name}.${index}`);
+    parts.set(index, part);
+    return part;
+  };
+  /** Fetches one piece, retrying it alone: the pieces already stored are kept. */
+  const fetchChunk = async (index: number): Promise<void> => {
+    const chunk = chunks[index];
+    const expected = chunk.end - chunk.start + 1;
+    const part = partFor(index);
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        deleteQuietly(part);
+        written.set(index, 0);
+        await fetchInto(url, part, { Range: `bytes=${chunk.start}-${chunk.end}` }, (bytes) => {
+          written.set(index, Math.min(bytes, expected));
+          report();
+        });
+        if ((part.size ?? 0) !== expected) {
+          throw new Error('وصل جزء من التلاوة ناقصاً.');
+        }
+        return;
+      } catch (error) {
+        deleteQuietly(part);
+        written.delete(index);
+        if (attempt >= CHUNK_ATTEMPTS) {
+          throw error;
+        }
+        await delay(CHUNK_RETRY_BACKOFF_MS * attempt);
+      }
+    }
+  };
+  try {
+    for (let windowStart = 0; windowStart < chunks.length; windowStart += PARALLEL_CHUNKS) {
+      const window = chunks
+        .map((_, index) => index)
+        .slice(windowStart, windowStart + PARALLEL_CHUNKS);
+      await Promise.all(window.map(fetchChunk));
+      // Appended in order, so the file reads exactly like the original.
+      for (const index of window) {
+        const part = partFor(index);
+        const bytes = await part.bytes();
+        await tempFile.write(bytes, { append: true });
+        received += bytes.byteLength;
+        written.delete(index);
+        deleteQuietly(part);
+        report();
+      }
+    }
+    if ((tempFile.size ?? 0) !== totalBytes) {
+      throw new Error('وصلت التلاوة ناقصة. أعد المحاولة.');
+    }
+  } finally {
+    for (const part of parts.values()) {
+      deleteQuietly(part);
+    }
+  }
+}
+
+/** One file in a single request, retried a few times: for the small ones. */
+async function downloadWhole(
+  url: string,
+  tempFile: File,
+  onProgress?: (progress: TrackDownloadProgress) => void,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      deleteQuietly(tempFile);
+      await fetchInto(url, tempFile, undefined, (written, total) => {
+        onProgress?.(trackDownloadProgress(written, total > 0 ? total : written));
+      });
+      onProgress?.(trackDownloadProgress(tempFile.size ?? 0, tempFile.size ?? 0));
+      return;
+    } catch (error) {
+      deleteQuietly(tempFile);
+      if (attempt >= TRACK_ATTEMPTS) {
+        throw error;
+      }
+      await delay(TRACK_RETRY_BACKOFF_MS * attempt);
+    }
+  }
+}
 
 async function downloadTrack(
   reciterId: number,
@@ -192,64 +361,25 @@ async function downloadTrack(
   // Download to a temporary .part file first, so an interrupted download
   // never looks like a completed track.
   const tempFile = new File(file.parentDirectory, `${file.name}.part`);
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      if (tempFile.exists) {
-        tempFile.delete();
-      }
-      // One big file reports bytes as they arrive, so the screen can show a
-      // percentage of the file itself and not just of the track count.
-      let lastByteAt = Date.now();
-      let stallTimer: ReturnType<typeof setTimeout> | null = null;
-      const download = createDownloadResumable(track.url, tempFile.uri, {}, (data) => {
-        lastByteAt = Date.now();
-        onProgress?.(trackDownloadProgress(data.totalBytesWritten, data.totalBytesExpectedToWrite));
-      });
-      const result = await Promise.race([
-        download.downloadAsync(),
-        new Promise<never>((_, reject) => {
-          const check = (): void => {
-            if (Date.now() - lastByteAt >= STALL_TIMEOUT_MS) {
-              reject(new Error('توقف التحميل: لا تصل بيانات. تحقق من الاتصال.'));
-              return;
-            }
-            stallTimer = setTimeout(check, 5_000);
-          };
-          stallTimer = setTimeout(check, STALL_TIMEOUT_MS);
-        }),
-      ]).finally(() => {
-        if (stallTimer !== null) {
-          clearTimeout(stallTimer);
-        }
-      });
-      if (!result || result.status < 200 || result.status >= 300) {
-        throw new Error(`تعذر تحميل التلاوة (${result?.status ?? 0}).`);
-      }
-      await tempFile.move(file);
-      return;
-    } catch (error) {
-      try {
-        if (tempFile.exists) {
-          tempFile.delete();
-        }
-      } catch {
-        // Best-effort cleanup only.
-      }
-      if (attempt >= TRACK_ATTEMPTS) {
-        throw error;
-      }
-      await delay(TRACK_RETRY_BACKOFF_MS * attempt);
+  try {
+    const source = await resolveSource(track.url);
+    const probe = await probeRange(source.url);
+    const totalBytes = probe.sizeBytes > 0 ? probe.sizeBytes : source.sizeBytes;
+    if (probe.supportsRanges && totalBytes > 0) {
+      deleteQuietly(tempFile);
+      await downloadInChunks(source.url, tempFile, totalBytes, (received) =>
+        onProgress?.(trackDownloadProgress(received, totalBytes)),
+      );
+    } else {
+      await downloadWhole(source.url, tempFile, onProgress);
     }
+    await tempFile.move(file);
+  } catch (error) {
+    deleteQuietly(tempFile);
+    throw error;
   }
 }
 
-/**
- * Stores the recitation of the given surahs. A track that keeps failing no
- * longer stops the whole download: the rest are still fetched and the failure
- * is reported at the end. Surahs the reciter never recorded are skipped and
- * reported the same way instead of aborting the selection. Tracks that were
- * stored stay stored, so running it again only fetches what is missing.
- */
 export async function downloadRecitationSurahs(
   reciterId: number,
   surahNumbers: number[],

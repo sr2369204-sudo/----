@@ -32,6 +32,7 @@ import { Spacing } from '@/constants/theme';
 import { ReciterAvatar } from '@/features/quran/components/reciter-avatar';
 import {
   REWAYAH_OPTIONS,
+  isHaramReciter,
   type QuranReciter,
   type RecitationTrack,
   type Rewayah,
@@ -581,11 +582,35 @@ function useScrollToSelected(horizontal: boolean, selectedKey: number) {
   };
 }
 
-/** Shown instead of a bare red line when a recitation cannot be fetched without internet. */
-function RecitationErrorNotice({ message, colors }: { message: string; colors: Palette }) {
+/**
+ * Shown instead of a bare red line when a recitation cannot be fetched without
+ * internet. It names the sheikh and says whether his recording is on the device,
+ * because "no connection" alone left the reader guessing why a downloaded surah
+ * still would not play.
+ */
+function RecitationErrorNotice({
+  message,
+  colors,
+  reciterName = '',
+  trackStored = false,
+  streamsOnly = false,
+}: {
+  message: string;
+  colors: Palette;
+  reciterName?: string;
+  trackStored?: boolean;
+  streamsOnly?: boolean;
+}) {
   if (message !== NETWORK_ERROR_MESSAGE) {
     return <Text accessibilityRole="alert" style={styles.errorText}>{message}</Text>;
   }
+  const body = streamsOnly
+    ? `تسجيلات ${reciterName || 'هذا الشيخ'} في الحرم تُبثّ من الشبكة ولا تُحمَّل على الجهاز، فتحتاج اتصالًا. اختر قارئًا محمّلًا لتسمع بلا إنترنت.`
+    : trackStored
+      ? 'التسجيل محمّل على جهازك، فالمشكلة في الشبكة وحدها. أعد المحاولة.'
+      : reciterName
+        ? `تسجيل ${reciterName} لهذه السورة غير محمّل على جهازك. حمّله من الإعدادات ← تلاوات بلا إنترنت، أو شغّل الإنترنت ثم حاول.`
+        : 'لتشغيل هذه التلاوة حمّلها للاستخدام دون إنترنت، أو شغّل الإنترنت ثم حاول مرة أخرى.';
   return (
     <View
       accessibilityRole="alert"
@@ -593,9 +618,7 @@ function RecitationErrorNotice({ message, colors }: { message: string; colors: P
       <Ionicons name="cloud-offline-outline" size={22} color={colors.accent} />
       <View style={styles.offlineNoticeText}>
         <Text style={[styles.offlineNoticeTitle, { color: colors.text }]}>لا يوجد اتصال بالإنترنت</Text>
-        <Text style={[styles.offlineNoticeBody, { color: colors.textSecondary }]}>
-          لتشغيل هذه التلاوة حمّلها للاستخدام دون إنترنت، أو شغّل الإنترنت ثم حاول مرة أخرى.
-        </Text>
+        <Text style={[styles.offlineNoticeBody, { color: colors.textSecondary }]}>{body}</Text>
       </View>
     </View>
   );
@@ -1326,7 +1349,11 @@ export function RecitationScopeDialog({
           )}
 
           {(localError || error) && (
-            <RecitationErrorNotice message={(localError ?? error) as string} colors={colors} />
+            <RecitationErrorNotice
+              message={(localError ?? error) as string}
+              colors={colors}
+              streamsOnly={isHaramReciter(reciterId)}
+            />
           )}
 
           <View style={styles.footerRow}>
