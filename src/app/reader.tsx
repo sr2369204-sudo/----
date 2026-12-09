@@ -56,9 +56,11 @@ import type { Highlight, SavedWord } from '@/features/annotations/types';
 import {
   ContentUnavailableError,
   hasAyahTimings,
+  hasWordTimings,
   isFullSurahReciter,
   quranContentProvider,
   reciterForRewayah,
+  usesAlignerWordTimings,
   type AyahWordTiming,
   type RecitationTrack,
   type Rewayah,
@@ -972,16 +974,14 @@ export default function ReaderScreen() {
 
   // Word spans of the reciting surah, used to mark the word being read. They
   // are asked for as soon as a queue is loaded, so the spans are already there
-  // by the time the first word sounds, and only the verse-by-verse reciters
-  // carry them: a whole-surah reciter streams one file with no per-word timings
-  // at all.
+  // by the time the first word sounds. A verse-by-verse reciter carries them in
+  // the source; a whole-surah recording carries them inside the app.
   const wordTimingsQuery = useQuery({
     queryKey: ['quran', 'word-timings', reciterId, activeTrack?.surahNumber ?? 0],
     enabled:
       recitationQueue !== null &&
       activeTrack !== null &&
-      reciterId > 0 &&
-      !isFullSurahReciter(reciterId),
+      hasWordTimings(reciterId),
     staleTime: Infinity,
     queryFn: () => {
       if (!activeTrack) {
@@ -1021,9 +1021,18 @@ export default function ReaderScreen() {
         item.surahNumber === activeTrack.surahNumber &&
         item.ayahNumber === activeTrack.ayahNumber,
     );
-    const word = ayah?.words.find((candidate) => candidate.position === timing.position);
+    if (!ayah) {
+      return null;
+    }
+    // A whole-surah recording was timed by an aligner that counts words its own
+    // way, so its spans only stand for the printed words when both lists have
+    // the same length; otherwise the ayah frame stays and no word is marked.
+    if (usesAlignerWordTimings(reciterId) && timings.length !== ayah.words.length) {
+      return null;
+    }
+    const word = ayah.words.find((candidate) => candidate.position === timing.position);
     return word ? `word-${word.id}` : null;
-  }, [activeTrack, isReciting, page, recitationStatus.currentTime, wordTimingsQuery.data]);
+  }, [activeTrack, isReciting, page, recitationStatus.currentTime, reciterId, wordTimingsQuery.data]);
 
   // True whenever any audio is running — a single word/ayah file or a full
   // recitation queue. Both take the word tools and the navbar off screen so the
@@ -2114,6 +2123,68 @@ export default function ReaderScreen() {
     }
     closeRecitation();
   }, [closeRecitation, recitationStatus.didJustFinish, repeatMode, recitationQueue, recitationPlaylist]);
+
+  // A file that holds one ayah among many (the Haram prayers) is played as a
+  // window: the player jumps to the ayah once its file loads and leaves it at
+  // the ayah's end, so tapping an ayah plays that ayah alone.
+  const recitationTrackIndex =
+    recitationQueue && recitationStatus.currentIndex >= 0
+      ? Math.floor(recitationStatus.currentIndex / Math.max(1, ayahRepeatCount))
+      : -1;
+  const recitationTrackWindow =
+    recitationQueue && recitationTrackIndex >= 0
+      ? recitationQueue.tracks[recitationTrackIndex] ?? null
+      : null;
+  const recitationTrackStartMs = recitationTrackWindow?.startMs ?? null;
+  const recitationTrackEndMs = recitationTrackWindow?.endMs ?? null;
+
+  useEffect(() => {
+    if (recitationTrackStartMs === null || !recitationStatus.isLoaded) {
+      return;
+    }
+    void recitationPlaylist.seekTo(recitationTrackStartMs / 1000).catch(() => undefined);
+  }, [
+    recitationPlaylist,
+    recitationStatus.currentIndex,
+    recitationStatus.isLoaded,
+    recitationTrackStartMs,
+  ]);
+
+  useEffect(() => {
+    if (recitationTrackEndMs === null || !recitationStatus.playing) {
+      return;
+    }
+    if (recitationStatus.currentTime * 1000 < recitationTrackEndMs - 60) {
+      return;
+    }
+    const nextTrack = recitationStatus.currentIndex + 1;
+    if (nextTrack < recitationStatus.trackCount) {
+      recitationPlaylist.skipTo(nextTrack);
+      return;
+    }
+    if (repeatMode === 'all') {
+      // Repeating: wind the same window back to its start. The track does not
+      // change, so the seek above would not fire on its own.
+      if (recitationTrackStartMs !== null) {
+        void recitationPlaylist.seekTo(recitationTrackStartMs / 1000).catch(() => undefined);
+      } else {
+        recitationPlaylist.skipTo(0);
+        recitationPlaylist.play();
+      }
+      return;
+    }
+    closeRecitation();
+  }, [
+    closeRecitation,
+    recitationPlaylist,
+    recitationStatus.currentIndex,
+    recitationStatus.currentTime,
+    recitationStatus.playing,
+    recitationStatus.trackCount,
+    recitationTrackEndMs,
+    recitationTrackStartMs,
+    repeatMode,
+  ]);
 
   // Safety net for a one-track queue: if the player stops at the very end of the
   // last file without reporting `didJustFinish`, the bar would stay docked with

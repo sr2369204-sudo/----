@@ -10,6 +10,7 @@ import type { AyahTimeSpan, RecitationTrack } from '@/features/quran/services/co
 import {
   ContentUnavailableError,
   isFullSurahReciter,
+  isHaramReciter,
   quranContentProvider,
 } from '@/features/quran/services/content-provider';
 import type { QuranSurahSummary } from '@/features/quran/types';
@@ -206,6 +207,14 @@ export async function downloadRecitationSurahs(
   surahNumbers: number[],
   optionsOrProgress?: RecitationDownloadOptions | ((progress: RecitationDownloadProgress) => void),
 ): Promise<{ failed: number; cancelled: boolean }> {
+  // A Haram prayer is one long file holding a few ayat; storing it once per
+  // ayah would copy the same recording hundreds of times, so it streams.
+  if (isHaramReciter(reciterId)) {
+    throw new ContentUnavailableError(
+      'invalid-data',
+      'تسجيلات الحرم تُبثّ من الشبكة ولا تُحمَّل على الجهاز.',
+    );
+  }
   const options: RecitationDownloadOptions =
     typeof optionsOrProgress === 'function' ? { onProgress: optionsOrProgress } : optionsOrProgress ?? {};
   const tracks: RecitationTrack[] = [];

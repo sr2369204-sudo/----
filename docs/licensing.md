@@ -35,3 +35,7 @@ The page endpoint uses the public Quran.com API v4 and is not the OAuth-protecte
 ## Release gate
 
 Do not ship bundled content or offline audio until the applicable license, attribution, and caching/redistribution rights have been verified and recorded. Direct API display also remains subject to the source's terms.
+
+## Word timings (QUD Technologies)
+
+The word timings bundled for the recordings of محمد زاهر البارقي (سورة كاملة) and of the Shubah reciter come from the Quranic Universal Aligner of QUD Technologies (<https://qud.dev>). Under the QUA Dataset License 1.0 the app stays free, the timing feature is not gated, QUD Technologies is credited in the credits screen, and the timings are never offered as a downloadable file. The recordings themselves are streamed from archive.org (`002-1446`) and mp3quran.net; no audio is bundled.

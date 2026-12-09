@@ -2,10 +2,12 @@ import {
   ContentUnavailableError,
   hasAyahTimings,
   isFullSurahReciter,
+  isHaramReciter,
   quranContentProvider,
   type AyahTimeSpan,
   type RecitationTrack,
 } from '@/features/quran/services/content-provider';
+import { loadHaramSurah } from '@/features/quran/services/haram-word-timings';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
 import {
   getOfflineTrackFile,
@@ -191,6 +193,13 @@ export async function buildRecitationQueue(
 ): Promise<RecitationQueue> {
   const label = describeRecitationScope(scope);
 
+  // The Haram prayers hold an ayah here and there rather than whole surahs, so
+  // every ayah is a window inside its own file and the queue is the ayat of
+  // the range the recordings carry, in order.
+  if (isHaramReciter(reciterId)) {
+    return buildHaramQueue(scope, label, options);
+  }
+
   // A whole-surah recording with ayah timings plays any range inside it by
   // starting the surah file at the range's first ayah and stopping at its
   // last, so every scope except a whole surah goes through that path.
@@ -307,6 +316,59 @@ async function verseKeysForScope(
   return verseKeyLists.flat();
 }
 
+/** One track per ayah the Haram recordings carry, each with its own window. */
+async function buildHaramQueue(
+  scope: RecitationScope,
+  label: string,
+  options: RecitationQueueOptions,
+): Promise<RecitationQueue> {
+  const slicesOf = async (surahNumber: number) => loadHaramSurah(surahNumber);
+  const trackOf = (surahNumber: number, slice: Awaited<ReturnType<typeof slicesOf>>[number]) => ({
+    surahNumber,
+    ayahNumber: slice.ayahNumber,
+    url: slice.url,
+    startMs: slice.startMs,
+    endMs: slice.endMs,
+  });
+
+  if (scope.type === 'surah') {
+    const slices = await slicesOf(scope.surahNumber);
+    if (slices.length === 0) {
+      throw new ContentUnavailableError(
+        'invalid-data',
+        'لا يوجد تسجيل من الحرم لهذه السورة.',
+      );
+    }
+    return { scope, label, tracks: slices.map((slice) => trackOf(scope.surahNumber, slice)) };
+  }
+
+  const verseKeys = await verseKeysForScope(scope, options);
+  if (verseKeys.length === 0) {
+    throw new ContentUnavailableError('invalid-data', 'لا توجد آيات في النطاق المحدد.');
+  }
+  const tracks: RecitationTrack[] = [];
+  const chapters = [...new Set(verseKeys.map((key) => Number(key.split(':')[0])))];
+  for (const chapter of chapters) {
+    const wanted = new Set(
+      verseKeys
+        .filter((key) => Number(key.split(':')[0]) === chapter)
+        .map((key) => Number(key.split(':')[1])),
+    );
+    for (const slice of await slicesOf(chapter)) {
+      if (wanted.has(slice.ayahNumber)) {
+        tracks.push(trackOf(chapter, slice));
+      }
+    }
+  }
+  if (tracks.length === 0) {
+    throw new ContentUnavailableError(
+      'invalid-data',
+      'لا يوجد تسجيل من الحرم لهذه الآيات.',
+    );
+  }
+  return { scope, label, tracks };
+}
+
 /**
  * Plays a range out of a whole-surah recording: the file of every surah the
  * range touches, and, when it stays inside one surah, the window that starts
@@ -338,20 +400,48 @@ async function buildWholeSurahSlice(
   if (chapters.length > 1) {
     return { scope, label, tracks };
   }
+  const spans = await loadFullSurahAyahTimings(reciterId, chapters[0]);
   const firstAyah = Number(verseKeys[0].split(':')[1]);
   const lastAyah = Number(verseKeys[verseKeys.length - 1].split(':')[1]);
-  const seek = seekWindowFor(
-    await loadFullSurahAyahTimings(reciterId, chapters[0]),
-    firstAyah,
-    lastAyah,
-  );
+  // A recording can lack an ayah the printed page carries: the Barqi recording
+  // has no basmala in الفاتحة and does not recite الحجر ٢٠. A range that starts
+  // on such an ayah still plays, from the first ayah inside the range that the
+  // recording does carry; only asking for a missing ayah alone is refused.
+  const seek =
+    seekWindowFor(spans, firstAyah, lastAyah) ??
+    timedWindowWithin(spans, firstAyah, lastAyah);
   if (!seek) {
     throw new ContentUnavailableError(
       'invalid-data',
-      'هذا القارئ لا يدعم التشغيل من منتصف السورة.',
+      scope.type === 'ayah'
+        ? 'هذه الآية ليست في تسجيل هذا القارئ.'
+        : 'هذا القارئ لا يدعم التشغيل من منتصف السورة.',
     );
   }
   return { scope, label, tracks, seek };
+}
+
+/**
+ * The window of the ayat the recording carries inside `fromAyah..toAyah`: used
+ * when the range's own first or last ayah has no span.
+ */
+export function timedWindowWithin(
+  spans: AyahTimeSpan[] | null,
+  fromAyah: number,
+  toAyah: number,
+): { startMs: number; endMs: number } | null {
+  if (!spans) {
+    return null;
+  }
+  const inside = spans.filter(
+    (span) => span.ayahNumber >= fromAyah && span.ayahNumber <= toAyah,
+  );
+  if (inside.length === 0) {
+    return null;
+  }
+  const startMs = Math.min(...inside.map((span) => span.startMs));
+  const endMs = Math.max(...inside.map((span) => span.endMs));
+  return endMs > startMs ? { startMs, endMs } : null;
 }
 
 function pageSequence(fromPage: number, toPage: number): number[] {
