@@ -7,6 +7,7 @@ import {
   DEVELOPER_CODE,
   useTasmi3DevStore,
 } from '@/features/quranlab/state/tasmi3-dev-store';
+import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
 import { useTheme } from '@/hooks/use-theme';
 
 /**
@@ -23,6 +24,9 @@ export function DeveloperCard() {
   const diagnostics = useTasmi3DevStore((state) => state.diagnostics);
   const setDiagnostics = useTasmi3DevStore((state) => state.setDiagnostics);
   const hydrate = useTasmi3DevStore((state) => state.hydrate);
+  const haramReciter = useDeveloperOptionsStore((state) => state.haramReciter);
+  const setHaramReciter = useDeveloperOptionsStore((state) => state.setHaramReciter);
+  const hydrateDeveloperOptions = useDeveloperOptionsStore((state) => state.hydrate);
   const [unlocked, setUnlocked] = useState(false);
   const [code, setCode] = useState('');
   const [wrong, setWrong] = useState(false);
@@ -30,6 +34,10 @@ export function DeveloperCard() {
   useEffect(() => {
     void hydrate(database);
   }, [hydrate, database]);
+
+  useEffect(() => {
+    void hydrateDeveloperOptions(database);
+  }, [hydrateDeveloperOptions, database]);
 
   function tryUnlock(): void {
     if (code.trim() === DEVELOPER_CODE) {
@@ -86,31 +94,60 @@ export function DeveloperCard() {
           {wrong && <Text style={styles.error}>الرمز غير صحيح.</Text>}
         </>
       ) : (
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityLabel="تشخيص التسميع"
-          accessibilityState={{ checked: diagnostics === true }}
-          onPress={() => setDiagnostics(!(diagnostics === true))}
-          style={({ pressed }) => [styles.switchRow, pressed && styles.pressed]}>
-          <View
-            style={[
-              styles.switch,
-              { backgroundColor: diagnostics === true ? colors.primary : colors.backgroundSelected },
-            ]}>
+        <>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="تشخيص التسميع"
+            accessibilityState={{ checked: diagnostics === true }}
+            onPress={() => setDiagnostics(!(diagnostics === true))}
+            style={({ pressed }) => [styles.switchRow, pressed && styles.pressed]}>
             <View
               style={[
-                styles.knob,
-                diagnostics === true ? styles.knobOn : styles.knobOff,
-              ]}
-            />
-          </View>
-          <View style={styles.switchText}>
-            <Text style={[styles.switchLabel, { color: colors.text }]}>تشخيص التسميع</Text>
-            <Text style={[styles.hint, { color: colors.textSecondary }]}>
-              يعرض صندوق التشخيص داخل التسميع: ما سمعه النظام حرفًا حرفًا وعدّاداته.
-            </Text>
-          </View>
-        </Pressable>
+                styles.switch,
+                { backgroundColor: diagnostics === true ? colors.primary : colors.backgroundSelected },
+              ]}>
+              <View
+                style={[
+                  styles.knob,
+                  diagnostics === true ? styles.knobOn : styles.knobOff,
+                ]}
+              />
+            </View>
+            <View style={styles.switchText}>
+              <Text style={[styles.switchLabel, { color: colors.text }]}>تشخيص التسميع</Text>
+              <Text style={[styles.hint, { color: colors.textSecondary }]}>
+                يعرض صندوق التشخيص داخل التسميع: ما سمعه النظام حرفًا حرفًا وعدّاداته.
+              </Text>
+            </View>
+          </Pressable>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="قارئ الحرم التجريبي"
+            accessibilityState={{ checked: haramReciter === true }}
+            onPress={() => setHaramReciter(!(haramReciter === true))}
+            style={({ pressed }) => [styles.switchRow, pressed && styles.pressed]}>
+            <View
+              style={[
+                styles.switch,
+                { backgroundColor: haramReciter === true ? colors.primary : colors.backgroundSelected },
+              ]}>
+              <View
+                style={[
+                  styles.knob,
+                  haramReciter === true ? styles.knobOn : styles.knobOff,
+                ]}
+              />
+            </View>
+            <View style={styles.switchText}>
+              <Text style={[styles.switchLabel, { color: colors.text }]}>قارئ الحرم (ماهر المعيقلي)</Text>
+              <Text style={[styles.hint, { color: colors.textSecondary }]}>
+                يضيف قارئ تسجيلات الحرم إلى قائمة القرّاء، وهو قارئ لسه بيتظبط: التشغيل بيبدأ
+                بعد تحميل جزء من الصلاة على الجهاز. مقفول افتراضيًا، والقارئ مش هيظهر في أي
+                قائمة غير لما تفتحه من هنا.
+              </Text>
+            </View>
+          </Pressable>
+        </>
       )}
     </View>
   );

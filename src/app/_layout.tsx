@@ -37,7 +37,8 @@ import {
   type ThemePreference,
 } from '@/features/reader/state/reader-preferences-store';
 import { resolveSavedRewayah } from '@/features/reader/state/rewayah-default';
-import { reciterForRewayah } from '@/features/quran/services/content-provider';
+import { reciterForRewayah, HARAM_RECITER_ID } from '@/features/quran/services/content-provider';
+import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 // Every screen is laid out by hand (right-to-left rows, fixed arrows), so the
@@ -78,6 +79,7 @@ function AppLayout() {
   const themePreference = useReaderPreferencesStore((state) => state.themePreference);
   const setPreferences = useReaderPreferencesStore((state) => state.setPreferences);
   const setPreferenceError = useReaderPreferencesStore((state) => state.setError);
+  const hydrateDeveloperOptions = useDeveloperOptionsStore((state) => state.hydrate);
   const dark = themePreference === 'system'
     ? colorScheme === 'dark'
     : themePreference === 'dark' || themePreference === 'night';
@@ -175,6 +177,10 @@ function AppLayout() {
 
   useEffect(() => {
     let active = true;
+    // The developer switches are read first: the reciter list leaves the Haram
+    // reciter out until this one says otherwise, and the stored choice has to
+    // agree with it before the reader opens.
+    void hydrateDeveloperOptions(database);
     database
       .getAllAsync<{ key: string; value: string }>(
         "SELECT key, value FROM app_settings WHERE key IN ('theme', 'reciterId', 'recitation.riwaya')",
@@ -201,11 +207,27 @@ function AppLayout() {
         // never share an id, so a mismatched one falls back to that riwaya's
         // own reciter. The saved riwaya itself is never changed here.
         const reconciledReciterId = reciterForRewayah(rewayah, reciterId);
+        // The Haram reciter is only offered while its developer switch is on, so
+        // a reader left on it while it is hidden opens on the default instead.
+        const haramHidden =
+          reconciledReciterId === HARAM_RECITER_ID &&
+          !useDeveloperOptionsStore.getState().haramReciter;
+        const openOnReciterId = haramHidden ? DEFAULT_RECITER_ID : reconciledReciterId;
         setPreferences(
           savedTheme !== undefined && isThemePreference(savedTheme) ? savedTheme : 'system',
-          reconciledReciterId,
+          openOnReciterId,
           rewayah,
         );
+        if (haramHidden) {
+          void database
+            .runAsync(
+              `INSERT INTO app_settings (key, value, updated_at) VALUES ('reciterId', ?, ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+              String(DEFAULT_RECITER_ID),
+              new Date().toISOString(),
+            )
+            .catch(() => undefined);
+        }
         setPreferenceError(null);
       })
       .catch((error: unknown) => {
@@ -217,7 +239,7 @@ function AppLayout() {
     return () => {
       active = false;
     };
-  }, [database, setPreferenceError, setPreferences]);
+  }, [database, hydrateDeveloperOptions, setPreferenceError, setPreferences]);
 
   // Storing the whole Mushaf takes tens of megabytes, so the first time the
   // reader is asked once (Wi-Fi is the better choice). "Yes" resumes the

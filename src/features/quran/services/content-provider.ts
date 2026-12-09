@@ -115,6 +115,15 @@ const HARAM_RECITER_ID_OFFSET = 300000;
 
 export const HARAM_RECITER_ID = -(HARAM_RECITER_ID_OFFSET + 1);
 
+/**
+ * What the reciter list leaves out by default. The Haram prayers are still
+ * being finished, so they are only offered when the developer switch in the
+ * settings screen asks for them.
+ */
+export type ReciterListOptions = {
+  includeExperimental?: boolean;
+};
+
 export function isHaramReciter(reciterId: number): boolean {
   return reciterId === HARAM_RECITER_ID;
 }
@@ -278,6 +287,31 @@ export class ContentUnavailableError extends Error {
   }
 }
 
+/**
+ * The reciters the app adds itself on top of whatever the server lists: the
+ * everyayah sets, the whole-surah recordings with their own ayah timings, and,
+ * only when the developer switch asks for it, the Haram prayers.
+ */
+export function bundledReciters(options: ReciterListOptions = {}): QuranReciter[] {
+  return [
+    ...Object.entries(EVERYAYAH_RECITERS).map(([id, reciter]) => ({
+      id: -Number(id),
+      name: reciter.name,
+      style: 'تلاوة بالآية',
+    })),
+    ...TIMED_RECITERS.map((reciter) => ({
+      id: -(TIMED_RECITER_ID_OFFSET + reciter.timingId),
+      name: reciter.name,
+      style: reciter.style,
+    })),
+    // The Haram prayers are still being finished, so the list carries them only
+    // when the developer switch in the settings asks for them.
+    ...(options.includeExperimental === true
+      ? [{ id: HARAM_RECITER_ID, name: HARAM_RECORDING.name, style: HARAM_RECORDING.style }]
+      : []),
+  ];
+}
+
 export interface QuranContentProvider {
   getSurahDirectory(): Promise<QuranSurahDirectory>;
   getSurah(surahNumber: number): Promise<QuranSurah>;
@@ -286,7 +320,7 @@ export interface QuranContentProvider {
   getPageNumberForJuz(juzNumber: number): Promise<number>;
   getPageNumberForAyah(surahNumber: number, ayahNumber: number): Promise<number>;
   getAyahAudioUrl(reciterId: number, surahNumber: number, ayahNumber: number): Promise<string>;
-  getReciters(riwayah?: Rewayah): Promise<QuranReciter[]>;
+  getReciters(riwayah?: Rewayah, options?: ReciterListOptions): Promise<QuranReciter[]>;
   getChapterRecitation(reciterId: number, surahNumber: number): Promise<RecitationTrack[]>;
   getChapterWordTimings(
     reciterId: number,
@@ -714,7 +748,10 @@ export class QuranComContentProvider implements QuranContentProvider {
     return new URL(payload.audio_files[0].url, AYAH_AUDIO_BASE_URL).toString();
   }
 
-  async getReciters(riwayah: Rewayah = 'hafs'): Promise<QuranReciter[]> {
+  async getReciters(
+    riwayah: Rewayah = 'hafs',
+    options: ReciterListOptions = {},
+  ): Promise<QuranReciter[]> {
     // The Shubah list needs no request: the recording and the ayah timings of
     // its files both ship with the app.
     if (riwayah === 'shubah') {
@@ -780,20 +817,7 @@ export class QuranComContentProvider implements QuranContentProvider {
     // The quran.com reciters that answer an ayah request, the everyayah sets
     // above, and the whole-surah recordings that carry their own ayah timings
     // (those start at any ayah, so they belong here too).
-    return [
-      ...playableReciters,
-      ...Object.entries(EVERYAYAH_RECITERS).map(([id, reciter]) => ({
-        id: -Number(id),
-        name: reciter.name,
-        style: 'تلاوة بالآية',
-      })),
-      ...TIMED_RECITERS.map((reciter) => ({
-        id: -(TIMED_RECITER_ID_OFFSET + reciter.timingId),
-        name: reciter.name,
-        style: reciter.style,
-      })),
-      { id: HARAM_RECITER_ID, name: HARAM_RECORDING.name, style: HARAM_RECORDING.style },
-    ];
+    return [...playableReciters, ...bundledReciters(options)];
   }
 
   async getChapterRecitation(reciterId: number, surahNumber: number): Promise<RecitationTrack[]> {

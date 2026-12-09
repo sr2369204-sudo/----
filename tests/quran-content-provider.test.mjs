@@ -792,10 +792,24 @@ test('the Hafs list is the playable quran.com reciters plus the everyayah sets',
 
   const reciters = await new QuranComContentProvider().getReciters();
   const ids = reciters.map((reciter) => reciter.id).sort((left, right) => left - right);
-  // 7 answers an ayah request, 97 does not, the two everyayah sets follow, the
-  // whole-surah timed reciters (timing ids 133 and 901), and the Haram prayers
-  // close the list.
-  assert.deepEqual(ids, [-300001, -100901, -100133, -102, -92, 7]);
+  // 7 answers an ayah request, 97 does not, the two everyayah sets follow, and
+  // then the whole-surah timed reciters (timing ids 133 and 901). The Haram
+  // prayers are not here: they are only listed when the developer switch in the
+  // settings asks for them.
+  assert.deepEqual(ids, [-100901, -100133, -102, -92, 7]);
+  assert.equal(
+    reciters.some((reciter) => reciter.id === -300001),
+    false,
+    'the Haram reciter stays hidden by default',
+  );
+  const withHaram = await new QuranComContentProvider().getReciters('hafs', {
+    includeExperimental: true,
+  });
+  assert.equal(
+    withHaram.some((reciter) => reciter.id === -300001),
+    true,
+    'and appears once the developer switch asks for it',
+  );
   assert.equal(reciters.find((reciter) => reciter.id === -102).name, 'ماهر المعيقلي');
   assert.equal(reciters.find((reciter) => reciter.id === -92).name, 'ياسر الدوسري');
   assert.equal(
