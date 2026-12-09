@@ -121,13 +121,21 @@ function delay(milliseconds: number): Promise<void> {
  * on the device from then on.
  *
  * A whole-surah recording is left to the stream: it is one large file, and
- * fetching it before playing would turn a tap into a long download.
+ * fetching it before playing would turn a tap into a long download. A window
+ * inside a longer recording (a Haram prayer) is refused outright, since the
+ * file is one prayer for many ayat and belongs to no single one of them.
  */
 export async function downloadRecitationTrack(
   reciterId: number,
   track: RecitationTrack,
   options: { onProgress?: (progress: TrackDownloadProgress) => void } = {},
 ): Promise<{ uri: string; stored: boolean }> {
+  if (isHaramReciter(reciterId) || track.startMs !== undefined) {
+    throw new ContentUnavailableError(
+      'invalid-data',
+      'تسجيلات الحرم تُبثّ من الشبكة ولا تُحمَّل على الجهاز.',
+    );
+  }
   const file = getOfflineTrackFile(reciterId, track);
   if (file.exists) {
     return { uri: file.uri, stored: true };

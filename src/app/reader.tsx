@@ -58,6 +58,7 @@ import {
   hasAyahTimings,
   hasWordTimings,
   isFullSurahReciter,
+  isHaramReciter,
   quranContentProvider,
   reciterForRewayah,
   usesAlignerWordTimings,
@@ -1677,7 +1678,19 @@ export default function ReaderScreen() {
     // file it leaves behind is the one the offline download keeps, so that ayah
     // stays on the device afterwards.
     const firstTrack = queue.tracks[0];
-    if (firstTrack && firstTrack.ayahNumber > 0 && !isStoredTrackUri(firstTrack.url)) {
+    // An ayah that plays as a window inside a longer recording (a Haram prayer)
+    // is streamed, never fetched whole: the file runs for most of an hour, and
+    // the player only has to jump into it. Fetching it first is what left the
+    // play button spinning for minutes on a whole surah.
+    const windowedTrack =
+      firstTrack !== undefined &&
+      (firstTrack.startMs !== undefined || isHaramReciter(reciterId));
+    if (
+      firstTrack &&
+      !windowedTrack &&
+      firstTrack.ayahNumber > 0 &&
+      !isStoredTrackUri(firstTrack.url)
+    ) {
       setRecitationLoad({ preparing: true, percent: null });
       let reportedPercent: number | null = null;
       try {
