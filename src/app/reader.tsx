@@ -50,6 +50,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import { Spacing } from '@/constants/theme';
+import { useKeepScreenAwake } from '@/hooks/use-keep-screen-awake';
 import { SqliteAnnotationRepository } from '@/features/annotations/repositories/sqlite-annotation-repository';
 import type { Highlight, SavedWord } from '@/features/annotations/types';
 import {
@@ -171,6 +172,8 @@ function topicSectionColorIndex(section: TopicSection): number {
 }
 
 export default function ReaderScreen() {
+  // Reading must not be interrupted by the screen turning itself off.
+  useKeepScreenAwake();
   const params = useLocalSearchParams<{
     surahNumber?: string | string[];
     pageNumber?: string | string[];
