@@ -60,6 +60,7 @@ import {
   isFullSurahReciter,
   quranContentProvider,
   reciterForRewayah,
+  usesAlignerWordTimings,
   type AyahWordTiming,
   type RecitationTrack,
   type Rewayah,
@@ -1026,7 +1027,7 @@ export default function ReaderScreen() {
     // A whole-surah recording was timed by an aligner that counts words its own
     // way, so its spans only stand for the printed words when both lists have
     // the same length; otherwise the ayah frame stays and no word is marked.
-    if (isFullSurahReciter(reciterId) && timings.length !== ayah.words.length) {
+    if (usesAlignerWordTimings(reciterId) && timings.length !== ayah.words.length) {
       return null;
     }
     const word = ayah.words.find((candidate) => candidate.position === timing.position);
@@ -2122,6 +2123,55 @@ export default function ReaderScreen() {
     }
     closeRecitation();
   }, [closeRecitation, recitationStatus.didJustFinish, repeatMode, recitationQueue, recitationPlaylist]);
+
+  // A file that holds one ayah among many (the Haram prayers) is played as a
+  // window: the player jumps to the ayah once its file loads and leaves it at
+  // the ayah's end, so tapping an ayah plays that ayah alone.
+  const recitationTrackIndex =
+    recitationQueue && recitationStatus.currentIndex >= 0
+      ? Math.floor(recitationStatus.currentIndex / Math.max(1, ayahRepeatCount))
+      : -1;
+  const recitationTrackWindow =
+    recitationQueue && recitationTrackIndex >= 0
+      ? recitationQueue.tracks[recitationTrackIndex] ?? null
+      : null;
+  const recitationTrackStartMs = recitationTrackWindow?.startMs ?? null;
+  const recitationTrackEndMs = recitationTrackWindow?.endMs ?? null;
+
+  useEffect(() => {
+    if (recitationTrackStartMs === null || !recitationStatus.isLoaded) {
+      return;
+    }
+    void recitationPlaylist.seekTo(recitationTrackStartMs / 1000).catch(() => undefined);
+  }, [
+    recitationPlaylist,
+    recitationStatus.currentIndex,
+    recitationStatus.isLoaded,
+    recitationTrackStartMs,
+  ]);
+
+  useEffect(() => {
+    if (recitationTrackEndMs === null || !recitationStatus.playing) {
+      return;
+    }
+    if (recitationStatus.currentTime * 1000 < recitationTrackEndMs - 60) {
+      return;
+    }
+    const nextTrack = recitationStatus.currentIndex + 1;
+    if (nextTrack < recitationStatus.trackCount) {
+      recitationPlaylist.skipTo(nextTrack);
+      return;
+    }
+    closeRecitation();
+  }, [
+    closeRecitation,
+    recitationPlaylist,
+    recitationStatus.currentIndex,
+    recitationStatus.currentTime,
+    recitationStatus.playing,
+    recitationStatus.trackCount,
+    recitationTrackEndMs,
+  ]);
 
   // Safety net for a one-track queue: if the player stops at the very end of the
   // last file without reporting `didJustFinish`, the bar would stay docked with
