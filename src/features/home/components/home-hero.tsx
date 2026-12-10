@@ -187,15 +187,19 @@ export function HomeHero({
             </View>
           </View>
 
-          <Link href="/settings" asChild>
-            <Pressable
-              ref={settingsAnchor}
-              accessibilityRole="button"
-              accessibilityLabel="الإعدادات"
-              style={({ pressed }) => [styles.settingsButton, pressed && styles.pressed]}>
-              <Ionicons name="settings-outline" size={22} color="#FFF" />
-            </Pressable>
-          </Link>
+          {/* The anchor sits on a plain View: <Link asChild> hands its own ref to
+              the child, which would leave this one empty and the step with nothing
+              to point at. */}
+          <View ref={settingsAnchor} collapsable={false}>
+            <Link href="/settings" asChild>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="الإعدادات"
+                style={({ pressed }) => [styles.settingsButton, pressed && styles.pressed]}>
+                <Ionicons name="settings-outline" size={22} color="#FFF" />
+              </Pressable>
+            </Link>
+          </View>
         </View>
 
         {children}

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import type { TooltipRenderProps } from 'guideway';
+import type { TooltipRenderProps } from './guideway';
 import { useEffect, useMemo, type ComponentProps } from 'react';
 import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {

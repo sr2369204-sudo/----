@@ -7,6 +7,13 @@ import type { SQLiteDatabase } from 'expo-sqlite';
  */
 const SETTINGS_KEY = 'onboarding.tour.seen';
 const STARTED_KEY = 'onboarding.tour.started';
+/**
+ * The chapter he is in the middle of, and the step he had reached. Walking away
+ * from a chapter (opening a tile, closing the app) is not finishing it, so this
+ * is what lets the journey pick up where he left off instead of counting a
+ * half-seen chapter as done.
+ */
+const CURRENT_KEY = 'onboarding.tour.current';
 
 let database: SQLiteDatabase | null = null;
 let cache: string[] | null = null;
@@ -101,5 +108,51 @@ export async function markTourStarted(): Promise<void> {
     );
   } catch (error) {
     console.error('تعذر حفظ بداية الجولة.', error);
+  }
+}
+
+export type TourCheckpoint = { chapter: string; step: number };
+
+export async function loadCheckpoint(): Promise<TourCheckpoint | null> {
+  if (!database) {
+    return null;
+  }
+  try {
+    const row = await database.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      CURRENT_KEY,
+    );
+    if (!row?.value) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(row.value);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof (parsed as TourCheckpoint).chapter === 'string' &&
+      typeof (parsed as TourCheckpoint).step === 'number'
+    ) {
+      return parsed as TourCheckpoint;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCheckpoint(checkpoint: TourCheckpoint | null): Promise<void> {
+  if (!database) {
+    return;
+  }
+  try {
+    await database.runAsync(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      CURRENT_KEY,
+      JSON.stringify(checkpoint),
+      new Date().toISOString(),
+    );
+  } catch (error) {
+    console.error('تعذر حفظ موضع الجولة.', error);
   }
 }
