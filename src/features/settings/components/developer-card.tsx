@@ -111,8 +111,8 @@ export function DeveloperCard() {
                 {tour
                   ? `الحالة: ${tour.status.isActive ? 'شغّالة' : 'واقفة'} · الفصل ${tour.status.activeTourId ?? '—'} · الخطوة ${tour.status.stepIndex}\nالرحلة: منتظر ${tour.journey.pending ?? '—'} · حالي ${tour.journey.current ?? '—'} · منتهي [${tour.journey.seen.join(',')}]\nآخر محاولة: ${tour.lastAttempt ? `${tour.lastAttempt.chapter} → ${tour.lastAttempt.outcome} (ready=${tour.lastAttempt.ready}, active=${tour.lastAttempt.active}, pending=${tour.lastAttempt.pending ?? '—'}, current=${tour.lastAttempt.current ?? '—'})` : '—'}`
                   : '—'}
-                {tour && tour.attempts.length > 0
-                  ? `\nالمحاولات: ${tour.attempts.map((a) => `${a.chapter}:${a.outcome}`).join(' · ')}`
+                {tour && tour.history.length > 0
+                  ? `\nالتسلسل: ${formatTourHistory(tour.history)}`
                   : ''}
                 {'\n'}اضغط لتحديث القراءة.
               </Text>
@@ -211,3 +211,22 @@ const styles = StyleSheet.create({
   switchLabel: { fontSize: 14, fontWeight: '700', textAlign: 'right' },
   pressed: { opacity: 0.8 },
 });
+
+/**
+ * The tour attempts in order, one group per screen: "reader: started → tour-active(tour.reader)".
+ * A sequence is what tells a tour that never started apart from one that started
+ * and was then taken away, which look identical on the phone.
+ */
+function formatTourHistory(attempts: ReturnType<typeof getTourSnapshot>['history']): string {
+  const byChapter = new Map<string, string[]>();
+  for (const attempt of attempts) {
+    const step =
+      attempt.outcome === 'tour-active' && attempt.activeTourId
+        ? `tour-active(${attempt.activeTourId})`
+        : attempt.outcome;
+    byChapter.set(attempt.chapter, [...(byChapter.get(attempt.chapter) ?? []), step]);
+  }
+  return [...byChapter]
+    .map(([chapter, steps]) => `${chapter}: ${steps.join('→')}`)
+    .join(' · ');
+}
