@@ -533,6 +533,9 @@ export default function SettingsScreen() {
           {'تلاوة محمد عبادة من موقع Way2Quran (https://way2quran.com)، وتوقيتات كلماتها مقيسة على نفس التسجيل.'}
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
+          {'تلاوة ماهر المعيقلي (مرتل) من موقع everyayah.com (https://everyayah.com)، وتوقيتات كلماتها مقيسة على نفس التسجيل، ولا تُعرض للتحميل.'}
+        </Text>
+        <Text style={[styles.version, { color: colors.textSecondary }]}>
           {'تلاوة «رمضان ١٤٤٦» للقارئ محمد زاهر البارقي من موقع archive.org (https://archive.org/details/002-1446)، وتوقيتات كلماتها من Quranic Universal Aligner الصادر عن QUD Technologies (https://qud.dev)، مستخدمة داخل التطبيق بموجب ترخيص QUA Dataset License 1.0، ولا تُعرض للتحميل. Credit: QUD Technologies - Qur\'anic Universal Aligner (https://qud.dev).'}
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
