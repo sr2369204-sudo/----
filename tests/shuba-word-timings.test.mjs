@@ -27,7 +27,7 @@ function markedWords() {
 
 test('every marked word has a sound, and nothing else does', () => {
   const marked = markedWords();
-  assert.equal(marked.length, 466, 'the difference dataset marks 466 words');
+  assert.equal(marked.length, 625, 'the difference dataset marks 625 words');
   assert.deepEqual(Object.keys(SHUBA_WORD_TIMINGS_MS).sort(), marked.sort());
 });
 
