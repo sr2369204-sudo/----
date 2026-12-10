@@ -22,6 +22,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
+import * as Updates from 'expo-updates';
 
 import { Spacing } from '@/constants/theme';
 import { ReciterPickerDialog } from '@/features/reader/components/RecitationPlayer';
@@ -92,6 +93,15 @@ const DISPLAY_DEFAULT_MARKER_SCALE = 1.1;
 export default function SettingsScreen() {
   const colors = useTheme();
   const appVersion = Constants.expoConfig?.version;
+  // Which build a report came from: the native version he installed plus the OTA
+  // the app is actually running. `updateId` is null in a dev build and on a
+  // fresh install before any update has landed, so those say so instead of
+  // printing nothing.
+  const updateId = Updates.updateId;
+  const updateChannel = Updates.channel;
+  const buildLine = updateId
+    ? `تحديث ${updateId.slice(0, 8)}${updateChannel ? ` · ${updateChannel}` : ''}`
+    : 'بدون تحديث';
   const database = useSQLiteContext();
   const themePreference = useReaderPreferencesStore((state) => state.themePreference);
   const storedReciterId = useReaderPreferencesStore((state) => state.reciterId);
@@ -497,7 +507,7 @@ export default function SettingsScreen() {
         )}
         {appVersion && (
           <Text style={[styles.version, { color: colors.textSecondary }]}>
-            إصدار التطبيق {appVersion}
+            {`إصدار التطبيق ${appVersion} · ${buildLine}`}
           </Text>
         )}
         <Text style={[styles.version, { color: colors.textSecondary }]}>

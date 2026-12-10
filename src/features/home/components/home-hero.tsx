@@ -2,14 +2,16 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import Animated, { interpolate, useAnimatedStyle } from 'react-native-reanimated';
-import { useCallback, useRef, type ReactNode } from 'react';
+import { useCallback, useRef, type ReactNode, type RefObject } from 'react';
 import {
   Animated as RNAnimated,
   Pressable,
   StyleSheet,
   TextInput,
   View,
+  type FlatList,
   type LayoutChangeEvent,
+  type ScrollViewInstance,
   type ViewInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,6 +43,12 @@ type HomeHeroProps = {
   streak?: number;
   /** Shown inside the header under the brand row, e.g. the continue-reading card. */
   children?: ReactNode;
+  /**
+   * The list the header scrolls in. The tour needs it for the streak and settings
+   * anchors: without it, once a later step has scrolled the page down, those two
+   * are above the fold and the tour can only point at empty space.
+   */
+  scrollRef?: RefObject<ScrollViewInstance | FlatList<unknown> | null>;
 };
 
 /**
@@ -53,6 +61,7 @@ export function HomeHero({
   onSearchChange,
   onSearchAnchorChange,
   streak = 0,
+  scrollRef,
   children,
 }: HomeHeroProps) {
   const streakShow = useStreakMoment(streak);
@@ -61,8 +70,8 @@ export function HomeHero({
   // The intro tour points at the search bar itself, so the step highlights the
   // one field it is talking about rather than the whole header.
   const searchAnchor = useTourAnchor('home-search');
-  const streakAnchor = useTourAnchor('home-streak');
-  const settingsAnchor = useTourAnchor('home-settings');
+  const streakAnchor = useTourAnchor('home-streak', { scrollRef });
+  const settingsAnchor = useTourAnchor('home-settings', { scrollRef });
   /** Last anchor reported upward, so unchanged measurements are dropped. */
   const anchorRef = useRef<SearchAnchor | null>(null);
   // A slow drift pans and zooms the photograph without ever stealing focus from

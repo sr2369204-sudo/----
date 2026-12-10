@@ -1,4 +1,4 @@
-import { usePathname, useRouter } from 'expo-router';
+import { usePathname, useRouter, useFocusEffect } from 'expo-router';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import {
   TourProvider,
@@ -9,7 +9,7 @@ import {
   useTour,
   useTourTarget,
 } from './guideway';
-import { useEffect, useMemo, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import type { FlatList, ScrollViewInstance, ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -126,6 +126,8 @@ function TourScreenGuard() {
 function JourneyNavigator() {
   const pathname = usePathname();
   const router = useRouter();
+  /** The route this navigator is already opening, so one hand-over opens one screen. */
+  const opening = useRef<string | null>(null);
 
   useEffect(() => {
     const go = () => {
@@ -138,10 +140,18 @@ function JourneyNavigator() {
         useJourney.getState().clearNavigate();
         return;
       }
-      // One frame clear of the tooltip's exit, then go.
+      if (opening.current === route) {
+        return;
+      }
+      opening.current = route;
+      // One frame clear of the tooltip's exit, then go. `navigate` rather than
+      // `push`: a hand-over must not stack a second copy of the screen on top of
+      // one that is already in the stack, because the copy underneath is the one
+      // that would arm the chapter, out of sight.
       setTimeout(() => {
+        opening.current = null;
         useJourney.getState().clearNavigate();
-        router.push(route as never);
+        router.navigate(route as never);
       }, 80);
     };
     go();
@@ -164,44 +174,52 @@ function JourneyNavigator() {
 const PENDING_MAX_AGE_MS = 30 * 60 * 1000;
 
 export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
-  useEffect(() => {
-    if (!ready) {
+  const attempt = useCallback(() => {
+    if (!ready || getTourStatus().isActive) {
       return;
     }
-    const attempt = () => {
-      if (getTourStatus().isActive) {
-        return;
-      }
-      const journey = useJourney.getState();
-      if (journey.pending !== chapter) {
-        return;
-      }
-      const resuming = journey.current === chapter;
-      // A hand-over from the previous chapter goes stale; an interrupted chapter
-      // does not, because he may come back to its screen much later.
-      if (
-        !resuming &&
-        journey.pendingAt !== null &&
-        Date.now() - journey.pendingAt > PENDING_MAX_AGE_MS
-      ) {
-        useJourney.setState({ pending: null, pendingAt: null });
-        return;
-      }
-      const fromIndex = resuming ? journey.currentStep : 0;
-      journey.consume();
-      startTour(TOUR_ID[chapter], { fromIndex });
-    };
-    // The targets register on mount. The spotlight waits for a rect that holds
-    // still, so this only needs to clear the screen's own entrance animation.
-    const timer = setTimeout(attempt, 320);
-    const unsubscribeTour = subscribeTourStatus(attempt);
-    const unsubscribeJourney = useJourney.subscribe(attempt);
-    return () => {
-      clearTimeout(timer);
-      unsubscribeTour();
-      unsubscribeJourney();
-    };
+    const journey = useJourney.getState();
+    if (journey.pending !== chapter) {
+      return;
+    }
+    const resuming = journey.current === chapter;
+    // A hand-over from the previous chapter goes stale; an interrupted chapter
+    // does not, because he may come back to its screen much later.
+    if (
+      !resuming &&
+      journey.pendingAt !== null &&
+      Date.now() - journey.pendingAt > PENDING_MAX_AGE_MS
+    ) {
+      useJourney.setState({ pending: null, pendingAt: null });
+      return;
+    }
+    const fromIndex = resuming ? journey.currentStep : 0;
+    // Take the hand-over by name. A screen that is mounted but not on top cannot
+    // take it any more, and a second mount cannot take it twice.
+    if (!journey.consume(chapter)) {
+      return;
+    }
+    startTour(TOUR_ID[chapter], { fromIndex });
   }, [chapter, ready]);
+
+  // Arm on focus, not only on mount. The screen the journey opens is the focused
+  // one; a copy of the same screen left in the stack behind is not, so it can
+  // neither take the hand-over nor run a chapter nobody can see.
+  //
+  // The targets register on mount. The spotlight waits for a rect that holds
+  // still, so this only needs to clear the screen's own entrance animation.
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setTimeout(attempt, 320);
+      const unsubscribeTour = subscribeTourStatus(attempt);
+      const unsubscribeJourney = useJourney.subscribe(attempt);
+      return () => {
+        clearTimeout(timer);
+        unsubscribeTour();
+        unsubscribeJourney();
+      };
+    }, [attempt])
+  );
 }
 
 /**

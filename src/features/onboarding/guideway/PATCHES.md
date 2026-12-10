@@ -42,13 +42,34 @@ The registry now has its own context that never changes. A second addition,
 screen react to the tour from an effect instead of subscribing to it, so
 starting a chapter or noticing the tour ended costs no render at all.
 
-## 4. A step whose target cannot be measured still shows its card (`TourProvider.tsx`)
+## 4. A step whose target cannot be measured still shows its card (`TourProvider.tsx`, `overlay/position.ts`)
 
 The tooltip was only rendered when a target rect existed, so a step pointing at
 something off-screen, not mounted, or behind a condition left a dim screen with
 nothing on it and no way forward. Such a step now falls back to a centred rect:
 the card is always there and the buttons always work.
 
+A rect that measures fine but sits **outside the window** (a header above the
+fold once the tour has scrolled the page down) is the same dead end, and the
+centred fallback never saw it because the measurement was not null. `reveal()`
+now treats any rect outside the window as unmeasurable and shows the centred
+card, and `resolveTooltipPosition` clamps the card's `top` into the safe area
+for the same reason: a card that overlaps its target is still usable, one drawn
+above the screen is not.
+
 ## 5. Movement is quicker (`TourProvider.tsx`)
 
 `MOVE` 260ms -> 180ms, `ENTER` 200ms -> 140ms.
+
+## 6. A visible target costs one confirm, not a scroll (`TourProvider.tsx`)
+
+Every step scrolled its target to the middle of the screen, even when the target
+was already fully visible, then waited 120 ms and polled for two equal reads
+70 ms apart. That is ~400 ms of nothing before the card moves, and up to 1.4 s
+when the scroll was still running, which is what made pressing التالي feel slow.
+
+Now a step reads its target twice back to back (16 ms apart, enough to know it is
+not mid-layout). If the rect is already inside the window, that is the answer and
+the card moves immediately. The scroll, the settle and the polling loop are kept
+only for a target that is off-screen, missing, or still moving because of a
+scroll the tour itself started (`SCROLL_FLIGHT`).
