@@ -66,6 +66,7 @@ import { BackupCard } from '@/features/settings/components/backup-card';
 import { OfflineMushafCard } from '@/features/settings/components/offline-mushaf-card';
 import { WordAudioCard } from '@/features/settings/components/word-audio-card';
 import { DeveloperCard } from '@/features/settings/components/developer-card';
+import { openChapter, useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -283,6 +284,12 @@ export default function SettingsScreen() {
     downloadWasRunning.current = running;
   }, [downloadSnapshot, refreshRecitationStatuses]);
 
+  const appearanceAnchor = useTourAnchor('settings-appearance');
+  const offlineAnchor = useTourAnchor('settings-offline');
+  const downloadsAnchor = useTourAnchor('settings-downloads');
+  const backupAnchor = useTourAnchor('settings-backup');
+  useChapterAutoStart('settings');
+
   return (
     <SafeAreaView style={StyleSheet.flatten([styles.safeArea, { backgroundColor: colors.background }])}>
       <ScrollView contentContainerStyle={styles.content}>
@@ -299,7 +306,9 @@ export default function SettingsScreen() {
           <Text style={[styles.title, { color: colors.text }]}>الإعدادات</Text>
         </View>
 
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View
+          ref={appearanceAnchor}
+          style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.text }]}>المظهر</Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>
             اختر المظهر الذي يناسب وقت قراءتك. «داكن» يُبقي صفحات المصحف على لونها الفاتح، بينما «ليلي» يجعل المصحف نفسه داكنًا بخلفية سوداء.
@@ -392,11 +401,15 @@ export default function SettingsScreen() {
 
         )}
 
-        <OfflineMushafCard />
+        <View ref={offlineAnchor}>
+          <OfflineMushafCard />
+        </View>
 
         <WordAudioCard />
 
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View
+          ref={downloadsAnchor}
+          style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.sectionHeader}>
             <View style={[styles.sectionIcon, { backgroundColor: colors.backgroundSelected }]}>
               <Ionicons name="musical-notes-outline" size={20} color={colors.primary} />
@@ -450,8 +463,30 @@ export default function SettingsScreen() {
           )}
         </View>
 
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>الجولة التعريفية</Text>
+          <Text style={[styles.body, { color: colors.textSecondary }]}>
+            جولة قصيرة تشرح مميزات التطبيق واحدة واحدة، وتوقف عند كل حاجة على شاشتها.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="ابدأ الجولة التعريفية"
+            onPress={() => openChapter('home')}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
+            ]}>
+            <Ionicons name="sparkles-outline" size={18} color={colors.onPrimary} />
+            <Text style={[styles.primaryButtonText, { color: colors.onPrimary }]}>
+              ابدأ الجولة
+            </Text>
+          </Pressable>
+        </View>
+
         <DeveloperCard />
-        <BackupCard />
+        <View ref={backupAnchor}>
+          <BackupCard />
+        </View>
 
         {savedError && (
           <Text accessibilityRole="alert" style={styles.error}>

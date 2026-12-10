@@ -14,6 +14,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import type { Highlight } from '@/features/annotations/types';
+import { useTourAnchor } from '@/features/onboarding';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import type { RefitOrigin } from '@/features/reader/components/rotationTurn';
 import { resolvePagePull, resolvePageTurnIntent } from '@/features/reader/services/page-turn';
@@ -446,8 +447,10 @@ export function SwipePageViewer({
 
   const currentPageReady = readyPages.has(currentPageNumber);
 
+  const pageAnchor = useTourAnchor('reader-page');
+
   return (
-    <View style={styles.container} onLayout={onLayout}>
+    <View ref={pageAnchor} collapsable={false} style={styles.container} onLayout={onLayout}>
       <GestureDetector gesture={panGesture}>
         <Animated.View style={styles.strip}>
           {containerWidth > 0

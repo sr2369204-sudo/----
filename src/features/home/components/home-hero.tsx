@@ -15,6 +15,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
+import { useTourAnchor } from '@/features/onboarding';
 import { useAmbientLoop } from '@/hooks/use-ambient-loop';
 import { StreakBrandMark, streakPhrase, useStreakMoment } from '@/features/home/components/streak-brand-mark';
 import type { SearchAnchor } from '@/features/home/components/home-search-results';
@@ -57,6 +58,11 @@ export function HomeHero({
   const streakShow = useStreakMoment(streak);
   const insets = useSafeAreaInsets();
   const searchContainerRef = useRef<ViewInstance>(null);
+  // The intro tour points at the search bar itself, so the step highlights the
+  // one field it is talking about rather than the whole header.
+  const searchAnchor = useTourAnchor('home-search');
+  const streakAnchor = useTourAnchor('home-streak');
+  const settingsAnchor = useTourAnchor('home-settings');
   /** Last anchor reported upward, so unchanged measurements are dropped. */
   const anchorRef = useRef<SearchAnchor | null>(null);
   // A slow drift pans and zooms the photograph without ever stealing focus from
@@ -123,7 +129,7 @@ export function HomeHero({
 
       <View style={[styles.content, { paddingTop: insets.top + Spacing.three }]}>
         <View style={styles.topRow}>
-          <View style={styles.identity}>
+          <View ref={streakAnchor} style={styles.identity}>
             <View style={styles.brandMark}>
               <StreakBrandMark streak={streak} show={streakShow}>
                 <Image
@@ -183,6 +189,7 @@ export function HomeHero({
 
           <Link href="/settings" asChild>
             <Pressable
+              ref={settingsAnchor}
               accessibilityRole="button"
               accessibilityLabel="الإعدادات"
               style={({ pressed }) => [styles.settingsButton, pressed && styles.pressed]}>
@@ -193,7 +200,7 @@ export function HomeHero({
 
         {children}
 
-        <View style={styles.searchEntry}>
+        <View ref={searchAnchor} collapsable={false} style={styles.searchEntry}>
           <View
             ref={searchContainerRef}
             onLayout={handleSearchLayout}

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -46,6 +46,7 @@ import { normalizeSurahSearch } from '@/features/quran/services/surah-search';
 import type { AyahSearchResult, QuranSurahSummary } from '@/features/quran/types';
 import { warmOfflineData, getBundledAyahText, searchBundled } from '@/features/offline-data';
 import { useIsDarkTheme, useTheme } from '@/hooks/use-theme';
+import { useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { useAmbientLoop } from '@/hooks/use-ambient-loop';
 
 const GRAIN_SOURCE = require('../../assets/images/glass-grain.png');
@@ -58,6 +59,18 @@ export default function HomeScreen() {
   const [search, setSearch] = useState('');
   const [searchAnchor, setSearchAnchor] = useState<SearchAnchor | null>(null);
   const [revelationFilter, setRevelationFilter] = useState<RevelationFilter>('all');
+
+  // The intro tour walks down this page, so every block it points at is marked
+  // here and the list itself is handed over for the off-screen ones.
+  const listRef = useRef<FlatList<QuranSurahSummary>>(null);
+  const tourScrollRef = listRef as unknown as React.RefObject<FlatList<unknown> | null>;
+  const continueAnchor = useTourAnchor('home-continue', { scrollRef: tourScrollRef });
+  const heartAnchor = useTourAnchor('home-heart', { scrollRef: tourScrollRef });
+  const recordingsAnchor = useTourAnchor('home-recordings', { scrollRef: tourScrollRef });
+  const actionsAnchor = useTourAnchor('home-actions', { scrollRef: tourScrollRef });
+  const khatmaAnchor = useTourAnchor('home-khatma', { scrollRef: tourScrollRef });
+  const surahsAnchor = useTourAnchor('home-surahs', { scrollRef: tourScrollRef });
+  useChapterAutoStart('home', introFinished);
 
   const quranCache = useMemo(() => new LocalQuranCache(database), [database]);
   const submittedSearch = search.trim();
@@ -226,6 +239,7 @@ export default function HomeScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <AmbientBackdrop />
       <FlatList
+        ref={listRef}
         data={visibleSurahs}
         keyExtractor={(item) => String(item.surahNumber)}
         contentContainerStyle={styles.listContent}
@@ -241,33 +255,39 @@ export default function HomeScreen() {
                   ? currentStreak(readingHistoryQuery.data.days, toDateKey(new Date()))
                   : 0
               }>
-              <ContinueReadingCard
-                positions={positionHistoryQuery.data ?? []}
-                surahNameByNumber={surahNames}
-                loading={lastReadingPositionQuery.isPending || positionHistoryQuery.isPending}
-                onTogglePin={togglePinPosition}
-              />
+              <View ref={continueAnchor} collapsable={false}>
+                <ContinueReadingCard
+                  positions={positionHistoryQuery.data ?? []}
+                  surahNameByNumber={surahNames}
+                  loading={lastReadingPositionQuery.isPending || positionHistoryQuery.isPending}
+                  onTogglePin={togglePinPosition}
+                />
+              </View>
             </HomeHero>
             <View style={styles.featureCardsRow}>
-              <View style={styles.featureCardColumn}>
+              <View ref={heartAnchor} collapsable={false} style={styles.featureCardColumn}>
                 <QuranHeartCard />
               </View>
-              <View style={styles.featureCardColumn}>
+              <View ref={recordingsAnchor} collapsable={false} style={styles.featureCardColumn}>
                 <RecordingsCard
                   count={recordings.data?.length ?? 0}
                   loading={recordings.isPending}
                 />
               </View>
             </View>
-            <HomeActionsGrid savedWordsCount={savedWords.data?.length} />
-            <KhatmaHomeCard
-              khatma={khatmaQuery.data ? (activeEntry(khatmaQuery.data)?.khatma ?? null) : null}
-              count={khatmaQuery.data?.items.length ?? 0}
-              loading={khatmaQuery.isPending}
-              today={toDateKey(new Date())}
-            />
+            <View ref={actionsAnchor} collapsable={false}>
+              <HomeActionsGrid savedWordsCount={savedWords.data?.length} />
+            </View>
+            <View ref={khatmaAnchor} collapsable={false}>
+              <KhatmaHomeCard
+                khatma={khatmaQuery.data ? (activeEntry(khatmaQuery.data)?.khatma ?? null) : null}
+                count={khatmaQuery.data?.items.length ?? 0}
+                loading={khatmaQuery.isPending}
+                today={toDateKey(new Date())}
+              />
+            </View>
 
-            <View style={styles.sectionHeader}>
+            <View ref={surahsAnchor} collapsable={false} style={styles.sectionHeader}>
               <View style={styles.sectionTitleRow}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>سور القرآن</Text>
                 <PulsingDot color={colors.accent} />

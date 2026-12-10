@@ -26,6 +26,7 @@ import {
 } from '@/features/reader/services/mushaf-page-markup';
 
 import { onPageRelayoutRequest, type RefitOrigin } from '@/features/reader/components/rotationTurn';
+import { onPageWordPressRequest } from '@/features/onboarding/tour-page-press';
 import { friendlyError } from '@/features/errors/friendly-error';
 export type PageTurnDirection = 'next' | 'previous';
 
@@ -677,6 +678,22 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       }
     });
   }, [listenForRelayout]);
+
+  // The tour cannot press a word: the page owns the hit testing, so it asks the
+  // page to report the first word as if it had been held down, and the normal
+  // selection path does the rest.
+  useEffect(() => {
+    return onPageWordPressRequest(() => {
+      if (Platform.OS === 'web') {
+        iframeRef.current?.contentWindow?.postMessage(
+          { source: 'mushaf-page-parent', tourPressWord: true },
+          '*',
+        );
+      } else {
+        webViewRef.current?.injectJavaScript('window.tourPressWord?.(); true;');
+      }
+    });
+  }, []);
 
   useEffect(syncRecitationAyah, [syncRecitationAyah]);
 
@@ -2745,6 +2762,17 @@ document.addEventListener("click", (event) => {
   emitSelection(button, "tap");
 });
 
+/**
+ * Reports the page's first word as a long press. The tour uses it to open the
+ * word menu on a step, so the menu he sees is the real one at the real word.
+ */
+window.tourPressWord = function () {
+  const wordButton = document.querySelector('button[data-kind="word"]');
+  if (wordButton) {
+    emitSelection(wordButton, "longPress");
+  }
+};
+
 function emitSelection(button, gesture) {
   const rect = button.getBoundingClientRect();
   postPageMessage({
@@ -2796,6 +2824,9 @@ window.addEventListener("message", (event) => {
     }
     if (event.data.relayout) {
       window.relayoutMushafPage?.(event.data.scrollMode);
+    }
+    if (event.data.tourPressWord) {
+      window.tourPressWord?.();
     }
   }
 });

@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
 import { toArabicNumbers } from '@/features/home/utils/format';
+import { useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { KhatmaRing } from '@/features/khatma/components/khatma-ring';
 import {
   GlassBackground,
@@ -231,6 +232,13 @@ export default function PrayerTimesScreen() {
 
   const nextIsToday = upcoming ? sameDay(upcoming.at, now) : false;
 
+  // The three things the prayer chapter points at: the countdown, the adhan
+  // bell, and the city. All of them are on the first screen of the tab.
+  const heroAnchor = useTourAnchor('prayer-hero');
+  const bellAnchor = useTourAnchor('prayer-bell');
+  const cityAnchor = useTourAnchor('prayer-city');
+  useChapterAutoStart('prayer');
+
   return (
     <GlassBackground palette={glass}>
     <SafeAreaView style={styles.safe}>
@@ -253,6 +261,7 @@ export default function PrayerTimesScreen() {
             </Text>
           </View>
           <Pressable
+            ref={bellAnchor}
             accessibilityRole="button"
             accessibilityLabel="إعدادات الأذان"
             onPress={() => router.push('/adhan-settings')}
@@ -266,6 +275,7 @@ export default function PrayerTimesScreen() {
 
         <View style={styles.cityRow}>
           <Pressable
+            ref={cityAnchor}
             accessibilityRole="button"
             accessibilityLabel="تغيير المدينة"
             onPress={() => setPickerOpen(true)}
@@ -284,6 +294,7 @@ export default function PrayerTimesScreen() {
         </View>
 
         {upcoming ? (
+          <View ref={heroAnchor} collapsable={false}>
           <HeroBox palette={glass} height={232}>
             <View style={styles.heroTop}>
               <View style={styles.heroNameBlock}>
@@ -340,6 +351,7 @@ export default function PrayerTimesScreen() {
               </View>
             ) : null}
           </HeroBox>
+          </View>
         ) : null}
 
         {ROWS.map((row) => {

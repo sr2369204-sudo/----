@@ -1,9 +1,16 @@
 /* eslint-disable react-hooks/immutability -- expo-audio exposes `loop` and
    `playbackRate` on AudioPlayer/AudioPlaylist only as mutable properties. */
 import { Link, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useTour } from 'guideway';
 import { Ionicons } from '@expo/vector-icons';
 import { toDateKey } from '@/features/memorization/services/review-schedule';
 import { KhatmaPickSheet } from '@/features/khatma/components/khatma-pick-sheet';
+import {
+  requestPageWordPress,
+  useChapterAutoStart,
+  useTourAnchor,
+  useTourStepId,
+} from '@/features/onboarding';
 import {
   KhatmaReachedToast,
   type KhatmaReachedEvent,
@@ -2633,6 +2640,49 @@ export default function ReaderScreen() {
   const pageError = pageQuery.error;
   const pageLoading = startLocationQuery.isPending || activePageNumber === null || pageQuery.isPending;
   const noInitialPage = initialError || pageError;
+
+  // The intro tour walks the reader: the page first, then the two floating
+  // buttons, then the top bar. Those controls live inside the chrome, so the
+  // tour raises the chrome itself when it reaches them.
+  const navAnchor = useTourAnchor('reader-nav');
+  const selectZoneAnchor = useTourAnchor('reader-select-zone');
+  const tajweedAnchor = useTourAnchor('reader-tajweed');
+  const shubaAnchor = useTourAnchor('reader-shuba');
+  const tourStepId = useTourStepId();
+  useEffect(() => {
+    if (
+      tourStepId === 'reader-mic' ||
+      tourStepId === 'reader-play' ||
+      tourStepId === 'reader-nav' ||
+      tourStepId === 'reader-tajweed' ||
+      tourStepId === 'reader-shuba' ||
+      (tourStepId !== null && tourStepId.startsWith('sel-'))
+    ) {
+      showNavbar();
+    }
+  }, [showNavbar, tourStepId]);
+
+  // The word menu is the one thing the tour cannot open from the host: the page
+  // owns the hit testing, so the tour asks it for the press and the ordinary
+  // selection path opens the real menu around the real word. The steps that
+  // talk about the menu keep it open; any other step closes it again.
+  const tourWantsSelection =
+    tourStepId === 'reader-select-zone' || (tourStepId?.startsWith('sel-') ?? false);
+  const tourSelectionAsked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!tourWantsSelection) {
+      if (tourSelectionAsked.current !== null) {
+        tourSelectionAsked.current = null;
+        useReaderSelectionStore.getState().clearSelection();
+      }
+      return;
+    }
+    if (tourStepId === 'reader-select-zone' && tourSelectionAsked.current !== tourStepId) {
+      tourSelectionAsked.current = tourStepId;
+      requestPageWordPress();
+    }
+  }, [tourStepId, tourWantsSelection]);
+  useChapterAutoStart('reader', !pageLoading && !noInitialPage);
   const directory = directoryQuery.data;
   const visibleAudioError =
     audioError ??
@@ -2663,6 +2713,7 @@ export default function ReaderScreen() {
         }}
       />
       <Animated.View
+        ref={navAnchor}
         pointerEvents={navVisible ? 'auto' : 'none'}
         style={{
           position: 'absolute',
@@ -2746,6 +2797,7 @@ export default function ReaderScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="الاختلافات مع شعبة"
+            ref={shubaAnchor}
             accessibilityState={{ selected: showShubaDiff }}
             onPress={toggleShubaDiff}
             style={({ pressed }) => [
@@ -2766,6 +2818,7 @@ export default function ReaderScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="دليل أحكام التجويد"
+            ref={tajweedAnchor}
             onPress={() => {
               setTajweedExampleSeed(Math.random());
               setTajweedGuideOpen(true);
@@ -2826,6 +2879,7 @@ export default function ReaderScreen() {
           </Pressable>
         </View>
       ) : page && pageQuery.data ? (
+        <View style={styles.pageStage}>
         <SwipePageViewer
           currentPage={pageQuery.data}
           prevPage={prevPageQuery.data ?? null}
@@ -2859,6 +2913,10 @@ export default function ReaderScreen() {
           listenForRelayout
           loadingColor={colors.primary}
         />
+        {/* The page itself lives in a WebView, so the tour gets a transparent
+            layer over the same frame to point at for the long-press step. */}
+        <View ref={selectZoneAnchor} style={StyleSheet.absoluteFill} pointerEvents="none" />
+        </View>
       ) : null}
 
       {/* Turns the thematic-section colours back off. It floats over the page —
@@ -2897,6 +2955,7 @@ export default function ReaderScreen() {
             },
           ]}>
           <PopFab
+            tourId="reader-mic"
             visible={navVisible}
             delay={300}
             label="بدء التسميع"
@@ -2912,6 +2971,7 @@ export default function ReaderScreen() {
             }}
           />
           <PopFab
+            tourId="reader-play"
             visible={navVisible}
             delay={0}
             label="فتح مشغل التلاوة"
@@ -3377,6 +3437,7 @@ function PopPill({
 
 /** Round floating button that slides in from the left edge, then (play) pulses a ring once. */
 function PopFab({
+  tourId,
   icon,
   label,
   delay,
@@ -3384,6 +3445,8 @@ function PopFab({
   colors,
   onPress,
 }: {
+  /** The intro tour points at this one button, not at the pair. */
+  tourId: 'reader-mic' | 'reader-play';
   icon: 'mic' | 'play';
   label: string;
   delay: number;
@@ -3391,8 +3454,9 @@ function PopFab({
   colors: ReturnType<typeof useTheme>;
   onPress: () => void;
 }) {
-  const anim = useRef(new Animated.Value(0)).current;
-  const ring = useRef(new Animated.Value(1)).current;
+  const tourAnchor = useTourAnchor(tourId);
+  const [anim] = useState(() => new Animated.Value(0));
+  const [ring] = useState(() => new Animated.Value(1));
   useEffect(() => {
     if (visible) {
       Animated.sequence([
@@ -3421,6 +3485,7 @@ function PopFab({
   }, [anim, delay, visible]);
   return (
     <Animated.View
+      ref={tourAnchor}
       pointerEvents={visible ? 'auto' : 'none'}
       style={[
         styles.recitationFab,
@@ -3733,6 +3798,9 @@ function findAyahPage(
 }
 
 const styles = StyleSheet.create({
+  pageStage: {
+    flex: 1,
+  },
   safeArea: {
     flex: 1,
   },

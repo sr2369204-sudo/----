@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
@@ -148,6 +149,7 @@ export default function TajweedEncyclopediaScreen() {
       </View>
 
       <View
+        ref={searchAnchor}
         style={[
           styles.searchBar,
           { backgroundColor: colors.surface, borderColor: colors.border },
@@ -215,8 +217,13 @@ export default function TajweedEncyclopediaScreen() {
     </View>
   );
 
+  const searchAnchor = useTourAnchor('tajweed-search');
+  const gridAnchor = useTourAnchor('tajweed-chapters');
+  useChapterAutoStart('tajweed');
+
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+      <View ref={gridAnchor} style={styles.gridWrap}>
       <FlatList
         data={filteredImages}
         numColumns={2}
@@ -273,6 +280,7 @@ export default function TajweedEncyclopediaScreen() {
           </View>
         }
       />
+      </View>
 
       <Modal
         visible={selectedImage !== null}
@@ -359,6 +367,9 @@ export default function TajweedEncyclopediaScreen() {
 }
 
 const styles = StyleSheet.create({
+  gridWrap: {
+    flex: 1,
+  },
   safeArea: {
     flex: 1,
   },
