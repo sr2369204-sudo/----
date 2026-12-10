@@ -59,6 +59,13 @@ const MOVE = { duration: 180 };
 const SCROLL_SETTLE = 120; // ms before measuring; measureStable then follows the scroll to rest
 /** How long a scroll we started may still be moving, so a rect read now is not trusted. */
 const SCROLL_FLIGHT = 600;
+/**
+ * How long a step may go without a spotlight before it shows its card anyway.
+ * A step whose target never answers is a dim screen with no card and no way
+ * forward, so this is the last line of defence: after this the card is there,
+ * centred, whatever the measurement is doing.
+ */
+const FIRST_REVEAL_MS = 900;
 
 /**
  * The tour's state, readable without subscribing a component to it.
@@ -195,6 +202,7 @@ export function TourProvider({
 
     const reveal = (rect: TargetRect | null) => {
       if (cancelled) return;
+      revealed = true;
       // A rect outside the window cannot be pointed at. The hole falls off the
       // screen and the card is drawn outside it, which on device is a dim screen
       // with nothing on it and no way forward. Such a step gets the centred card.
@@ -219,6 +227,13 @@ export function TourProvider({
     };
 
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let revealed = false;
+    // Nothing on screen yet? Then the card goes up on its own. This covers a
+    // measurement that hangs, a target that only mounts much later, and any
+    // path that never reaches reveal() at all.
+    const watchdog = setTimeout(() => {
+      if (!revealed) reveal(null);
+    }, FIRST_REVEAL_MS);
 
     const scroller = entry?.scrollRef?.current;
     const canScroll = !!scroller && (!!entry?.ref.current || entry?.index != null);
@@ -259,6 +274,7 @@ export function TourProvider({
 
     return () => {
       cancelled = true;
+      clearTimeout(watchdog);
       if (timer) clearTimeout(timer);
     };
     // shared values are stable; re-run when the active step or screen changes.

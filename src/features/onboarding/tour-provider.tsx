@@ -111,9 +111,13 @@ function TourScreenGuard() {
       journey.interrupt(chapter, Math.max(0, stepIndex));
       stopTour();
     };
-    return subscribeTourStatus(check);
+    // Also check now, not only when the tour next moves: a chapter left running
+    // on the screen he just walked away from stays active otherwise, and an
+    // active tour is what stops the next screen from arming its own chapter.
+    const unsubscribe = subscribeTourStatus(check);
+    check();
+    return unsubscribe;
   }, [pathname]);
-
   return null;
 }
 
@@ -179,26 +183,34 @@ export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
       return;
     }
     const journey = useJourney.getState();
-    if (journey.pending !== chapter) {
-      return;
-    }
     const resuming = journey.current === chapter;
-    // A hand-over from the previous chapter goes stale; an interrupted chapter
-    // does not, because he may come back to its screen much later.
-    if (
-      !resuming &&
-      journey.pendingAt !== null &&
-      Date.now() - journey.pendingAt > PENDING_MAX_AGE_MS
-    ) {
-      useJourney.setState({ pending: null, pendingAt: null });
-      return;
+    if (journey.pending !== chapter) {
+      // The hand-over that was supposed to bring him to this screen never
+      // arrived, but the journey still says he is inside this chapter and has
+      // not finished it. Arm it from where he is rather than leave him on a
+      // screen with no tour at all: that is exactly what a lost hand-over looks
+      // like from the outside.
+      if (!resuming || journey.seen.includes(chapter)) {
+        return;
+      }
+    } else {
+      // A hand-over from the previous chapter goes stale; an interrupted chapter
+      // does not, because he may come back to its screen much later.
+      if (
+        !resuming &&
+        journey.pendingAt !== null &&
+        Date.now() - journey.pendingAt > PENDING_MAX_AGE_MS
+      ) {
+        useJourney.setState({ pending: null, pendingAt: null });
+        return;
+      }
+      // Take the hand-over by name. A screen that is mounted but not on top
+      // cannot take it any more, and a second mount cannot take it twice.
+      if (!journey.consume(chapter)) {
+        return;
+      }
     }
     const fromIndex = resuming ? journey.currentStep : 0;
-    // Take the hand-over by name. A screen that is mounted but not on top cannot
-    // take it any more, and a second mount cannot take it twice.
-    if (!journey.consume(chapter)) {
-      return;
-    }
     startTour(TOUR_ID[chapter], { fromIndex });
   }, [chapter, ready]);
 
