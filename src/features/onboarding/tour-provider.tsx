@@ -191,11 +191,14 @@ export type TourAttempt = {
   at: number;
   ready: boolean;
   active: boolean;
+  /** Which tour was running when this screen asked, or null for none. */
+  activeTourId: string | null;
   pending: string | null;
   current: string | null;
   seen: string[];
   outcome:
     | 'started'
+    | 'stopped-other'
     | 'not-ready'
     | 'tour-active'
     | 'no-handover'
@@ -206,10 +209,18 @@ export type TourAttempt = {
 let lastAttempt: TourAttempt | null = null;
 /** The last attempt of every chapter, so a later screen cannot overwrite it. */
 const attemptsByChapter: Partial<Record<ChapterId, TourAttempt>> = {};
+/** The last few attempts of every chapter, in order, so a sequence is visible. */
+const historyByChapter: Partial<Record<ChapterId, TourAttempt[]>> = {};
 
 function recordAttempt(attempt: TourAttempt): void {
   lastAttempt = attempt;
   attemptsByChapter[attempt.chapter] = attempt;
+  const history = historyByChapter[attempt.chapter] ?? [];
+  history.push(attempt);
+  if (history.length > 4) {
+    history.shift();
+  }
+  historyByChapter[attempt.chapter] = history;
 }
 
 /** Everything needed to tell why a chapter did or did not start. */
@@ -218,6 +229,7 @@ export function getTourSnapshot(): {
   journey: { pending: string | null; current: string | null; navigate: boolean; seen: string[] };
   lastAttempt: TourAttempt | null;
   attempts: TourAttempt[];
+  history: TourAttempt[];
 } {
   const journey = useJourney.getState();
   return {
@@ -230,6 +242,7 @@ export function getTourSnapshot(): {
     },
     lastAttempt,
     attempts: Object.values(attemptsByChapter),
+    history: Object.values(historyByChapter).flat(),
   };
 }
 
@@ -246,6 +259,7 @@ export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
         at: Date.now(),
         ready,
         active,
+        activeTourId: getTourStatus().activeTourId,
         pending: journey.pending,
         current: journey.current,
         seen: journey.seen,
@@ -256,8 +270,20 @@ export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
       log('not-ready');
       return;
     }
-    if (getTourStatus().isActive) {
-      log('tour-active');
+    const status = getTourStatus();
+    if (status.isActive) {
+      // A tour is already running. If it is this chapter's own, it is exactly
+      // what this screen wants and must not be restarted. If it belongs to
+      // another chapter, it is holding the screen the journey just handed over
+      // to: the chapter he has moved on from never gave the screen back, so stop
+      // it here and let the hand-over be taken. `stopTour` changes the tour
+      // status, which re-runs this attempt.
+      if (chapterOfTour(status.activeTourId) === chapter) {
+        log('tour-active');
+        return;
+      }
+      stopTour();
+      log('stopped-other', true);
       return;
     }
     const resuming = journey.current === chapter;
