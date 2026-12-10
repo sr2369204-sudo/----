@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes src/features/reader/data/shuba-word-timings.ts.
 
-Only the words the reader can actually offer are kept: the 466 words the
+Only the words the reader can actually offer are kept: the words the
 `assets/shuba/hafs-shuba-diff.json` dataset marks as written differently in the
 Shuba mushaf. The full QUA file (80,659 words) is never copied into the app, as
 the QUA Dataset License 1.0 does not allow the timing data to be republished or
@@ -170,7 +170,7 @@ HEADER = '''/**
  * `surah:ayah:word position -> [start ms, end ms]` in the file
  * `https://media.way2quran.com/saber-abdel-hakam/shubah-an-asim/NNN.mp3` — the
  * whole-surah recording of رواية شعبة عن عاصم by صابر عبد الحكم. Only the words
- * the reader offers are here: the 466 words `hafs-shuba-diff.json` marks, never
+ * the reader offers are here: the words `hafs-shuba-diff.json` marks, never
  * the whole timing set. Source: Qur'anic Universal Audio (QUD) v5.1.0 word
  * timings for this exact recording, QUD Technologies, https://qud.dev, used
  * under the QUA Dataset License 1.0: §6(a) allows an application to use the
