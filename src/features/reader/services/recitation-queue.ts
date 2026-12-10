@@ -317,7 +317,7 @@ async function verseKeysForScope(
   return verseKeyLists.flat();
 }
 
-/** One track per ayah the Haram recordings carry, each with its own window. */
+/** One track per ayah the Haram recordings carry, each its own clip. */
 async function buildHaramQueue(
   scope: RecitationScope,
   label: string,
@@ -328,8 +328,6 @@ async function buildHaramQueue(
     surahNumber,
     ayahNumber: slice.ayahNumber,
     url: slice.url,
-    startMs: slice.startMs,
-    endMs: slice.endMs,
   });
 
   if (scope.type === 'surah') {
