@@ -111,6 +111,9 @@ export function DeveloperCard() {
                 {tour
                   ? `الحالة: ${tour.status.isActive ? 'شغّالة' : 'واقفة'} · الفصل ${tour.status.activeTourId ?? '—'} · الخطوة ${tour.status.stepIndex}\nالرحلة: منتظر ${tour.journey.pending ?? '—'} · حالي ${tour.journey.current ?? '—'} · منتهي [${tour.journey.seen.join(',')}]\nآخر محاولة: ${tour.lastAttempt ? `${tour.lastAttempt.chapter} → ${tour.lastAttempt.outcome} (ready=${tour.lastAttempt.ready}, active=${tour.lastAttempt.active}, pending=${tour.lastAttempt.pending ?? '—'}, current=${tour.lastAttempt.current ?? '—'})` : '—'}`
                   : '—'}
+                {tour && tour.attempts.length > 0
+                  ? `\nالمحاولات: ${tour.attempts.map((a) => `${a.chapter}:${a.outcome}`).join(' · ')}`
+                  : ''}
                 {'\n'}اضغط لتحديث القراءة.
               </Text>
             </View>

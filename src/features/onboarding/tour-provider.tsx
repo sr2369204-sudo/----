@@ -1,4 +1,4 @@
-import { usePathname, useRouter, useFocusEffect } from 'expo-router';
+import { useNavigation, usePathname, useRouter } from 'expo-router';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import {
   TourProvider,
@@ -204,9 +204,12 @@ export type TourAttempt = {
 };
 
 let lastAttempt: TourAttempt | null = null;
+/** The last attempt of every chapter, so a later screen cannot overwrite it. */
+const attemptsByChapter: Partial<Record<ChapterId, TourAttempt>> = {};
 
 function recordAttempt(attempt: TourAttempt): void {
   lastAttempt = attempt;
+  attemptsByChapter[attempt.chapter] = attempt;
 }
 
 /** Everything needed to tell why a chapter did or did not start. */
@@ -214,6 +217,7 @@ export function getTourSnapshot(): {
   status: ReturnType<typeof getTourStatus>;
   journey: { pending: string | null; current: string | null; navigate: boolean; seen: string[] };
   lastAttempt: TourAttempt | null;
+  attempts: TourAttempt[];
 } {
   const journey = useJourney.getState();
   return {
@@ -225,10 +229,12 @@ export function getTourSnapshot(): {
       seen: journey.seen,
     },
     lastAttempt,
+    attempts: Object.values(attemptsByChapter),
   };
 }
 
 export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
+  const navigation = useNavigation();
   const attempt = useCallback(() => {
     const journey = useJourney.getState();
     const log = (
@@ -289,24 +295,49 @@ export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
     startTour(TOUR_ID[chapter], { fromIndex });
   }, [chapter, ready]);
 
-  // Arm on focus, not only on mount. The screen the journey opens is the focused
-  // one; a copy of the same screen left in the stack behind is not, so it can
-  // neither take the hand-over nor run a chapter nobody can see.
+  // Arm on mount, on focus, and on every journey or tour change, but only from
+  // the screen he is actually looking at.
   //
-  // The targets register on mount. The spotlight waits for a rect that holds
-  // still, so this only needs to clear the screen's own entrance animation.
-  useFocusEffect(
-    useCallback(() => {
-      const timer = setTimeout(attempt, 320);
-      const unsubscribeTour = subscribeTourStatus(attempt);
-      const unsubscribeJourney = useJourney.subscribe(attempt);
-      return () => {
-        clearTimeout(timer);
-        unsubscribeTour();
-        unsubscribeJourney();
-      };
-    }, [attempt])
-  );
+  // This used to be expo-router's useFocusEffect, which does nothing at all until
+  // a navigation container has resolved and otherwise waits for a focus event.
+  // The reader is the one screen the journey opens by itself, and on his phone it
+  // mounted, showed the page, and never ran its arming hook once: the journey sat
+  // with the hand-over still pending and the reader asking nothing. Reading the
+  // screen's own navigation object has no such gate, and the focus check is kept
+  // here so a copy of the screen left behind in the stack still cannot take a
+  // hand-over meant for the screen on top.
+  useEffect(() => {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const focused = () => navigation.isFocused();
+    const clearTimers = () => {
+      timers.splice(0).forEach(clearTimeout);
+    };
+    const arm = () => {
+      if (focused()) attempt();
+    };
+    // A focus event is not guaranteed for a screen the journey opens itself, so
+    // the hook also tries again shortly after mount. Each try checks focus when
+    // it fires, so a copy left behind in the stack still cannot take the
+    // hand-over. The first try clears the screen's own entrance animation.
+    const schedule = () => {
+      clearTimers();
+      [320, 1200, 2500].forEach((ms) => {
+        timers.push(setTimeout(arm, ms));
+      });
+    };
+    schedule();
+    const unsubscribeFocus = navigation.addListener('focus', schedule);
+    const unsubscribeBlur = navigation.addListener('blur', clearTimers);
+    const unsubscribeTour = subscribeTourStatus(arm);
+    const unsubscribeJourney = useJourney.subscribe(arm);
+    return () => {
+      clearTimers();
+      unsubscribeFocus();
+      unsubscribeBlur();
+      unsubscribeTour();
+      unsubscribeJourney();
+    };
+  }, [attempt, navigation]);
 }
 
 /**
