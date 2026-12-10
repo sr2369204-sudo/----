@@ -177,12 +177,83 @@ function JourneyNavigator() {
 /** A hand-over older than this is not acted on: he has moved on. */
 const PENDING_MAX_AGE_MS = 30 * 60 * 1000;
 
+/**
+ * The last time a screen tried to arm its chapter, and what it decided.
+ *
+ * This exists because a chapter that does not start looks exactly the same on a
+ * phone whether the hand-over never arrived, the screen never ran its arming
+ * hook, or the tour was already running somewhere. The developer card in
+ * Settings shows it, so a report can say which of those it was instead of a
+ * guess. It is a read-only record: nothing here changes behaviour.
+ */
+export type TourAttempt = {
+  chapter: ChapterId;
+  at: number;
+  ready: boolean;
+  active: boolean;
+  pending: string | null;
+  current: string | null;
+  seen: string[];
+  outcome:
+    | 'started'
+    | 'not-ready'
+    | 'tour-active'
+    | 'no-handover'
+    | 'stale'
+    | 'consume-failed';
+};
+
+let lastAttempt: TourAttempt | null = null;
+
+function recordAttempt(attempt: TourAttempt): void {
+  lastAttempt = attempt;
+}
+
+/** Everything needed to tell why a chapter did or did not start. */
+export function getTourSnapshot(): {
+  status: ReturnType<typeof getTourStatus>;
+  journey: { pending: string | null; current: string | null; navigate: boolean; seen: string[] };
+  lastAttempt: TourAttempt | null;
+} {
+  const journey = useJourney.getState();
+  return {
+    status: getTourStatus(),
+    journey: {
+      pending: journey.pending,
+      current: journey.current,
+      navigate: journey.navigate,
+      seen: journey.seen,
+    },
+    lastAttempt,
+  };
+}
+
 export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
   const attempt = useCallback(() => {
-    if (!ready || getTourStatus().isActive) {
+    const journey = useJourney.getState();
+    const log = (
+      outcome: TourAttempt['outcome'],
+      active = getTourStatus().isActive
+    ) => {
+      recordAttempt({
+        chapter,
+        at: Date.now(),
+        ready,
+        active,
+        pending: journey.pending,
+        current: journey.current,
+        seen: journey.seen,
+        outcome,
+      });
+    };
+    if (!ready) {
+      log('not-ready');
       return;
     }
-    const journey = useJourney.getState();
+    if (getTourStatus().isActive) {
+      log('tour-active');
+      return;
+    }
     const resuming = journey.current === chapter;
     if (journey.pending !== chapter) {
       // The hand-over that was supposed to bring him to this screen never
@@ -191,6 +262,7 @@ export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
       // screen with no tour at all: that is exactly what a lost hand-over looks
       // like from the outside.
       if (!resuming || journey.seen.includes(chapter)) {
+        log('no-handover');
         return;
       }
     } else {
@@ -202,15 +274,18 @@ export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
         Date.now() - journey.pendingAt > PENDING_MAX_AGE_MS
       ) {
         useJourney.setState({ pending: null, pendingAt: null });
+        log('stale');
         return;
       }
       // Take the hand-over by name. A screen that is mounted but not on top
       // cannot take it any more, and a second mount cannot take it twice.
       if (!journey.consume(chapter)) {
+        log('consume-failed');
         return;
       }
     }
     const fromIndex = resuming ? journey.currentStep : 0;
+    log('started');
     startTour(TOUR_ID[chapter], { fromIndex });
   }, [chapter, ready]);
 

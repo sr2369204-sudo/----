@@ -8,6 +8,7 @@ import {
   useTasmi3DevStore,
 } from '@/features/quranlab/state/tasmi3-dev-store';
 import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
+import { getTourSnapshot } from '@/features/onboarding';
 import { useTheme } from '@/hooks/use-theme';
 
 /**
@@ -30,6 +31,9 @@ export function DeveloperCard() {
   const [unlocked, setUnlocked] = useState(false);
   const [code, setCode] = useState('');
   const [wrong, setWrong] = useState(false);
+  // Why the intro tour did or did not start on the last screen that tried. Read
+  // on demand, so it shows what happened after a test run rather than at mount.
+  const [tour, setTour] = useState<ReturnType<typeof getTourSnapshot> | null>(null);
 
   useEffect(() => {
     void hydrate(database);
@@ -44,6 +48,7 @@ export function DeveloperCard() {
       setUnlocked(true);
       setWrong(false);
       setCode('');
+      setTour(getTourSnapshot());
       return;
     }
     setWrong(true);
@@ -95,6 +100,21 @@ export function DeveloperCard() {
         </>
       ) : (
         <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="تحديث حالة الجولة"
+            onPress={() => setTour(getTourSnapshot())}
+            style={({ pressed }) => [styles.switchRow, pressed && styles.pressed]}>
+            <View style={styles.switchText}>
+              <Text style={[styles.switchLabel, { color: colors.text }]}>حالة الجولة</Text>
+              <Text style={[styles.hint, { color: colors.textSecondary }]}>
+                {tour
+                  ? `الحالة: ${tour.status.isActive ? 'شغّالة' : 'واقفة'} · الفصل ${tour.status.activeTourId ?? '—'} · الخطوة ${tour.status.stepIndex}\nالرحلة: منتظر ${tour.journey.pending ?? '—'} · حالي ${tour.journey.current ?? '—'} · منتهي [${tour.journey.seen.join(',')}]\nآخر محاولة: ${tour.lastAttempt ? `${tour.lastAttempt.chapter} → ${tour.lastAttempt.outcome} (ready=${tour.lastAttempt.ready}, active=${tour.lastAttempt.active}, pending=${tour.lastAttempt.pending ?? '—'}, current=${tour.lastAttempt.current ?? '—'})` : '—'}`
+                  : '—'}
+                {'\n'}اضغط لتحديث القراءة.
+              </Text>
+            </View>
+          </Pressable>
           <Pressable
             accessibilityRole="switch"
             accessibilityLabel="تشخيص التسميع"
