@@ -8,17 +8,34 @@
  * takes over from there. Nothing here decides what a selection is; it only asks
  * for one.
  */
-type Listener = () => void;
 
-const listeners = new Set<Listener>();
+type Command = 'word-press' | 'shuba-word-press' | 'shuba-play';
 
-export function onPageWordPressRequest(listener: Listener): () => void {
-  listeners.add(listener);
+const commands = new Set<(command: Command) => void>();
+
+/** One channel for every page command the tour needs, so the page keeps one listener. */
+export function onPageCommand(listener: (command: Command) => void): () => void {
+  commands.add(listener);
   return () => {
-    listeners.delete(listener);
+    commands.delete(listener);
   };
 }
 
+function send(command: Command): void {
+  commands.forEach((listener) => listener(command));
+}
+
+/** Ask the page to open the word menu on its first word. */
 export function requestPageWordPress(): void {
-  listeners.forEach((listener) => listener());
+  send('word-press');
+}
+
+/** Ask the page to open the شعبة difference card on a word that carries one. */
+export function requestShubaWordPress(): void {
+  send('shuba-word-press');
+}
+
+/** Ask the page to play the شعبة reading in the open difference card. */
+export function requestShubaPlay(): void {
+  send('shuba-play');
 }

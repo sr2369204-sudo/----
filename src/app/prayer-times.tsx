@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Modal,
   Pressable,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   Text,
   View,
@@ -234,15 +235,16 @@ export default function PrayerTimesScreen() {
 
   // The three things the prayer chapter points at: the countdown, the adhan
   // bell, and the city. All of them are on the first screen of the tab.
-  const heroAnchor = useTourAnchor('prayer-hero');
-  const bellAnchor = useTourAnchor('prayer-bell');
-  const cityAnchor = useTourAnchor('prayer-city');
+  const tourScrollRef = useRef<ScrollViewInstance>(null);
+  const heroAnchor = useTourAnchor('prayer-hero', { scrollRef: tourScrollRef });
+  const bellAnchor = useTourAnchor('prayer-bell', { scrollRef: tourScrollRef });
+  const cityAnchor = useTourAnchor('prayer-city', { scrollRef: tourScrollRef });
   useChapterAutoStart('prayer');
 
   return (
     <GlassBackground palette={glass}>
     <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView ref={tourScrollRef} contentContainerStyle={styles.content}>
         <View style={styles.topRow}>
           <Pressable
             accessibilityRole="button"

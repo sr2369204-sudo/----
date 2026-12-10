@@ -12,4 +12,9 @@ export {
   type ChapterId,
 } from './journey';
 export { TOUR_ID } from './tour-chapters';
-export { requestPageWordPress } from './tour-page-press';
+export {
+  onPageCommand,
+  requestPageWordPress,
+  requestShubaPlay,
+  requestShubaWordPress,
+} from './tour-page-press';

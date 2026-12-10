@@ -20,7 +20,7 @@ const CURRENT_KEY = 'onboarding.tour.current';
  * forgotten once, on the first launch after the update.
  */
 const VERSION_KEY = 'onboarding.tour.version';
-const TOUR_VERSION = '2';
+const TOUR_VERSION = '3';
 
 let database: SQLiteDatabase | null = null;
 let cache: string[] | null = null;

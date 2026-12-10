@@ -7,6 +7,8 @@ import { toDateKey } from '@/features/memorization/services/review-schedule';
 import { KhatmaPickSheet } from '@/features/khatma/components/khatma-pick-sheet';
 import {
   requestPageWordPress,
+  requestShubaPlay,
+  requestShubaWordPress,
   useChapterAutoStart,
   useTourAnchor,
   useTourStepId,
@@ -2648,40 +2650,9 @@ export default function ReaderScreen() {
   const selectZoneAnchor = useTourAnchor('reader-select-zone');
   const tajweedAnchor = useTourAnchor('reader-tajweed');
   const shubaAnchor = useTourAnchor('reader-shuba');
-  const tourStepId = useTourStepId();
-  useEffect(() => {
-    if (
-      tourStepId === 'reader-mic' ||
-      tourStepId === 'reader-play' ||
-      tourStepId === 'reader-nav' ||
-      tourStepId === 'reader-tajweed' ||
-      tourStepId === 'reader-shuba' ||
-      (tourStepId !== null && tourStepId.startsWith('sel-'))
-    ) {
-      showNavbar();
-    }
-  }, [showNavbar, tourStepId]);
-
-  // The word menu is the one thing the tour cannot open from the host: the page
-  // owns the hit testing, so the tour asks it for the press and the ordinary
-  // selection path opens the real menu around the real word. The steps that
-  // talk about the menu keep it open; any other step closes it again.
-  const tourWantsSelection =
-    tourStepId === 'reader-select-zone' || (tourStepId?.startsWith('sel-') ?? false);
-  const tourSelectionAsked = useRef<string | null>(null);
-  useEffect(() => {
-    if (!tourWantsSelection) {
-      if (tourSelectionAsked.current !== null) {
-        tourSelectionAsked.current = null;
-        useReaderSelectionStore.getState().clearSelection();
-      }
-      return;
-    }
-    if (tourStepId === 'reader-select-zone' && tourSelectionAsked.current !== tourStepId) {
-      tourSelectionAsked.current = tourStepId;
-      requestPageWordPress();
-    }
-  }, [tourStepId, tourWantsSelection]);
+  // Everything the tour needs from this screen lives in ReaderTourBridge below:
+  // it subscribes to the tour and reacts, without re-rendering the page view on
+  // every step.
   useChapterAutoStart('reader', !pageLoading && !noInitialPage);
   const directory = directoryQuery.data;
   const visibleAudioError =
@@ -3134,6 +3105,13 @@ export default function ReaderScreen() {
         onDirectoryRetry={() => void directoryQuery.refetch()}
       />
 
+      <ReaderTourBridge
+        showNavbar={showNavbar}
+        showShubaDiff={showShubaDiff}
+        toggleShubaDiff={toggleShubaDiff}
+        showTajweed={showTajweed}
+        toggleTajweed={toggleTajweed}
+      />
       <TajweedGuideDialog
         visible={tajweedGuideOpen}
         page={page}
@@ -4195,4 +4173,124 @@ const GOTO_SHEETS = {
 
 function toArabicDigits(value: number | string): string {
   return String(value).replace(/[0-9]/g, (digit) => '٠١٢٣٤٥٦٧٨٩'[Number(digit)]);
+}
+
+/**
+ * The reader's side of the tour, in a component of its own.
+ *
+ * The steps that talk about the word menu need the menu open on the real word,
+ * and the tajweed and شعبة steps need their view switched on before the box is
+ * drawn. All of that used to sit in the screen body, where subscribing to the
+ * tour re-rendered the whole page view on every step and made the box crawl
+ * across the screen. It renders nothing and only acts.
+ */
+function ReaderTourBridge({
+  showNavbar,
+  showShubaDiff,
+  toggleShubaDiff,
+  showTajweed,
+  toggleTajweed,
+}: {
+  showNavbar: () => void;
+  showShubaDiff: boolean;
+  toggleShubaDiff: () => void;
+  showTajweed: boolean;
+  toggleTajweed: () => void;
+}) {
+  const tourStepId = useTourStepId();
+  const wantsMenu =
+    tourStepId === 'reader-select-zone' || (tourStepId?.startsWith('sel-') ?? false);
+  const wantsShuba = tourStepId?.startsWith('shuba-') ?? false;
+
+  // The controls the tour points at live in the chrome, so raise it for them.
+  useEffect(() => {
+    if (!tourStepId) {
+      return;
+    }
+    if (
+      tourStepId === 'reader-mic' ||
+      tourStepId === 'reader-play' ||
+      tourStepId === 'reader-nav' ||
+      tourStepId === 'reader-tajweed' ||
+      tourStepId === 'reader-shuba' ||
+      wantsMenu ||
+      wantsShuba
+    ) {
+      showNavbar();
+    }
+  }, [showNavbar, tourStepId, wantsMenu, wantsShuba]);
+
+  // Tajweed: the colours have to be on the page before the step points at them.
+  useEffect(() => {
+    if (tourStepId === 'reader-tajweed' && !showTajweed) {
+      toggleTajweed();
+    }
+  }, [showTajweed, toggleTajweed, tourStepId]);
+
+  // شعبة: the marks have to be on the page before the step points at them.
+  useEffect(() => {
+    if (wantsShuba && !showShubaDiff) {
+      toggleShubaDiff();
+    }
+  }, [showShubaDiff, toggleShubaDiff, wantsShuba]);
+
+  // The word menu is the one thing the tour cannot open from the host: the page
+  // owns the hit testing, so the tour asks it for the press and the ordinary
+  // selection path opens the real menu around the real word. It keeps asking
+  // until the menu is really there - a single ask that lands while the page is
+  // still laying out leaves the step pointing at nothing - and closes it again
+  // on the first step that is not about the menu.
+  useEffect(() => {
+    if (!wantsMenu) {
+      useReaderSelectionStore.getState().clearSelection();
+      return;
+    }
+    let cancelled = false;
+    let asked = 0;
+    const ask = () => {
+      if (cancelled || asked >= 24) {
+        return;
+      }
+      if (!useReaderSelectionStore.getState().selection) {
+        asked += 1;
+        requestPageWordPress();
+      }
+      setTimeout(ask, 500);
+    };
+    ask();
+    return () => {
+      cancelled = true;
+    };
+  }, [wantsMenu]);
+
+  // The شعبة difference card: open it on a word that really carries a
+  // difference, then play its شعبة reading so he hears the difference instead
+  // of reading about it.
+  useEffect(() => {
+    if (tourStepId !== 'shuba-word') {
+      return;
+    }
+    let cancelled = false;
+    let asked = 0;
+    const ask = () => {
+      if (cancelled || asked >= 12) {
+        return;
+      }
+      asked += 1;
+      requestShubaWordPress();
+      setTimeout(ask, 350);
+    };
+    ask();
+    const play = setTimeout(() => {
+      if (!cancelled) {
+        requestShubaPlay();
+      }
+    }, 1400);
+    return () => {
+      cancelled = true;
+      clearTimeout(play);
+    };
+  }, [tourStepId]);
+
+  return null;
 }

@@ -41,6 +41,25 @@ export interface TourContextValue {
 
 export const TourContext = createContext<TourContextValue | null>(null);
 
+/**
+ * The target registry, on its own context.
+ *
+ * Every screen that marks a view for the tour calls `useTourTarget`, which needs
+ * the registry and nothing else. Putting the registry in the main context meant
+ * every one of those screens re-rendered on every step change and on every
+ * spotlight move, which is what made the box feel like it was dragging itself
+ * across the screen on a phone.
+ */
+export const TourRegistryContext = createContext<TargetRegistry | null>(null);
+
+export function useTourRegistry(): TargetRegistry {
+  const registry = useContext(TourRegistryContext);
+  if (!registry) {
+    throw new Error('Guideway: hooks and components must be used inside <TourProvider>.');
+  }
+  return registry;
+}
+
 export function useTourContext(): TourContextValue {
   const ctx = useContext(TourContext);
   if (!ctx) {

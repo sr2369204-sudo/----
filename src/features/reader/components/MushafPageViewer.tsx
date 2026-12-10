@@ -26,7 +26,7 @@ import {
 } from '@/features/reader/services/mushaf-page-markup';
 
 import { onPageRelayoutRequest, type RefitOrigin } from '@/features/reader/components/rotationTurn';
-import { onPageWordPressRequest } from '@/features/onboarding/tour-page-press';
+import { onPageCommand } from '@/features/onboarding/tour-page-press';
 import { friendlyError } from '@/features/errors/friendly-error';
 export type PageTurnDirection = 'next' | 'previous';
 
@@ -683,14 +683,20 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   // page to report the first word as if it had been held down, and the normal
   // selection path does the rest.
   useEffect(() => {
-    return onPageWordPressRequest(() => {
+    return onPageCommand((command) => {
+      const call =
+        command === 'shuba-word-press'
+          ? 'window.tourPressShubaWord?.();'
+          : command === 'shuba-play'
+            ? 'window.tourPlayShubaDiff?.();'
+            : 'window.tourPressWord?.();';
       if (Platform.OS === 'web') {
         iframeRef.current?.contentWindow?.postMessage(
-          { source: 'mushaf-page-parent', tourPressWord: true },
+          { source: 'mushaf-page-parent', tourCommand: command },
           '*',
         );
       } else {
-        webViewRef.current?.injectJavaScript('window.tourPressWord?.(); true;');
+        webViewRef.current?.injectJavaScript(`${call} true;`);
       }
     });
   }, []);
@@ -2773,6 +2779,36 @@ window.tourPressWord = function () {
   }
 };
 
+/**
+ * The tour's way into the شعبة difference card: open it on the first word the
+ * two readings write differently. Safe to call more than once - the card is
+ * only rebuilt when it is not already showing that word, so a retry cannot
+ * close what it just opened.
+ */
+window.tourPressShubaWord = function () {
+  const word = document.querySelector(".word[data-hafs]");
+  if (!word) return false;
+  const key = word.dataset.surah + ":" + word.dataset.ayah + ":" + word.dataset.pos;
+  const pop = document.getElementById("shuba-diff-pop");
+  if (pop && !pop.hidden && pop.dataset.key === key) return true;
+  showShubaDiffPop(word);
+  return true;
+};
+
+/**
+ * Plays the شعبة reading of the word the card is showing, through the card's own
+ * listen button, so the tour demonstrates the difference instead of describing
+ * it. Reports whether the button was there to press.
+ */
+window.tourPlayShubaDiff = function () {
+  const button = document.querySelector(
+    '#shuba-diff-pop .card-word-listen[data-reading="shuba"]',
+  );
+  if (!button) return false;
+  button.click();
+  return true;
+};
+
 function emitSelection(button, gesture) {
   const rect = button.getBoundingClientRect();
   postPageMessage({
@@ -2825,8 +2861,14 @@ window.addEventListener("message", (event) => {
     if (event.data.relayout) {
       window.relayoutMushafPage?.(event.data.scrollMode);
     }
-    if (event.data.tourPressWord) {
+    if (event.data.tourCommand === "word-press") {
       window.tourPressWord?.();
+    }
+    if (event.data.tourCommand === "shuba-word-press") {
+      window.tourPressShubaWord?.();
+    }
+    if (event.data.tourCommand === "shuba-play") {
+      window.tourPlayShubaDiff?.();
     }
   }
 });

@@ -1,5 +1,5 @@
 import type { ReactNode, ComponentType, RefObject } from 'react';
-import type { View, ScrollView, FlatList } from 'react-native';
+import type { View, ScrollViewInstance, FlatList } from 'react-native';
 
 /** A measured target rect, in window coordinates (what the cutout draws around). */
 export interface TargetRect {
@@ -86,7 +86,7 @@ export interface TourDefinition {
 
 /** Options for marking a target. scrollRef/index land in Week 4-5. */
 export interface UseTourTargetOptions {
-  scrollRef?: RefObject<ScrollView | FlatList<unknown> | null>;
+  scrollRef?: RefObject<ScrollViewInstance | FlatList<unknown> | null>;
   index?: number;
   enabled?: boolean;
 }
@@ -110,7 +110,7 @@ export interface TourController {
 /** Internal: a registered target (its ref + optional scroll container) keyed by step id. */
 export interface TargetEntry {
   ref: RefObject<View | null>;
-  scrollRef?: RefObject<ScrollView | FlatList<unknown> | null>;
+  scrollRef?: RefObject<ScrollViewInstance | FlatList<unknown> | null>;
   index?: number;
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { View } from 'react-native';
-import { useTourContext } from '../context';
+import { useTourRegistry } from '../context';
 import type { UseTourTargetOptions } from '../types';
 
 /**
@@ -17,7 +17,7 @@ export function useTourTarget(
   id: string,
   options: UseTourTargetOptions = {}
 ): React.RefObject<View | null> {
-  const { registry } = useTourContext();
+  const registry = useTourRegistry();
   const ref = useRef<View | null>(null);
   const enabled = options.enabled ?? true;
 

@@ -9,6 +9,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   Text,
   TextInput,
@@ -284,15 +285,16 @@ export default function SettingsScreen() {
     downloadWasRunning.current = running;
   }, [downloadSnapshot, refreshRecitationStatuses]);
 
-  const appearanceAnchor = useTourAnchor('settings-appearance');
-  const offlineAnchor = useTourAnchor('settings-offline');
-  const downloadsAnchor = useTourAnchor('settings-downloads');
-  const backupAnchor = useTourAnchor('settings-backup');
+  const tourScrollRef = useRef<ScrollViewInstance>(null);
+  const appearanceAnchor = useTourAnchor('settings-appearance', { scrollRef: tourScrollRef });
+  const offlineAnchor = useTourAnchor('settings-offline', { scrollRef: tourScrollRef });
+  const downloadsAnchor = useTourAnchor('settings-downloads', { scrollRef: tourScrollRef });
+  const backupAnchor = useTourAnchor('settings-backup', { scrollRef: tourScrollRef });
   useChapterAutoStart('settings');
 
   return (
     <SafeAreaView style={StyleSheet.flatten([styles.safeArea, { backgroundColor: colors.background }])}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView ref={tourScrollRef} contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <Link href="/" replace asChild>
             <Pressable

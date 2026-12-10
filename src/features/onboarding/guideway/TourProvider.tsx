@@ -12,7 +12,7 @@ import {
 } from './engine/machine';
 import { measureStable, padRect, scrollTargetIntoView } from './measure';
 import { radiusForShape } from './overlay/paths';
-import { TourContext, type ResolvedTheme } from './context';
+import { TourContext, TourRegistryContext, type ResolvedTheme } from './context';
 import { resolveTheme, type ThemeOverride } from './theme';
 import { pickAutoStartTour, clearSeen, DEFAULT_SEEN_PREFIX, type TourStorage } from './persistence';
 import { TourHost } from './TourHost';
@@ -54,9 +54,54 @@ export interface TourProviderProps {
   storageKeyPrefix?: string;
 }
 
-const ENTER = { duration: 200 };
-const MOVE = { duration: 260 };
+const ENTER = { duration: 140 };
+const MOVE = { duration: 180 };
 const SCROLL_SETTLE = 120; // ms before measuring; measureStable then follows the scroll to rest
+
+/**
+ * The tour's state, readable without subscribing a component to it.
+ *
+ * `useTour()` re-renders its caller whenever the tour moves. Screens that only
+ * need to *react* to a step (start the next chapter, notice the tour ended) can
+ * read this instead and stay still, which keeps a step change from re-rendering
+ * the whole screen it happens on.
+ */
+export type TourStatus = {
+  isActive: boolean;
+  activeTourId: string | null;
+  stepIndex: number;
+  totalSteps: number;
+};
+
+let statusSnapshot: TourStatus = {
+  isActive: false,
+  activeTourId: null,
+  stepIndex: -1,
+  totalSteps: 0,
+};
+const statusListeners = new Set<() => void>();
+
+/** The live controller, for callers that act without rendering. */
+let controllerRef: TourController | null = null;
+
+export function startTour(tourId: string, options?: { fromIndex?: number }): void {
+  controllerRef?.start(tourId, options);
+}
+
+export function stopTour(): void {
+  controllerRef?.stop();
+}
+
+export function getTourStatus(): TourStatus {
+  return statusSnapshot;
+}
+
+export function subscribeTourStatus(listener: () => void): () => void {
+  statusListeners.add(listener);
+  return () => {
+    statusListeners.delete(listener);
+  };
+}
 
 export function TourProvider({
   children,
@@ -148,17 +193,27 @@ export function TourProvider({
       opacity.value = withTiming(1, ENTER);
     };
 
+    // If the target never resolves (off-screen, not mounted, hidden behind a
+    // condition) the tour still has to show something: a step with no tooltip
+    // reads as a frozen app, and there is no way forward from it.
+    const centred = () => ({
+      x: Math.max(0, Math.round(width / 2) - 1),
+      y: Math.max(0, Math.round(height / 2) - 1),
+      width: 2,
+      height: 2,
+    });
+
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (entry?.scrollRef?.current && (entry.ref.current || entry.index != null)) {
       // Off-screen target (rendered or virtualized): scroll it into view, then measure
       // once the scroll settles.
       scrollTargetIntoView(entry.ref, entry.scrollRef, height, { index: entry.index }).then(() => {
         timer = setTimeout(() => {
-          if (!cancelled) void measureStable(entry.ref).then(reveal);
+          if (!cancelled) void measureStable(entry.ref).then((rect) => reveal(rect ?? centred()));
         }, SCROLL_SETTLE);
       });
     } else {
-      void measureStable(entry?.ref).then(reveal);
+      void measureStable(entry?.ref).then((rect) => reveal(rect ?? centred()));
     }
 
     return () => {
@@ -196,6 +251,15 @@ export function TourProvider({
     [state, storage, storageKeyPrefix]
   );
 
+  useEffect(() => {
+    controllerRef = controller;
+    return () => {
+      if (controllerRef === controller) {
+        controllerRef = null;
+      }
+    };
+  }, [controller]);
+
   const value = useMemo(
     () => ({
       state,
@@ -214,10 +278,26 @@ export function TourProvider({
     [state, controller, currentRect, shared, resolvedTheme, resolvedCutout, tooltipComponent, overlayTapBehavior, allowTargetInteraction, insets, width, height]
   );
 
+  const statusStepIndex = state.stepIndex;
+  const statusActive = state.status === 'active';
+  const statusTourId = state.activeTourId;
+  useEffect(() => {
+    statusSnapshot = {
+      isActive: statusActive,
+      activeTourId: statusTourId,
+      stepIndex: statusStepIndex,
+      totalSteps: activeStepCount(state),
+    };
+    statusListeners.forEach((listener) => listener());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusActive, statusStepIndex, statusTourId]);
+
   return (
     <TourContext.Provider value={value}>
-      {children}
-      <TourHost />
+      <TourRegistryContext.Provider value={registry.current}>
+        {children}
+        <TourHost />
+      </TourRegistryContext.Provider>
     </TourContext.Provider>
   );
 }

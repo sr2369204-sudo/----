@@ -396,7 +396,7 @@ export default function AzkarScreen() {
   // The azkar chapter points at the group list and at حصن المسلم, both of which
   // are on this first screen.
   const setsAnchor = useTourAnchor<ScrollViewInstance>('azkar-sets');
-  const hisnAnchor = useTourAnchor('azkar-hisn');
+  const hisnAnchor = useTourAnchor('azkar-hisn', { scrollRef: setsAnchor });
   useChapterAutoStart('azkar');
 
   if (setId !== null && progress) {
