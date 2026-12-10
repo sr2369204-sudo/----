@@ -3,12 +3,21 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type ScrollViewInstance,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ConfirmSheet } from '@/components/confirm-sheet';
 import { GlassSurface } from '@/components/ui/glass-surface';
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
+import { useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { toArabicNumbers } from '@/features/home/utils/format';
 import {
   ConcentricRings,
@@ -347,10 +356,19 @@ export default function KhatmaScreen() {
     </View>
   );
 
+  // Two steps only, and both exist whether he already has khatmas or is
+  // starting the first one.
+  const topAnchor = useTourAnchor('khatma-top');
+  const listAnchor = useTourAnchor<ScrollViewInstance>('khatma-list');
+  useChapterAutoStart('khatma');
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={styles.topRow}>
+      <ScrollView
+        ref={listAnchor}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled">
+        <View ref={topAnchor} collapsable={false} style={styles.topRow}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="رجوع"

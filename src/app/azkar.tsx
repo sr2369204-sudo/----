@@ -13,10 +13,12 @@ import {
   StyleSheet,
   Text,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
+import { useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import {
   AZKAR_SETS,
   azkarItemText,
@@ -391,13 +393,22 @@ export default function AzkarScreen() {
 
   const close = useCallback(() => setSetId(null), []);
 
+  // The azkar chapter points at the group list and at حصن المسلم, both of which
+  // are on this first screen.
+  const setsAnchor = useTourAnchor<ScrollViewInstance>('azkar-sets');
+  const hisnAnchor = useTourAnchor('azkar-hisn');
+  useChapterAutoStart('azkar');
+
   if (setId !== null && progress) {
     return <StoryViewer setId={setId} progress={progress} update={update} onClose={close} />;
   }
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        ref={setsAnchor}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}>
         <View style={styles.topRow}>
           <Pressable
             accessibilityRole="button"
@@ -422,7 +433,9 @@ export default function AzkarScreen() {
           return (
             <View key={entry.id} style={styles.setWrap}>
               {firstHisn ? (
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>حصن المسلم</Text>
+                <Text ref={hisnAnchor} style={[styles.sectionTitle, { color: colors.text }]}>
+                  حصن المسلم
+                </Text>
               ) : null}
             <Pressable
               accessibilityRole="button"

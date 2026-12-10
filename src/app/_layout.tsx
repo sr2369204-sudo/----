@@ -23,6 +23,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { Colors } from '@/constants/theme';
 import { BrandIntro, IntroAnimationContext } from '@/components/brand-intro';
+import { OnboardingTourProvider } from '@/features/onboarding';
 import { LinearGradient } from '@/components/ui/optional-native-views';
 import { initializeDatabase } from '@/core/database/migrations';
 import { setNativeImmersive } from '@/features/prayer/services/adhan-native';
@@ -318,6 +319,7 @@ function AppLayout() {
 
   return (
     <ThemeProvider value={theme}>
+      <OnboardingTourProvider database={database}>
       <IntroAnimationContext.Provider value={introFinished}>
         <StatusBar hidden />
         <Stack
@@ -355,6 +357,7 @@ function AppLayout() {
           onUpdate={() => void downloadAndReload()}
         />
       </IntroAnimationContext.Provider>
+      </OnboardingTourProvider>
     </ThemeProvider>
   );
 }

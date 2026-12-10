@@ -66,6 +66,7 @@ import { BackupCard } from '@/features/settings/components/backup-card';
 import { OfflineMushafCard } from '@/features/settings/components/offline-mushaf-card';
 import { WordAudioCard } from '@/features/settings/components/word-audio-card';
 import { DeveloperCard } from '@/features/settings/components/developer-card';
+import { openChapter } from '@/features/onboarding';
 import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -448,6 +449,26 @@ export default function SettingsScreen() {
               </Pressable>
             </>
           )}
+        </View>
+
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>الجولة التعريفية</Text>
+          <Text style={[styles.body, { color: colors.textSecondary }]}>
+            جولة قصيرة تشرح مميزات التطبيق واحدة واحدة، وتوقف عند كل حاجة على شاشتها.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="ابدأ الجولة التعريفية"
+            onPress={() => openChapter('home')}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
+            ]}>
+            <Ionicons name="sparkles-outline" size={18} color={colors.onPrimary} />
+            <Text style={[styles.primaryButtonText, { color: colors.onPrimary }]}>
+              ابدأ الجولة
+            </Text>
+          </Pressable>
         </View>
 
         <DeveloperCard />
