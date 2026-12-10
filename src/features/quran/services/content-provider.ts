@@ -4,6 +4,11 @@ import {
   loadBarqiWordTimings,
 } from './barqi-word-timings.ts';
 import { HARAM_RECORDING, loadHaramSurah } from './haram-word-timings.ts';
+import {
+  IBADA_RECORDING,
+  loadIbadaAyahSpans,
+  loadIbadaWordTimings,
+} from './ibada-word-timings.ts';
 import { MAHER_MUJAWWAD_VERSE_TIMINGS_MS } from './maher-mujawwad-verse-timings.ts';
 import { SHUBAH_VERSE_TIMINGS_MS } from './shubah-verse-timings.ts';
 import type {
@@ -63,6 +68,10 @@ export type TimedReciter = {
  * «رمضان ١٤٤٦» by محمد زاهر البارقي: the whole mushaf on archive.org, with the
  * word timings of those files shipped inside the app (see
  * `barqi-word-timings.ts`).
+ *
+ * The murattal of محمد عبادة: the whole mushaf on the app's own bucket, taken
+ * from Way2Quran, with the word timings of those files shipped inside the app
+ * (see `ibada-word-timings.ts`).
  */
 export const TIMED_RECITERS: TimedReciter[] = [
   {
@@ -84,6 +93,16 @@ export const TIMED_RECITERS: TimedReciter[] = [
     bundledTimings: null,
     bundledWordTimings: loadBarqiWordTimings,
     wordDerivedAyahSpans: loadBarqiAyahSpans,
+  },
+  {
+    timingId: IBADA_RECORDING.timingId,
+    name: IBADA_RECORDING.name,
+    style: IBADA_RECORDING.style,
+    folder: IBADA_RECORDING.folder,
+    surahUrls: null,
+    bundledTimings: null,
+    bundledWordTimings: loadIbadaWordTimings,
+    wordDerivedAyahSpans: loadIbadaAyahSpans,
   },
 ];
 

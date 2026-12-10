@@ -530,6 +530,9 @@ export default function SettingsScreen() {
           {'تلاوة «المصحف المجود» للقارئ ماهر المعيقلي وتوقيتات آياتها من موقع mp3quran.net (https://mp3quran.net).'}
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
+          {'تلاوة محمد عبادة من موقع Way2Quran (https://way2quran.com)، وتوقيتات كلماتها مقيسة على نفس التسجيل.'}
+        </Text>
+        <Text style={[styles.version, { color: colors.textSecondary }]}>
           {'تلاوة «رمضان ١٤٤٦» للقارئ محمد زاهر البارقي من موقع archive.org (https://archive.org/details/002-1446)، وتوقيتات كلماتها من Quranic Universal Aligner الصادر عن QUD Technologies (https://qud.dev)، مستخدمة داخل التطبيق بموجب ترخيص QUA Dataset License 1.0، ولا تُعرض للتحميل. Credit: QUD Technologies - Qur\'anic Universal Aligner (https://qud.dev).'}
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
