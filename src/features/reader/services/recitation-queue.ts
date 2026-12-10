@@ -2,13 +2,10 @@ import {
   ContentUnavailableError,
   hasAyahTimings,
   isFullSurahReciter,
-  isHaramReciter,
   quranContentProvider,
   type AyahTimeSpan,
   type RecitationTrack,
 } from '@/features/quran/services/content-provider';
-import { loadHaramSurah } from '@/features/quran/services/haram-word-timings';
-import { HARAM_COVERED_SURAHS } from '@/features/quran/services/haram-word-timings';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
 import {
   getOfflineTrackFile,
@@ -194,13 +191,6 @@ export async function buildRecitationQueue(
 ): Promise<RecitationQueue> {
   const label = describeRecitationScope(scope);
 
-  // The Haram prayers hold an ayah here and there rather than whole surahs, so
-  // every ayah is a window inside its own file and the queue is the ayat of
-  // the range the recordings carry, in order.
-  if (isHaramReciter(reciterId)) {
-    return buildHaramQueue(scope, label, options);
-  }
-
   // A whole-surah recording with ayah timings plays any range inside it by
   // starting the surah file at the range's first ayah and stopping at its
   // last, so every scope except a whole surah goes through that path.
@@ -315,62 +305,6 @@ async function verseKeysForScope(
     }),
   );
   return verseKeyLists.flat();
-}
-
-/** One track per ayah the Haram recordings carry, each with its own window. */
-async function buildHaramQueue(
-  scope: RecitationScope,
-  label: string,
-  options: RecitationQueueOptions,
-): Promise<RecitationQueue> {
-  const slicesOf = async (surahNumber: number) => loadHaramSurah(surahNumber);
-  const trackOf = (surahNumber: number, slice: Awaited<ReturnType<typeof slicesOf>>[number]) => ({
-    surahNumber,
-    ayahNumber: slice.ayahNumber,
-    url: slice.url,
-    startMs: slice.startMs,
-    endMs: slice.endMs,
-  });
-
-  if (scope.type === 'surah') {
-    const slices = await slicesOf(scope.surahNumber);
-    if (slices.length === 0) {
-      const name =
-        BUNDLED_SURAH_DIRECTORY.surahs.find((entry) => entry.surahNumber === scope.surahNumber)
-          ?.nameArabic ?? '';
-      throw new ContentUnavailableError(
-        'invalid-data',
-        `لا يوجد تسجيل من الحرم لسورة ${name}. تسجيلات الحرم تغطي ${HARAM_COVERED_SURAHS.length} سورة فقط، والسور غير المتاحة باهتة في القائمة.`,
-      );
-    }
-    return { scope, label, tracks: slices.map((slice) => trackOf(scope.surahNumber, slice)) };
-  }
-
-  const verseKeys = await verseKeysForScope(scope, options);
-  if (verseKeys.length === 0) {
-    throw new ContentUnavailableError('invalid-data', 'لا توجد آيات في النطاق المحدد.');
-  }
-  const tracks: RecitationTrack[] = [];
-  const chapters = [...new Set(verseKeys.map((key) => Number(key.split(':')[0])))];
-  for (const chapter of chapters) {
-    const wanted = new Set(
-      verseKeys
-        .filter((key) => Number(key.split(':')[0]) === chapter)
-        .map((key) => Number(key.split(':')[1])),
-    );
-    for (const slice of await slicesOf(chapter)) {
-      if (wanted.has(slice.ayahNumber)) {
-        tracks.push(trackOf(chapter, slice));
-      }
-    }
-  }
-  if (tracks.length === 0) {
-    throw new ContentUnavailableError(
-      'invalid-data',
-      `لا يوجد تسجيل من الحرم للآيات المختارة. تسجيلات الحرم تغطي ${HARAM_COVERED_SURAHS.length} سورة فقط، والسور غير المتاحة باهتة في القائمة.`,
-    );
-  }
-  return { scope, label, tracks };
 }
 
 /**

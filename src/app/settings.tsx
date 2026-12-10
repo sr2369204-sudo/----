@@ -66,7 +66,6 @@ import { BackupCard } from '@/features/settings/components/backup-card';
 import { OfflineMushafCard } from '@/features/settings/components/offline-mushaf-card';
 import { WordAudioCard } from '@/features/settings/components/word-audio-card';
 import { DeveloperCard } from '@/features/settings/components/developer-card';
-import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 const themeOptions: { value: ThemePreference; label: string }[] = [
@@ -100,9 +99,6 @@ export default function SettingsScreen() {
   const savedError = useReaderPreferencesStore((state) => state.error);
   const setPreferences = useReaderPreferencesStore((state) => state.setPreferences);
   const setPreferenceError = useReaderPreferencesStore((state) => state.setError);
-  // The Haram reciter is only offered while the developer switch is on, and
-  // both the reader and this screen read the same switch.
-  const haramReciterEnabled = useDeveloperOptionsStore((state) => state.haramReciter);
   const [saving, setSaving] = useState(false);
   const [recitationPickerOpen, setRecitationPickerOpen] = useState(false);
   const [recitationStatuses, setRecitationStatuses] = useState<Record<number, boolean>>({});
@@ -128,15 +124,10 @@ export default function SettingsScreen() {
   const recitationBytes = useMemo(() => getRecitationStoredBytes(downloadReciterId), [downloadReciterId, recitationRevision]);
 
   const quranCache = useMemo(() => new LocalQuranCache(database), [database]);
-  // The sheikh list of the riwaya chosen in the download box. The Haram
-  // reciter is left out unless the developer switch in this screen asks for
-  // it, the same way the reader's own list does.
+  // The sheikh list of the riwaya chosen in the download box.
   const downloadRecitersQuery = useQuery({
-    queryKey: ['quran', 'reciters', downloadRewayah, haramReciterEnabled],
-    queryFn: () =>
-      quranContentProvider.getReciters(downloadRewayah, {
-        includeExperimental: haramReciterEnabled,
-      }),
+    queryKey: ['quran', 'reciters', downloadRewayah],
+    queryFn: () => quranContentProvider.getReciters(downloadRewayah),
     staleTime: 24 * 60 * 60 * 1000,
     enabled: downloadStep === 'sheikh',
   });

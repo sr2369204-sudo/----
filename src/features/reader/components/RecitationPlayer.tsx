@@ -32,7 +32,6 @@ import { Spacing } from '@/constants/theme';
 import { ReciterAvatar } from '@/features/quran/components/reciter-avatar';
 import {
   REWAYAH_OPTIONS,
-  isHaramReciter,
   type QuranReciter,
   type RecitationTrack,
   type Rewayah,
@@ -593,24 +592,20 @@ function RecitationErrorNotice({
   colors,
   reciterName = '',
   trackStored = false,
-  streamsOnly = false,
 }: {
   message: string;
   colors: Palette;
   reciterName?: string;
   trackStored?: boolean;
-  streamsOnly?: boolean;
 }) {
   if (message !== NETWORK_ERROR_MESSAGE) {
     return <Text accessibilityRole="alert" style={styles.errorText}>{message}</Text>;
   }
-  const body = streamsOnly
-    ? `تسجيلات ${reciterName || 'هذا الشيخ'} في الحرم تُبثّ من الشبكة ولا تُحمَّل على الجهاز، فتحتاج اتصالًا. اختر قارئًا محمّلًا لتسمع بلا إنترنت.`
-    : trackStored
-      ? 'التسجيل محمّل على جهازك، فالمشكلة في الشبكة وحدها. أعد المحاولة.'
-      : reciterName
-        ? `تسجيل ${reciterName} لهذه السورة غير محمّل على جهازك. حمّله من الإعدادات ← تلاوات بلا إنترنت، أو شغّل الإنترنت ثم حاول.`
-        : 'لتشغيل هذه التلاوة حمّلها للاستخدام دون إنترنت، أو شغّل الإنترنت ثم حاول مرة أخرى.';
+  const body = trackStored
+    ? 'التسجيل محمّل على جهازك، فالمشكلة في الشبكة وحدها. أعد المحاولة.'
+    : reciterName
+      ? `تسجيل ${reciterName} لهذه السورة غير محمّل على جهازك. حمّله من الإعدادات ← تلاوات بلا إنترنت، أو شغّل الإنترنت ثم حاول.`
+      : 'لتشغيل هذه التلاوة حمّلها للاستخدام دون إنترنت، أو شغّل الإنترنت ثم حاول مرة أخرى.';
   return (
     <View
       accessibilityRole="alert"
@@ -949,14 +944,6 @@ type ScopeDialogProps = {
   onClose: () => void;
   chapterOnly: boolean;
   ayahSeek?: boolean;
-  /**
-   * Surahs this reciter never recorded: still listed, so the reader sees the
-   * whole mushaf, but dimmed and not selectable. A reciter that covers only
-   * part of it must say so rather than stay silent when a surah is played.
-   */
-  unavailableSurahs?: readonly number[];
-  /** One line above the surah list saying what the reciter does cover. */
-  availabilityNote?: string;
   /** The reading the reciter list belongs to, and how to change it. */
   rewayah?: Rewayah;
   onSelectRewayah?: (rewayah: Rewayah) => void;
@@ -982,8 +969,6 @@ export function RecitationScopeDialog({
   onClose,
   chapterOnly,
   ayahSeek = false,
-  unavailableSurahs,
-  availabilityNote,
   rewayah,
   onSelectRewayah,
   intent = 'play',
@@ -1236,28 +1221,20 @@ export function RecitationScopeDialog({
 
           {mode === 'surah' && (
             <>
-              {availabilityNote && (
-                <Text style={[styles.hintText, { color: colors.textSecondary }]}>
-                  {availabilityNote}
-                </Text>
-              )}
               <ScrollView style={styles.scopeList} contentContainerStyle={styles.scopeListContent}>
                 {(surahs ?? []).map((surah) => {
                   const selected = surah.surahNumber === parseNumber(surahValue);
-                  const unavailable = unavailableSurahs?.includes(surah.surahNumber) ?? false;
                   return (
                     <Pressable
                       key={surah.surahNumber}
                       accessibilityRole="button"
-                      accessibilityState={{ selected, disabled: unavailable }}
-                      disabled={unavailable}
+                      accessibilityState={{ selected }}
                       onPress={() => setSurahValue(String(surah.surahNumber))}
                       style={[
                         styles.scopeChoice,
                         {
                           backgroundColor: selected ? `${colors.primary}14` : colors.background,
                           borderColor: selected ? colors.primary : colors.border,
-                          opacity: unavailable ? 0.45 : 1,
                         },
                       ]}>
                       <View
@@ -1276,13 +1253,7 @@ export function RecitationScopeDialog({
                       <Text style={[styles.scopeChoiceName, { color: colors.text }]}>
                         {surah.nameArabic}
                       </Text>
-                      {unavailable ? (
-                        <Text style={[styles.scopeUnavailableText, { color: colors.textSecondary }]}>
-                          غير متاح
-                        </Text>
-                      ) : (
-                        selected && <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
-                      )}
+                      {selected && <Ionicons name="checkmark-circle" size={20} color={colors.primary} />}
                     </Pressable>
                   );
                 })}
@@ -1352,7 +1323,6 @@ export function RecitationScopeDialog({
             <RecitationErrorNotice
               message={(localError ?? error) as string}
               colors={colors}
-              streamsOnly={isHaramReciter(reciterId)}
             />
           )}
 
@@ -2140,10 +2110,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     textAlign: 'right',
-  },
-  scopeUnavailableText: {
-    fontSize: 12,
-    fontWeight: '700',
   },
   juzGrid: {
     flexDirection: 'row-reverse',

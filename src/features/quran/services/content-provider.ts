@@ -3,7 +3,6 @@ import {
   loadBarqiAyahSpans,
   loadBarqiWordTimings,
 } from './barqi-word-timings.ts';
-import { HARAM_RECORDING, loadHaramSurah } from './haram-word-timings.ts';
 import { MAHER_MUJAWWAD_VERSE_TIMINGS_MS } from './maher-mujawwad-verse-timings.ts';
 import { SHUBAH_VERSE_TIMINGS_MS } from './shubah-verse-timings.ts';
 import type {
@@ -107,34 +106,12 @@ export function isRewayah(value: string): value is Rewayah {
 const SHUBAH_RECITER_ID_OFFSET = 200000;
 
 /**
- * The prayer recordings of the Haram take an id of their own, clear of the two
- * ranges above. Each ayah of that reciter is its own file with its own window,
- * so it plays like a verse-by-verse reciter rather than a whole-surah one.
- */
-const HARAM_RECITER_ID_OFFSET = 300000;
-
-export const HARAM_RECITER_ID = -(HARAM_RECITER_ID_OFFSET + 1);
-
-/**
- * What the reciter list leaves out by default. The Haram prayers are still
- * being finished, so they are only offered when the developer switch in the
- * settings screen asks for them.
- */
-export type ReciterListOptions = {
-  includeExperimental?: boolean;
-};
-
-export function isHaramReciter(reciterId: number): boolean {
-  return reciterId === HARAM_RECITER_ID;
-}
-
-/**
  * True when the word spans of a reciter come from the aligner, whose word
  * counting differs from the printed page: the reader then marks a word only
  * when both lists have the same length.
  */
 export function usesAlignerWordTimings(reciterId: number): boolean {
-  return isHaramReciter(reciterId) || getTimedReciter(reciterId)?.bundledWordTimings != null;
+  return getTimedReciter(reciterId)?.bundledWordTimings != null;
 }
 
 /**
@@ -229,9 +206,7 @@ function getEveryayahReciter(reciterId: number): { name: string; folder: string 
 }
 
 export function isFullSurahReciter(reciterId: number): boolean {
-  // The Haram prayers are negative ids too, but every ayah is a window inside
-  // its own file, so they are played ayah by ayah, not as a whole surah.
-  return reciterId < 0 && !isHaramReciter(reciterId) && getEveryayahReciter(reciterId) === undefined;
+  return reciterId < 0 && getEveryayahReciter(reciterId) === undefined;
 }
 
 /** True when a whole-surah reciter has ayah timings, so playback can start at any ayah. */
@@ -255,9 +230,6 @@ export function hasAyahTimings(reciterId: number): boolean {
  * spans ship with the app.
  */
 export function hasWordTimings(reciterId: number): boolean {
-  if (isHaramReciter(reciterId)) {
-    return true;
-  }
   if (!isFullSurahReciter(reciterId)) {
     return reciterId > 0;
   }
@@ -289,10 +261,9 @@ export class ContentUnavailableError extends Error {
 
 /**
  * The reciters the app adds itself on top of whatever the server lists: the
- * everyayah sets, the whole-surah recordings with their own ayah timings, and,
- * only when the developer switch asks for it, the Haram prayers.
+ * everyayah sets and the whole-surah recordings with their own ayah timings.
  */
-export function bundledReciters(options: ReciterListOptions = {}): QuranReciter[] {
+export function bundledReciters(): QuranReciter[] {
   return [
     ...Object.entries(EVERYAYAH_RECITERS).map(([id, reciter]) => ({
       id: -Number(id),
@@ -304,11 +275,6 @@ export function bundledReciters(options: ReciterListOptions = {}): QuranReciter[
       name: reciter.name,
       style: reciter.style,
     })),
-    // The Haram prayers are still being finished, so the list carries them only
-    // when the developer switch in the settings asks for them.
-    ...(options.includeExperimental === true
-      ? [{ id: HARAM_RECITER_ID, name: HARAM_RECORDING.name, style: HARAM_RECORDING.style }]
-      : []),
   ];
 }
 
@@ -320,7 +286,7 @@ export interface QuranContentProvider {
   getPageNumberForJuz(juzNumber: number): Promise<number>;
   getPageNumberForAyah(surahNumber: number, ayahNumber: number): Promise<number>;
   getAyahAudioUrl(reciterId: number, surahNumber: number, ayahNumber: number): Promise<string>;
-  getReciters(riwayah?: Rewayah, options?: ReciterListOptions): Promise<QuranReciter[]>;
+  getReciters(riwayah?: Rewayah): Promise<QuranReciter[]>;
   getChapterRecitation(reciterId: number, surahNumber: number): Promise<RecitationTrack[]>;
   getChapterWordTimings(
     reciterId: number,
@@ -371,8 +337,8 @@ export type RecitationTrack = {
   ayahNumber: number;
   url: string;
   /**
-   * Where the ayah sits inside `url`, when the file holds more than that ayah
-   * (the Haram prayers): the player jumps to `startMs` and leaves at `endMs`.
+   * Where the ayah sits inside `url`, when the file holds more than that ayah:
+   * the player jumps to `startMs` and leaves at `endMs`.
    */
   startMs?: number;
   endMs?: number;
@@ -748,10 +714,7 @@ export class QuranComContentProvider implements QuranContentProvider {
     return new URL(payload.audio_files[0].url, AYAH_AUDIO_BASE_URL).toString();
   }
 
-  async getReciters(
-    riwayah: Rewayah = 'hafs',
-    options: ReciterListOptions = {},
-  ): Promise<QuranReciter[]> {
+  async getReciters(riwayah: Rewayah = 'hafs'): Promise<QuranReciter[]> {
     // The Shubah list needs no request: the recording and the ayah timings of
     // its files both ship with the app.
     if (riwayah === 'shubah') {
@@ -817,23 +780,10 @@ export class QuranComContentProvider implements QuranContentProvider {
     // The quran.com reciters that answer an ayah request, the everyayah sets
     // above, and the whole-surah recordings that carry their own ayah timings
     // (those start at any ayah, so they belong here too).
-    return [...playableReciters, ...bundledReciters(options)];
+    return [...playableReciters, ...bundledReciters()];
   }
 
   async getChapterRecitation(reciterId: number, surahNumber: number): Promise<RecitationTrack[]> {
-    if (isHaramReciter(reciterId)) {
-      if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
-        throw new ContentUnavailableError('invalid-data', 'لا تتوفر هذه السورة للقارئ المختار.');
-      }
-      const slices = await loadHaramSurah(surahNumber);
-      return slices.map((slice) => ({
-        surahNumber,
-        ayahNumber: slice.ayahNumber,
-        url: slice.url,
-        startMs: slice.startMs,
-        endMs: slice.endMs,
-      }));
-    }
     const shubah = getShubahReciter(reciterId);
     if (shubah) {
       if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
@@ -952,16 +902,6 @@ export class QuranComContentProvider implements QuranContentProvider {
     const bundled = getTimedReciter(reciterId)?.bundledWordTimings;
     if (bundled) {
       return bundled(surahNumber);
-    }
-    // The Haram prayers: the words of each ayah, read inside its own recording.
-    if (isHaramReciter(reciterId)) {
-      const timings = new Map<string, AyahWordTiming[]>();
-      for (const slice of await loadHaramSurah(surahNumber)) {
-        if (slice.words.length > 0) {
-          timings.set(`${surahNumber}:${slice.ayahNumber}`, slice.words);
-        }
-      }
-      return timings;
     }
     if (!Number.isInteger(reciterId) || reciterId < 1) {
       throw new RangeError('Reciter id must be a positive integer.');

@@ -56,11 +56,9 @@ import { SqliteAnnotationRepository } from '@/features/annotations/repositories/
 import type { Highlight, SavedWord } from '@/features/annotations/types';
 import {
   ContentUnavailableError,
-  HARAM_RECITER_ID,
   hasAyahTimings,
   hasWordTimings,
   isFullSurahReciter,
-  isHaramReciter,
   quranContentProvider,
   reciterForRewayah,
   usesAlignerWordTimings,
@@ -69,15 +67,10 @@ import {
   type Rewayah,
 } from '@/features/quran/services/content-provider';
 import {
-  downloadHaramPrayer,
   downloadRecitationTrack,
   loadFullSurahAyahTimings,
   resolveOfflineTracks,
 } from '@/features/reader/services/recitation-offline';
-import {
-  HARAM_COVERED_SURAHS,
-  HARAM_UNCOVERED_SURAHS,
-} from '@/features/quran/services/haram-word-timings';
 import {
   downloadPercent,
   isStoredTrackUri,
@@ -135,11 +128,9 @@ import {
 } from '@/features/reader/services/reading-progress';
 import {
   DEFAULT_READER_TOOLBAR_SHAPE,
-  DEFAULT_RECITER_ID,
   isReaderToolbarShape,
   useReaderPreferencesStore,
 } from '@/features/reader/state/reader-preferences-store';
-import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
 import {
   useReaderSelectionStore,
   type ReaderSelection,
@@ -160,13 +151,6 @@ const PAGE_QUERY_RETRY_COUNT = 2;
 const MUSHAF_FONT_SIZE = 44;
 /** Gap between the floating recitation player and the bottom safe area. */
 const RECITATION_PLAYER_BOTTOM_GAP = 10;
-/**
- * How many different Haram prayers a single recitation fetches before it
- * starts. One prayer holds a few ayat, so a page or a short range needs one or
- * two; the cap keeps a long range from fetching hundreds of megabytes before
- * the first ayah is heard.
- */
-const MAX_HARAM_PREFETCH = 6;
 /**
  * Fills for the thematic-section bands, cycled in order so two neighbouring
  * sections on the same page never share a colour. Translucent, so the words
@@ -794,11 +778,9 @@ export default function ReaderScreen() {
   } | null>(null);
   const [khatmaUndo, setKhatmaUndo] = useState<{ id: number; khatmaId: string; page: number } | null>(null);
 
-  const haramReciterEnabled = useDeveloperOptionsStore((state) => state.haramReciter);
   const recitersQuery = useQuery({
-    queryKey: ['quran', 'reciters', rewayah, haramReciterEnabled],
-    queryFn: () =>
-      quranContentProvider.getReciters(rewayah, { includeExperimental: haramReciterEnabled }),
+    queryKey: ['quran', 'reciters', rewayah],
+    queryFn: () => quranContentProvider.getReciters(rewayah),
     staleTime: 24 * 60 * 60 * 1000,
   });
 
@@ -1684,57 +1666,10 @@ export default function ReaderScreen() {
     // file it leaves behind is the one the offline download keeps, so that ayah
     // stays on the device afterwards.
     const firstTrack = queue.tracks[0];
-    // A Haram ayah plays a window inside one long prayer, and a prayer streamed
-    // straight into the player never started on the phone: the dock sat on the
-    // ayah with an empty bar while every reciter that plays a file already on
-    // the device worked. So the prayer is fetched to the device first, once,
-    // and every ayah inside it then plays from there. A prayer that cannot be
-    // fetched keeps its network URL, which still gives the stream its chance.
-    if (firstTrack && isHaramReciter(reciterId)) {
-      const missing = [
-        ...new Set(queue.tracks.map((track) => track.url)),
-      ]
-        .filter((url) => !isStoredTrackUri(url))
-        .slice(0, MAX_HARAM_PREFETCH);
-      if (missing.length > 0) {
-        setRecitationLoad({ preparing: true, percent: null });
-        let reportedPercent: number | null = null;
-        try {
-          for (const url of missing) {
-            if (requestId !== audioRequest.current) {
-              return;
-            }
-            const stored = await downloadHaramPrayer(reciterId, url, (progress) => {
-              const percent = downloadPercent(progress);
-              if (percent === reportedPercent) {
-                return;
-              }
-              reportedPercent = percent;
-              setRecitationLoad({ preparing: percent === null, percent });
-            });
-            for (const track of queue.tracks) {
-              if (track.url === url) {
-                track.url = stored;
-              }
-            }
-          }
-        } catch {
-          // Whatever did not arrive stays on its network URL below.
-        } finally {
-          setRecitationLoad(null);
-        }
-        if (requestId !== audioRequest.current) {
-          return;
-        }
-      }
-      loadRecitationQueue(queue, null);
-      return;
-    }
     // An ayah that plays as a window inside a longer recording is streamed, not
     // fetched whole: the file runs for most of an hour, and the player only has
     // to jump into it. Fetching it first is what left the play button spinning
-    // for minutes on a whole surah. (A Haram prayer never gets here: it was
-    // already fetched to the device above.)
+    // for minutes on a whole surah.
     const windowedTrack = firstTrack !== undefined && firstTrack.startMs !== undefined;
     if (
       firstTrack &&
@@ -1852,9 +1787,6 @@ export default function ReaderScreen() {
       const surahNumber = 'surahNumber' in scope ? scope.surahNumber : 0;
       const surah = BUNDLED_SURAH_DIRECTORY.surahs.find((entry) => entry.surahNumber === surahNumber);
       const surahName = surah ? surah.nameArabic : '';
-      if (isHaramReciter(reciterId)) {
-        return `تسجيلات ${name || 'الشيخ'} في الحرم تُبثّ من الشبكة ولا تُحمَّل على الجهاز، فتحتاج اتصالًا. اختر قارئًا محمّلًا لتسمع بلا إنترنت.`;
-      }
       const who = name ? `تسجيل ${name}` : 'تسجيل هذا القارئ';
       const where = surahName ? ` لسورة ${surahName}` : '';
       return `${who}${where} غير محمّل على جهازك. حمّله من الإعدادات ← تلاوات بلا إنترنت، أو شغّل الإنترنت ثم حاول.`;
@@ -2156,21 +2088,6 @@ export default function ReaderScreen() {
     setRecitationError(null);
   }, [recitationPlaylist]);
 
-  // The Haram reciter is offered only while the developer switch is on. A
-  // reader left sitting on it would hold a reciter that no list carries any
-  // more, so the choice goes back to the default the moment the switch is off.
-  useEffect(() => {
-    if (haramReciterEnabled || reciterId !== HARAM_RECITER_ID) {
-      return;
-    }
-    const preferences = useReaderPreferencesStore.getState();
-    preferences.setPreferences(preferences.themePreference, DEFAULT_RECITER_ID);
-    saveSetting(database, 'reciterId', String(DEFAULT_RECITER_ID)).catch(() => undefined);
-    if (recitationQueue) {
-      closeRecitation();
-    }
-  }, [closeRecitation, database, haramReciterEnabled, recitationQueue, reciterId]);
-
   // The floating player belongs to a recitation that is actually running, so it
   // leaves the page on its own once the last selected ayah has been read
   // instead of staying docked with nothing to play. `didJustFinish` is the
@@ -2257,9 +2174,9 @@ export default function ReaderScreen() {
     closeRecitation();
   }, [closeRecitation, recitationStatus.didJustFinish, repeatMode, recitationQueue, recitationPlaylist]);
 
-  // A file that holds one ayah among many (the Haram prayers) is played as a
-  // window: the player jumps to the ayah once its file loads and leaves it at
-  // the ayah's end, so tapping an ayah plays that ayah alone.
+  // A file that holds one ayah among many is played as a window: the player
+  // jumps to the ayah once its file loads and leaves it at the ayah's end, so
+  // tapping an ayah plays that ayah alone.
   const recitationTrackIndex =
     recitationQueue && recitationStatus.currentIndex >= 0
       ? Math.floor(recitationStatus.currentIndex / Math.max(1, ayahRepeatCount))
@@ -2301,7 +2218,7 @@ export default function ReaderScreen() {
     }
     const timer = setTimeout(() => {
       setInteractionError(
-        'تعذر تشغيل هذا التسجيل من الحرم. تأكد من الاتصال وحاول مرة أخرى، أو اختر قارئًا آخر.',
+        'تعذر تشغيل هذا التسجيل. تأكد من الاتصال وحاول مرة أخرى، أو اختر قارئًا آخر.',
       );
     }, 12000);
     return () => clearTimeout(timer);
@@ -2310,7 +2227,7 @@ export default function ReaderScreen() {
   /**
    * The dock's play button. A windowed ayah is a slice of a long file, so
    * pressing play outside that slice (before it, or after it ended) jumps back
-   * to the ayah's own start instead of playing the prayer from its beginning.
+   * to the ayah's own start instead of playing the recording from its beginning.
    */
   const toggleRecitationPlay = useCallback(() => {
     if (recitationStatus.playing) {
@@ -3172,12 +3089,6 @@ export default function ReaderScreen() {
           onTasmi3={startTasmi3}
           chapterOnly={
             scopeIntent === 'play' && isFullSurahReciter(reciterId) && !hasAyahTimings(reciterId)
-          }
-          unavailableSurahs={isHaramReciter(reciterId) ? HARAM_UNCOVERED_SURAHS : undefined}
-          availabilityNote={
-            isHaramReciter(reciterId)
-              ? `تسجيلات الحرم تغطي ${toArabicDigits(HARAM_COVERED_SURAHS.length)} سورة من ${toArabicDigits(114)}؛ السور الباهتة غير متاحة.`
-              : undefined
           }
           ayahSeek={hasAyahTimings(reciterId)}
           rewayah={rewayah}

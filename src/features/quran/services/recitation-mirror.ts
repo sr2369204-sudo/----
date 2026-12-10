@@ -13,7 +13,7 @@ const BARQI_ITEM = '002-1446';
 
 /**
  * A stable name for one archive.org file on the mirror: the Barqi surahs by
- * number, the Haram prayers by their own folder and file name.
+ * their number. Any other item has no key, so it keeps its archive.org URL.
  */
 export function archiveItemKey(archiveUrl: string): string | null {
   if (!archiveUrl.startsWith(ARCHIVE_DOWNLOAD_PREFIX)) {
@@ -31,13 +31,13 @@ export function archiveItemKey(archiveUrl: string): string | null {
   } catch {
     return null;
   }
-  if (item === BARQI_ITEM) {
-    // Every Barqi file starts with its three-digit surah number: "040 سورة…"
-    // and the plain "002.mp3" alike.
-    const surah = /^(\d{3})(?:\D|$)/.exec(fileName);
-    return surah ? `barqi/${surah[1]}.mp3` : null;
+  if (item !== BARQI_ITEM) {
+    return null;
   }
-  return `haram/${item}/${fileName}`;
+  // Every Barqi file starts with its three-digit surah number: "040 سورة…"
+  // and the plain "002.mp3" alike.
+  const surah = /^(\d{3})(?:\D|$)/.exec(fileName);
+  return surah ? `barqi/${surah[1]}.mp3` : null;
 }
 
 /** A key with no slashes, for hosts that take flat file names. */

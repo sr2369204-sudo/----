@@ -288,9 +288,6 @@ const reciterPortraitAliases: Record<number, number> = {
   [-102]: 102,
   // «المصحف المجود» of ماهر المعيقلي: the same reciter as 102, so his photo.
   [-100133]: 102,
-  // The Haram prayers of ماهر المعيقلي: the same man, so the same photo, which
-  // Wikimedia Commons carries under CC0.
-  [-300001]: 102,
   [-178]: 178,
   [-217]: 217,
   [-253]: 253,

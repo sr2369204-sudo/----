@@ -3,10 +3,8 @@ import test from 'node:test';
 
 import { getReciterPortrait } from '../src/features/quran/services/reciter-portraits.ts';
 
-// The timed mushaf of محمد زاهر البارقي (timingId 901) and the Haram prayers of
-// ماهر المعيقلي, the two reciters the app's reciter list gained last.
+// The timed mushaf of محمد زاهر البارقي (timingId 901).
 const BARQI_ID = -(100000 + 901);
-const HARAM_ID = -(300000 + 1);
 
 test('البارقي has a photo of his own', () => {
   const portrait = getReciterPortrait(BARQI_ID);
@@ -16,9 +14,3 @@ test('البارقي has a photo of his own', () => {
   assert.match(portrait.license, /owner/);
 });
 
-test('the Haram prayers borrow Maher\'s CC0 photo, the same man', () => {
-  const portrait = getReciterPortrait(HARAM_ID);
-  assert.ok(portrait);
-  assert.equal(portrait.imageKey, 'maher-muaiqly');
-  assert.equal(portrait.license, 'CC0');
-});

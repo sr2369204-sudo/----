@@ -16,19 +16,10 @@ import {
 const BARQI_40 =
   'https://archive.org/download/002-1446/040%20%D8%B3%D9%88%D8%B1%D8%A9%20%D8%BA%D8%A7%D9%81%D8%B1%20%D9%83%D8%A7%D9%85%D9%84%D8%A9%20-%20%D8%B1%D9%85%D8%B6%D8%A7%D9%86%201446.mp3';
 const BARQI_2 = 'https://archive.org/download/002-1446/002.mp3';
-const HARAM_PRAYER =
-  'https://archive.org/download/January182011MakkahMaghrib/SheikhMuayqali_Maghrib_1-18-11.mp3';
 
 test('every Barqi surah becomes one stable key by its number', () => {
   assert.equal(archiveItemKey(BARQI_40), 'barqi/040.mp3');
   assert.equal(archiveItemKey(BARQI_2), 'barqi/002.mp3', 'the plain-named file too');
-});
-
-test('a Haram prayer keeps its folder and file name', () => {
-  assert.equal(
-    archiveItemKey(HARAM_PRAYER),
-    'haram/January182011MakkahMaghrib/SheikhMuayqali_Maghrib_1-18-11.mp3',
-  );
 });
 
 test('anything that is not an archive download link has no key', () => {
@@ -39,7 +30,6 @@ test('anything that is not an archive download link has no key', () => {
 
 test('a flat host gets a key without slashes', () => {
   assert.equal(flattenKey('barqi/040.mp3'), 'barqi__040.mp3');
-  assert.equal(flattenKey(archiveItemKey(HARAM_PRAYER)), 'haram__January182011MakkahMaghrib__SheikhMuayqali_Maghrib_1-18-11.mp3');
 });
 
 test('the configured mirror serves the audio and archive.org stays the fallback', () => {
@@ -48,11 +38,6 @@ test('the configured mirror serves the audio and archive.org stays the fallback'
   const base = CONFIGURED_MIRROR.baseUrl;
   assert.equal(mirrorUrlFor(BARQI_40), `${base}/barqi/040.mp3`);
   assert.equal(preferMirror(BARQI_40), `${base}/barqi/040.mp3`);
-  assert.equal(
-    mirrorUrlFor(HARAM_PRAYER),
-    `${base}/haram/January182011MakkahMaghrib/SheikhMuayqali_Maghrib_1-18-11.mp3`,
-    'the Haram prayers are on the mirror under their own folder',
-  );
   assert.equal(
     preferMirror('https://everyayah.com/data/x/040012.mp3'),
     'https://everyayah.com/data/x/040012.mp3',
