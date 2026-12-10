@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { router, Link } from 'expo-router';
-import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useRef } from 'react';
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Radius, Spacing, TypeScale } from '@/constants/theme';
@@ -95,13 +95,14 @@ export default function OccasionsScreen() {
   const filled = Math.round(ringFraction * SEGMENTS);
   const rest = entries.filter((entry) => entry.id !== next?.id);
 
-  const heroAnchor = useTourAnchor('occasions-hero');
+  const tourScrollRef = useRef<ScrollViewInstance>(null);
+  const heroAnchor = useTourAnchor('occasions-hero', { scrollRef: tourScrollRef });
   useChapterAutoStart('occasions');
 
   return (
     <GlassBackground palette={glass}>
       <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView ref={tourScrollRef} contentContainerStyle={styles.content}>
           <View style={styles.topRow}>
             <Pressable
               accessibilityRole="button"

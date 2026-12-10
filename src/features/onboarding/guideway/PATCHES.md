@@ -29,3 +29,26 @@ used to be.
 `measureStable` now reads until the same rect comes back twice, up to 20 times at
 70 ms. `SCROLL_SETTLE` drops from 350 ms to 120 ms because the polling loop
 follows the scroll to rest instead of guessing when it finished.
+
+## 3. A step change no longer re-renders the app (`context.ts`, `TourProvider.tsx`, `hooks/useTourTarget.ts`)
+
+The registry of tour targets used to live in the main context, whose value
+changes on every step and on every spotlight move. Every screen that marks a
+view for the tour therefore re-rendered once or twice per step, and on a phone
+that is what made the box feel like it was dragging itself into place.
+
+The registry now has its own context that never changes. A second addition,
+`getTourStatus` / `subscribeTourStatus` / `startTour` / `stopTour`, lets a
+screen react to the tour from an effect instead of subscribing to it, so
+starting a chapter or noticing the tour ended costs no render at all.
+
+## 4. A step whose target cannot be measured still shows its card (`TourProvider.tsx`)
+
+The tooltip was only rendered when a target rect existed, so a step pointing at
+something off-screen, not mounted, or behind a condition left a dim screen with
+nothing on it and no way forward. Such a step now falls back to a centred rect:
+the card is always there and the buttons always work.
+
+## 5. Movement is quicker (`TourProvider.tsx`)
+
+`MOVE` 260ms -> 180ms, `ENTER` 200ms -> 140ms.

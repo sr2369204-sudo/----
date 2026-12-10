@@ -41,13 +41,13 @@ export function TourTooltip({
   const enter = useSharedValue(0);
 
   useEffect(() => {
-    enter.value = withTiming(1, { duration: 260 });
+    enter.value = withTiming(1, { duration: 150 });
   }, [enter]);
 
   const cardStyle = useAnimatedStyle(() => ({
     opacity: enter.value,
     transform: [
-      { translateY: (1 - enter.value) * 12 },
+      { translateY: (1 - enter.value) * 8 },
       { scale: 0.97 + enter.value * 0.03 },
     ],
   }));

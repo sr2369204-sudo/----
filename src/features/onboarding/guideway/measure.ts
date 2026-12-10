@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import type { View, ScrollView, FlatList } from 'react-native';
+import type { View, ScrollViewInstance, FlatList } from 'react-native';
 import type { TargetRect } from './types';
 import { resolveScrollOffset, type ScrollAlign } from './scroll';
 
@@ -100,7 +100,7 @@ export function padRect(rect: TargetRect, padding: number): TargetRect {
  */
 export function scrollTargetIntoView(
   targetRef: RefObject<View | null>,
-  scrollRef: RefObject<ScrollView | FlatList<unknown> | null>,
+  scrollRef: RefObject<ScrollViewInstance | FlatList<unknown> | null>,
   viewportHeight: number,
   options: { index?: number; align?: ScrollAlign } = {}
 ): Promise<void> {

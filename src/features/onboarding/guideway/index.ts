@@ -1,4 +1,12 @@
-export { TourProvider, type TourProviderProps } from './TourProvider';
+export {
+  TourProvider,
+  getTourStatus,
+  subscribeTourStatus,
+  startTour,
+  stopTour,
+  type TourProviderProps,
+  type TourStatus,
+} from './TourProvider';
 export { useTour } from './hooks/useTour';
 export { useTourTarget } from './hooks/useTourTarget';
 

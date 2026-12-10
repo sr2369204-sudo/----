@@ -1,8 +1,16 @@
 import { usePathname, useRouter } from 'expo-router';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { TourProvider, useTour, useTourTarget } from './guideway';
+import {
+  TourProvider,
+  getTourStatus,
+  startTour,
+  stopTour,
+  subscribeTourStatus,
+  useTour,
+  useTourTarget,
+} from './guideway';
 import { useEffect, useMemo, type ReactNode, type RefObject } from 'react';
-import type { FlatList, ScrollView, ViewInstance } from 'react-native';
+import type { FlatList, ScrollViewInstance, ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useIsDarkTheme, useTheme } from '@/hooks/use-theme';
@@ -79,17 +87,17 @@ export function OnboardingTourProvider({
  */
 function TourScreenGuard() {
   const pathname = usePathname();
-  const { activeTourId, isActive, stepIndex, stop } = useTour();
 
   useEffect(() => {
-    if (!isActive) {
-      return;
-    }
-    const chapter = chapterOfTour(activeTourId);
-    if (!chapter) {
-      return;
-    }
-    if (pathname !== CHAPTER_ROUTE[chapter]) {
+    const check = () => {
+      const { isActive, activeTourId, stepIndex } = getTourStatus();
+      if (!isActive) {
+        return;
+      }
+      const chapter = chapterOfTour(activeTourId);
+      if (!chapter || pathname === CHAPTER_ROUTE[chapter]) {
+        return;
+      }
       const journey = useJourney.getState();
       // A hand-over to the next chapter is already waiting for its screen: the
       // pathname is changing because the journey asked it to, not because he
@@ -101,9 +109,10 @@ function TourScreenGuard() {
       // reached is remembered, so coming back resumes the chapter there and the
       // journey is not counted as done.
       journey.interrupt(chapter, Math.max(0, stepIndex));
-      stop();
-    }
-  }, [activeTourId, isActive, pathname, stepIndex, stop]);
+      stopTour();
+    };
+    return subscribeTourStatus(check);
+  }, [pathname]);
 
   return null;
 }
@@ -117,26 +126,32 @@ function TourScreenGuard() {
 function JourneyNavigator() {
   const pathname = usePathname();
   const router = useRouter();
-  const { isActive } = useTour();
-  const pending = useJourney((state) => state.pending);
-  const navigate = useJourney((state) => state.navigate);
 
   useEffect(() => {
-    if (!pending || !navigate || isActive) {
-      return;
-    }
-    const route = CHAPTER_ROUTE[pending];
-    if (pathname === route) {
-      useJourney.getState().clearNavigate();
-      return;
-    }
-    // One frame clear of the tooltip's exit, then go.
-    const timer = setTimeout(() => {
-      useJourney.getState().clearNavigate();
-      router.push(route as never);
-    }, 80);
-    return () => clearTimeout(timer);
-  }, [isActive, navigate, pathname, pending, router]);
+    const go = () => {
+      const { pending, navigate } = useJourney.getState();
+      if (!pending || !navigate || getTourStatus().isActive) {
+        return;
+      }
+      const route = CHAPTER_ROUTE[pending];
+      if (pathname === route) {
+        useJourney.getState().clearNavigate();
+        return;
+      }
+      // One frame clear of the tooltip's exit, then go.
+      setTimeout(() => {
+        useJourney.getState().clearNavigate();
+        router.push(route as never);
+      }, 80);
+    };
+    go();
+    const unsubscribe = subscribeTourStatus(go);
+    const unsubscribeJourney = useJourney.subscribe(go);
+    return () => {
+      unsubscribe();
+      unsubscribeJourney();
+    };
+  }, [pathname, router]);
 
   return null;
 }
@@ -149,36 +164,44 @@ function JourneyNavigator() {
 const PENDING_MAX_AGE_MS = 30 * 60 * 1000;
 
 export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
-  const { start, isActive } = useTour();
-  const pending = useJourney((state) => state.pending);
-  const pendingAt = useJourney((state) => state.pendingAt);
-  const current = useJourney((state) => state.current);
-  const currentStep = useJourney((state) => state.currentStep);
-  const resuming = current === chapter;
-
   useEffect(() => {
-    if (!ready || pending !== chapter || isActive) {
+    if (!ready) {
       return;
     }
-    // A hand-over from the previous chapter goes stale; an interrupted chapter
-    // does not, because he may come back to its screen much later.
-    if (
-      !resuming &&
-      pendingAt !== null &&
-      Date.now() - pendingAt > PENDING_MAX_AGE_MS
-    ) {
-      useJourney.setState({ pending: null, pendingAt: null });
-      return;
-    }
-    const fromIndex = resuming ? currentStep : 0;
+    const attempt = () => {
+      if (getTourStatus().isActive) {
+        return;
+      }
+      const journey = useJourney.getState();
+      if (journey.pending !== chapter) {
+        return;
+      }
+      const resuming = journey.current === chapter;
+      // A hand-over from the previous chapter goes stale; an interrupted chapter
+      // does not, because he may come back to its screen much later.
+      if (
+        !resuming &&
+        journey.pendingAt !== null &&
+        Date.now() - journey.pendingAt > PENDING_MAX_AGE_MS
+      ) {
+        useJourney.setState({ pending: null, pendingAt: null });
+        return;
+      }
+      const fromIndex = resuming ? journey.currentStep : 0;
+      journey.consume();
+      startTour(TOUR_ID[chapter], { fromIndex });
+    };
     // The targets register on mount. The spotlight waits for a rect that holds
     // still, so this only needs to clear the screen's own entrance animation.
-    const timer = setTimeout(() => {
-      useJourney.getState().consume();
-      start(TOUR_ID[chapter], { fromIndex });
-    }, 320);
-    return () => clearTimeout(timer);
-  }, [chapter, currentStep, isActive, pending, pendingAt, ready, resuming, start]);
+    const timer = setTimeout(attempt, 320);
+    const unsubscribeTour = subscribeTourStatus(attempt);
+    const unsubscribeJourney = useJourney.subscribe(attempt);
+    return () => {
+      clearTimeout(timer);
+      unsubscribeTour();
+      unsubscribeJourney();
+    };
+  }, [chapter, ready]);
 }
 
 /**
@@ -197,7 +220,7 @@ export function useTourStepId(): string | null {
  */
 export function useTourAnchor<T = ViewInstance>(
   id: string,
-  options: { scrollRef?: RefObject<ScrollView | FlatList<unknown> | null> } = {},
+  options: { scrollRef?: RefObject<ScrollViewInstance | FlatList<unknown> | null> } = {},
 ): RefObject<T | null> {
   return useTourTarget(id, options) as unknown as RefObject<T | null>;
 }

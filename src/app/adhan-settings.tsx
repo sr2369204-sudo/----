@@ -5,7 +5,17 @@ import { useAudioPlayer } from 'expo-audio';
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  type ScrollViewInstance,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { toArabicNumbers } from '@/features/home/utils/format';
@@ -201,16 +211,17 @@ export default function AdhanSettingsScreen() {
   const nativeStatus = nativeAdhanStatus();
   const credits = MUEZZINS.filter((entry) => entry.credit);
 
-  const enableAnchor = useTourAnchor('adhan-enable');
-  const stripAnchor = useTourAnchor('adhan-strip');
-  const muezzinAnchor = useTourAnchor('adhan-muezzin');
-  const imagesAnchor = useTourAnchor('adhan-images');
+  const tourScrollRef = useRef<ScrollViewInstance>(null);
+  const enableAnchor = useTourAnchor('adhan-enable', { scrollRef: tourScrollRef });
+  const stripAnchor = useTourAnchor('adhan-strip', { scrollRef: tourScrollRef });
+  const muezzinAnchor = useTourAnchor('adhan-muezzin', { scrollRef: tourScrollRef });
+  const imagesAnchor = useTourAnchor('adhan-images', { scrollRef: tourScrollRef });
   useChapterAutoStart('adhan');
 
   return (
     <GlassBackground palette={glass}>
       <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView ref={tourScrollRef} contentContainerStyle={styles.content}>
           <View style={styles.topRow}>
             <Pressable accessibilityRole="button" accessibilityLabel="رجوع" onPress={() => router.back()}>
               <GlassCard palette={glass} style={styles.back}>

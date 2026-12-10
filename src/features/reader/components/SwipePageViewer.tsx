@@ -448,9 +448,19 @@ export function SwipePageViewer({
   const currentPageReady = readyPages.has(currentPageNumber);
 
   const pageAnchor = useTourAnchor('reader-page');
+  // The شعبة difference card is drawn inside the page's own WebView, so the tour
+  // cannot put a hole on the card itself. It lights the page the card appears
+  // on instead, which is where the reader's eye already is.
+  const shubaWordAnchor = useTourAnchor('shuba-word');
 
   return (
     <View ref={pageAnchor} collapsable={false} style={styles.container} onLayout={onLayout}>
+      <View
+        ref={shubaWordAnchor}
+        collapsable={false}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
       <GestureDetector gesture={panGesture}>
         <Animated.View style={styles.strip}>
           {containerWidth > 0
