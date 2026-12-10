@@ -250,6 +250,7 @@ export default function HomeScreen() {
               searchValue={search}
               onSearchChange={setSearch}
               onSearchAnchorChange={setSearchAnchor}
+              scrollRef={tourScrollRef}
               streak={
                 readingHistoryQuery.data
                   ? currentStreak(readingHistoryQuery.data.days, toDateKey(new Date()))

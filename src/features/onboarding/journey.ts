@@ -102,7 +102,12 @@ type JourneyState = {
   request: (chapter: ChapterId, navigate?: boolean) => void;
   /** The screen change for the pending chapter has been made. */
   clearNavigate: () => void;
-  consume: () => ChapterId | null;
+  /**
+   * Take the pending hand-over, but only on behalf of the chapter it belongs to.
+   * Returns the chapter when it was taken, or null when there was nothing
+   * waiting for this screen.
+   */
+  consume: (chapter: ChapterId) => ChapterId | null;
   finish: (chapter: ChapterId) => Promise<void>;
   /**
    * The tour was cut short, not finished: he opened a tile, or left the screen.
@@ -156,14 +161,19 @@ export const useJourney = create<JourneyState>((set, get) => ({
 
   clearNavigate: () => set({ navigate: false }),
 
-  consume: () => {
-    const pending = get().pending;
-    set({ pending: null, pendingAt: null, current: pending, currentStep: 0 });
-    void markTourStarted();
-    if (pending) {
-      void saveCheckpoint({ chapter: pending, step: 0 });
+  consume: (chapter) => {
+    // A screen that is mounted but not on top (the reader he walked out of, still
+    // in the stack) used to be able to swallow a hand-over meant for the screen
+    // the journey was about to open. It consumed the pending chapter and started
+    // the tour on a screen he could not see, and the screen he was looking at
+    // found nothing waiting for it. Asking by name makes that impossible.
+    if (get().pending !== chapter) {
+      return null;
     }
-    return pending;
+    set({ pending: null, pendingAt: null, current: chapter, currentStep: 0 });
+    void markTourStarted();
+    void saveCheckpoint({ chapter, step: 0 });
+    return chapter;
   },
 
   interrupt: (chapter, step) => {
@@ -229,9 +239,8 @@ export function openChapter(chapter: ChapterId): void {
   // step he happened to walk away from.
   useJourney.setState({ current: null, currentStep: 0 });
   useJourney.getState().request(chapter, false);
-  if (CHAPTER_ROUTE[chapter] === '/') {
-    router.push('/');
-    return;
-  }
-  router.push(CHAPTER_ROUTE[chapter] as never);
+  // `navigate`, not `push`: opening a chapter must reuse the screen if it is
+  // already in the stack. Pushing a second copy leaves the first one behind him,
+  // still subscribed to the journey, where it can take a hand-over out of sight.
+  router.navigate(CHAPTER_ROUTE[chapter] as never);
 }

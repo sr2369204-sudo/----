@@ -10,7 +10,7 @@ import {
   activeStepCount,
   progress as progressOf,
 } from './engine/machine';
-import { measureStable, padRect, scrollTargetIntoView } from './measure';
+import { measureStable, measureTarget, padRect, scrollTargetIntoView } from './measure';
 import { radiusForShape } from './overlay/paths';
 import { TourContext, TourRegistryContext, type ResolvedTheme } from './context';
 import { resolveTheme, type ThemeOverride } from './theme';
@@ -57,6 +57,8 @@ export interface TourProviderProps {
 const ENTER = { duration: 140 };
 const MOVE = { duration: 180 };
 const SCROLL_SETTLE = 120; // ms before measuring; measureStable then follows the scroll to rest
+/** How long a scroll we started may still be moving, so a rect read now is not trusted. */
+const SCROLL_FLIGHT = 600;
 
 /**
  * The tour's state, readable without subscribing a component to it.
@@ -119,6 +121,8 @@ export function TourProvider({
   const [state, dispatch] = useReducer(reducer, tours, initialState);
   const registry = useRef<TargetRegistry>(new Map());
   const [currentRect, setCurrentRect] = useState<TargetRect | null>(null);
+  /** When the scroll this tour started is expected to have come to rest. */
+  const scrollUntil = useRef(0);
   const { width, height } = useWindowDimensions();
   const systemScheme = useColorScheme();
 
@@ -172,14 +176,35 @@ export function TourProvider({
     if (!step) return;
     const entry = registry.current.get(step.id);
 
+    /** True when the rect is inside the window, so he can actually see it. */
+    const onScreen = (rect: TargetRect) =>
+      rect.x >= -1 &&
+      rect.y >= -1 &&
+      rect.x + rect.width <= width + 1 &&
+      rect.y + rect.height <= height + 1;
+
+    // If the target never resolves (off-screen, not mounted, hidden behind a
+    // condition) the tour still has to show something: a step with no tooltip
+    // reads as a frozen app, and there is no way forward from it.
+    const centred = (): TargetRect => ({
+      x: Math.max(0, Math.round(width / 2) - 1),
+      y: Math.max(0, Math.round(height / 2) - 1),
+      width: 2,
+      height: 2,
+    });
+
     const reveal = (rect: TargetRect | null) => {
-      if (cancelled || !rect) return;
+      if (cancelled) return;
+      // A rect outside the window cannot be pointed at. The hole falls off the
+      // screen and the card is drawn outside it, which on device is a dim screen
+      // with nothing on it and no way forward. Such a step gets the centred card.
+      const usable = rect && onScreen(rect) ? rect : centred();
       // No platform shift here. The overlay renders inside the app's own root view,
       // and measureInWindow reports in that same window space, so the rect is already
       // in the overlay's coordinates. Adding the status-bar inset (as this library used
       // to on Android) moved every spotlight hole down by the cutout height.
       const cut = { ...resolvedCutout, ...step.cutout };
-      const padded = padRect(rect, cut.padding);
+      const padded = padRect(usable, cut.padding);
       const rad = radiusForShape(cut.shape, padded.width, padded.height, cut.radius);
       setCurrentRect(padded);
 
@@ -193,28 +218,44 @@ export function TourProvider({
       opacity.value = withTiming(1, ENTER);
     };
 
-    // If the target never resolves (off-screen, not mounted, hidden behind a
-    // condition) the tour still has to show something: a step with no tooltip
-    // reads as a frozen app, and there is no way forward from it.
-    const centred = () => ({
-      x: Math.max(0, Math.round(width / 2) - 1),
-      y: Math.max(0, Math.round(height / 2) - 1),
-      width: 2,
-      height: 2,
-    });
-
     let timer: ReturnType<typeof setTimeout> | undefined;
-    if (entry?.scrollRef?.current && (entry.ref.current || entry.index != null)) {
-      // Off-screen target (rendered or virtualized): scroll it into view, then measure
-      // once the scroll settles.
-      scrollTargetIntoView(entry.ref, entry.scrollRef, height, { index: entry.index }).then(() => {
-        timer = setTimeout(() => {
-          if (!cancelled) void measureStable(entry.ref).then((rect) => reveal(rect ?? centred()));
-        }, SCROLL_SETTLE);
+
+    const scroller = entry?.scrollRef?.current;
+    const canScroll = !!scroller && (!!entry?.ref.current || entry?.index != null);
+
+    // A target that is already on screen needs no scroll and no settling: read it
+    // twice back to back (one confirm that it is not mid-layout), then show it.
+    // Only a target that is off-screen, missing, or still moving because of a
+    // scroll this tour started pays for the long path below.
+    const confirm = () =>
+      measureStable(entry?.ref, { attempts: 2, interval: 16 }).then((rect) => {
+        if (cancelled) return;
+        const visible = !!rect && onScreen(rect);
+        // On screen, and no scroll of ours can still be moving it: show it now.
+        if (visible && Date.now() >= scrollUntil.current) {
+          reveal(rect);
+          return;
+        }
+        // On screen but a scroll we started may still be running, or nothing to
+        // scroll: follow the target until it holds still. reveal() falls back to
+        // the centred card if it never comes on screen.
+        if (visible || !canScroll) {
+          void measureStable(entry?.ref).then(reveal);
+          return;
+        }
+        // Off-screen target (rendered or virtualized): scroll it into view, then
+        // measure once the scroll settles.
+        scrollUntil.current = Date.now() + SCROLL_FLIGHT;
+        void scrollTargetIntoView(entry!.ref, entry!.scrollRef!, height, {
+          index: entry?.index,
+        }).then(() => {
+          timer = setTimeout(() => {
+            if (!cancelled) void measureStable(entry!.ref).then(reveal);
+          }, SCROLL_SETTLE);
+        });
       });
-    } else {
-      void measureStable(entry?.ref).then((rect) => reveal(rect ?? centred()));
-    }
+
+    void confirm();
 
     return () => {
       cancelled = true;

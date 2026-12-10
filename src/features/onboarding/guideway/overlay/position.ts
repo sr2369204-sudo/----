@@ -87,10 +87,18 @@ export function resolveTooltipPosition(params: ResolveParams): ResolvedPosition 
 
   if (isVertical(placement)) {
     left = clamp(target.x + target.width / 2 - tooltip.width / 2, minLeft, maxLeft);
-    top =
+    // Clamp the vertical position too. A target that sits outside the window (a
+    // row above the fold, an item a scroll left behind) used to place the card
+    // at a negative top, so the step rendered a dim screen with no card on it
+    // and no way forward. A card that overlaps its target is still usable; one
+    // painted off the screen is not.
+    top = clamp(
       placement === 'bottom'
         ? target.y + target.height + gap + arrowSize
-        : target.y - gap - arrowSize - tooltip.height;
+        : target.y - gap - arrowSize - tooltip.height,
+      minTop,
+      maxTop
+    );
   } else {
     top = clamp(target.y + target.height / 2 - tooltip.height / 2, minTop, maxTop);
     left =
