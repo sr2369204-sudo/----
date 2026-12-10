@@ -1,5 +1,6 @@
 export {
   OnboardingTourProvider,
+  getTourSnapshot,
   useChapterAutoStart,
   useTourAnchor,
   useTourStepId,
