@@ -825,13 +825,13 @@ export class QuranComContentProvider implements QuranContentProvider {
       if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
         throw new ContentUnavailableError('invalid-data', 'لا تتوفر هذه السورة للقارئ المختار.');
       }
+      // Each ayah is its own short clip, so it plays like any other ayah
+      // recording: no window inside a longer file.
       const slices = await loadHaramSurah(surahNumber);
       return slices.map((slice) => ({
         surahNumber,
         ayahNumber: slice.ayahNumber,
         url: slice.url,
-        startMs: slice.startMs,
-        endMs: slice.endMs,
       }));
     }
     const shubah = getShubahReciter(reciterId);

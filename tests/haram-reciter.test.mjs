@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { HARAM_AYAT, HARAM_RECORDINGS } from '../src/features/quran/services/haram-word-timings-data.ts';
-import { HARAM_RECORDING, loadHaramSurah } from '../src/features/quran/services/haram-word-timings.ts';
+import {
+  HARAM_CLIP_BASE_URL,
+  HARAM_CLIP_LEAD_MS,
+  HARAM_RECORDING,
+  haramClipUrl,
+  loadHaramSurah,
+} from '../src/features/quran/services/haram-word-timings.ts';
 import {
   HARAM_RECITER_ID,
   QuranComContentProvider,
@@ -18,7 +24,7 @@ const provider = new QuranComContentProvider();
 
 test('the Haram prayers are a reciter that plays one ayah at a time', () => {
   assert.equal(isHaramReciter(HARAM_RECITER_ID), true);
-  assert.equal(isFullSurahReciter(HARAM_RECITER_ID), false, 'an ayah is a window, not a whole file');
+  assert.equal(isFullSurahReciter(HARAM_RECITER_ID), false, 'an ayah is its own short clip');
   assert.equal(hasAyahTimings(HARAM_RECITER_ID), false);
   assert.equal(hasWordTimings(HARAM_RECITER_ID), true);
   assert.equal(usesAlignerWordTimings(HARAM_RECITER_ID), true);
@@ -52,22 +58,25 @@ test('every entry points at a real recording and runs forward', () => {
   assert.equal(ayat, 1301, 'the ayat the recordings carry');
 });
 
-test('an uncovered surah has nothing, a covered one plays from its recording', async () => {
+test('an uncovered surah has nothing, a covered one plays its own clips', async () => {
   assert.deepEqual(await loadHaramSurah(12), [], 'سورة يوسف is in no recording');
 
   const slices = await loadHaramSurah(1);
   assert.ok(slices.length >= 6);
   assert.equal(slices[0].ayahNumber, 1);
-  assert.ok(slices[0].url.includes('archive.org/download/'));
+  assert.equal(slices[0].url, haramClipUrl(1, 1));
+  assert.equal(slices[0].url, `${HARAM_CLIP_BASE_URL}/001-001.mp3`);
+  assert.ok(slices[0].startMs >= HARAM_CLIP_LEAD_MS, 'the lead silence comes first');
   const tracks = await provider.getChapterRecitation(HARAM_RECITER_ID, 1);
   assert.equal(tracks.length, slices.length);
   for (const track of tracks) {
     assert.equal(track.surahNumber, 1);
-    assert.ok(track.startMs < track.endMs);
+    assert.equal(track.startMs, undefined, 'a clip is played whole, not as a window');
+    assert.equal(track.url, haramClipUrl(1, track.ayahNumber));
   }
 });
 
-test('the word spans of an ayah come from its own recording', async () => {
+test('the word spans of an ayah sit on its own clip', async () => {
   const timings = await provider.getChapterWordTimings(HARAM_RECITER_ID, 1);
   const slices = await loadHaramSurah(1);
   assert.equal(timings.size, slices.length);

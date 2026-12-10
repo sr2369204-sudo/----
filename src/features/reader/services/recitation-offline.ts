@@ -7,13 +7,11 @@ import {
   type TrackDownloadProgress,
 } from '@/features/reader/services/recitation-download-progress';
 import { planChunks, probeRange, resolveSource } from '@/features/reader/services/recitation-source';
-import { haramPrayerFileName } from '@/features/reader/services/haram-prayer-file';
 import { preferMirror } from '../../quran/services/recitation-mirror.ts';
 import type { AyahTimeSpan, RecitationTrack } from '@/features/quran/services/content-provider';
 import {
   ContentUnavailableError,
   isFullSurahReciter,
-  isHaramReciter,
   quranContentProvider,
 } from '@/features/quran/services/content-provider';
 import type { QuranSurahSummary } from '@/features/quran/types';
@@ -48,20 +46,6 @@ export function getOfflineTrackFile(reciterId: number, track: RecitationTrack): 
 export function getOfflineTrackUri(reciterId: number, track: RecitationTrack): string | null {
   const file = getOfflineTrackFile(reciterId, track);
   return file.exists ? file.uri : null;
-}
-
-/**
- * The file one Haram prayer is stored in. Every ayah inside a prayer shares it:
- * the recording is one long file, not one file per ayah.
- */
-export function getHaramPrayerFile(reciterId: number, url: string): File | null {
-  const name = haramPrayerFileName(url);
-  return name ? new File(getDirectory(reciterId), name) : null;
-}
-
-export function getHaramPrayerUri(reciterId: number, url: string): string | null {
-  const file = getHaramPrayerFile(reciterId, url);
-  return file && file.exists ? file.uri : null;
 }
 
 function getTimingFile(reciterId: number, surahNumber: number): File {
@@ -149,10 +133,10 @@ export async function downloadRecitationTrack(
   track: RecitationTrack,
   options: { onProgress?: (progress: TrackDownloadProgress) => void } = {},
 ): Promise<{ uri: string; stored: boolean }> {
-  if (isHaramReciter(reciterId) || track.startMs !== undefined) {
+  if (track.startMs !== undefined) {
     throw new ContentUnavailableError(
       'invalid-data',
-      'تسجيلات الحرم تُبثّ من الشبكة ولا تُحمَّل على الجهاز.',
+      'هذا المقطع جزء من تسجيل طويل، ولا يُحمَّل وحده على الجهاز.',
     );
   }
   const file = getOfflineTrackFile(reciterId, track);
@@ -404,45 +388,11 @@ async function downloadTrack(
   await downloadUrlToFile(track.url, file, onProgress);
 }
 
-/**
- * Fetches one Haram prayer to the device and answers with the file it now
- * plays from. The prayers are the only recitation that has to come off the
- * network to be heard: every other reciter plays a file that is already on the
- * phone, and a prayer streamed straight into the player never started at all.
- * One copy serves every ayah inside that prayer.
- */
-export async function downloadHaramPrayer(
-  reciterId: number,
-  url: string,
-  onProgress?: (progress: TrackDownloadProgress) => void,
-): Promise<string> {
-  const file = getHaramPrayerFile(reciterId, url);
-  if (!file) {
-    throw new ContentUnavailableError(
-      'invalid-data',
-      'تعذر تجهيز تسجيل الحرم على الجهاز.',
-    );
-  }
-  if (file.exists) {
-    return file.uri;
-  }
-  await downloadUrlToFile(url, file, onProgress);
-  return file.uri;
-}
-
 export async function downloadRecitationSurahs(
   reciterId: number,
   surahNumbers: number[],
   optionsOrProgress?: RecitationDownloadOptions | ((progress: RecitationDownloadProgress) => void),
 ): Promise<{ failed: number; cancelled: boolean }> {
-  // A Haram prayer is one long file holding a few ayat; storing it once per
-  // ayah would copy the same recording hundreds of times, so it streams.
-  if (isHaramReciter(reciterId)) {
-    throw new ContentUnavailableError(
-      'invalid-data',
-      'تسجيلات الحرم تُبثّ من الشبكة ولا تُحمَّل على الجهاز.',
-    );
-  }
   const options: RecitationDownloadOptions =
     typeof optionsOrProgress === 'function' ? { onProgress: optionsOrProgress } : optionsOrProgress ?? {};
   const tracks: RecitationTrack[] = [];
@@ -613,11 +563,10 @@ export function resolveOfflineTracks(
   tracks: RecitationTrack[],
 ): RecitationTrack[] {
   return tracks.map((track) => {
-    // A Haram ayah plays a window inside a prayer, so its stored copy is the
-    // prayer file every ayah in that recording shares.
-    if (isHaramReciter(reciterId) || track.startMs !== undefined) {
-      const prayer = getHaramPrayerUri(reciterId, track.url);
-      return { ...track, url: prayer ?? preferMirror(track.url) };
+    // A window inside a longer recording has no stored copy of its own: the
+    // file it lives in holds many ayat, so it plays from the source.
+    if (track.startMs !== undefined) {
+      return { ...track, url: preferMirror(track.url) };
     }
     return {
       ...track,
