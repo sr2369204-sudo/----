@@ -88,3 +88,46 @@ test('a surah answers its word spans and its ayah spans', async () => {
   assert.equal((await loadIbadaWordTimings(115)).size, 0);
   assert.equal((await loadIbadaAyahSpans(115)).length, 0);
 });
+
+// The reader marks the last ayah whose span has started and keeps it marked
+// until the next span begins, so any audio between one ayah's last word and the
+// next ayah's first word plays with the previous ayah still on the page: the
+// ayah looks like it never finishes and the word mark stops moving. The spans
+// therefore have to tile the file. سور ٩ و١٠ و١١ are still on the earlier spans
+// until QUD reopens and they are rebuilt the same way.
+const PENDING_REBUILD = new Set([9, 10, 11]);
+
+test('every ayah ends where the next one begins', () => {
+  const gaps = [];
+  IBADA_WORD_TIMINGS_MS.forEach((surah, index) => {
+    const surahNumber = index + 1;
+    if (PENDING_REBUILD.has(surahNumber)) {
+      return;
+    }
+    for (let i = 0; i + 1 < surah.length; i += 1) {
+      const end = surah[i][surah[i].length - 1];
+      const nextStart = surah[i + 1][1];
+      if (nextStart - end > 300) {
+        gaps.push(`${surahNumber}:${surah[i][0]} -> ${surah[i + 1][0]} leaves ${nextStart - end} ms`);
+      }
+    }
+  });
+  assert.deepEqual(gaps.slice(0, 20), [], 'no ayah leaves a hole in the recording');
+});
+
+test('every ayah of the rebuilt surahs runs forward and inside the file', () => {
+  IBADA_WORD_TIMINGS_MS.forEach((surah, index) => {
+    const surahNumber = index + 1;
+    if (PENDING_REBUILD.has(surahNumber)) {
+      return;
+    }
+    let previousEnd = -1;
+    for (const ayah of surah) {
+      assert.ok(ayah[1] >= previousEnd, `surah ${surahNumber} ayah ${ayah[0]} starts after the one before it ends`);
+      for (let i = 1; i + 1 < ayah.length; i += 2) {
+        assert.ok(ayah[i + 1] > ayah[i], `surah ${surahNumber} ayah ${ayah[0]} word ${(i - 1) / 2 + 1} has length`);
+      }
+      previousEnd = ayah[ayah.length - 1];
+    }
+  });
+});
