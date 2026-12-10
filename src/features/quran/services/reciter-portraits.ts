@@ -33,7 +33,8 @@ export type ReciterPortraitImageKey =
   | 'abdullah-juhani'
   | 'muhammad-ayyub'
   | 'abdulmohsen-obaikan'
-  | 'saber-abdul-hakam';
+  | 'saber-abdul-hakam'
+  | 'muhammad-obada';
 
 export type ReciterPortrait = {
   imageKey: ReciterPortraitImageKey;
@@ -279,6 +280,15 @@ const portraits: Record<number, ReciterPortrait> = {
     imageKey: 'saber-abdul-hakam',
     sourceUrl: 'https://way2quran.com/ar/reciters/saber-abdel-hakam/shubah-an-asim',
     credit: 'way2quran (media.way2quran.com/imgs/saber-abdel-hakam.jpg)',
+    license: 'Not stated on the page; used at the owner\'s decision',
+  },
+  // محمد عبادة, the whole-surah murattal the app plays: the photo his page
+  // carries on tvquran, a real shot of him reciting.
+  [-(100000 + 902)]: {
+    imageKey: 'muhammad-obada',
+    sourceUrl:
+      'https://www.tvquran.com/ar/scholar/371/profile/%D9%85%D8%AD%D9%85%D8%AF-%D8%B9%D8%A8%D8%A7%D8%AF%D8%A9',
+    credit: 'tvquran',
     license: 'Not stated on the page; used at the owner\'s decision',
   },
 };
