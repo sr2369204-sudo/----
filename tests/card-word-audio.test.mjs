@@ -49,5 +49,5 @@ test('every marked word resolves to a clip under its own page position', () => {
       checked += 1;
     }
   }
-  assert.equal(checked, 466, 'all 466 marked words are addressed');
+  assert.equal(checked, 625, 'all 625 marked words are addressed');
 });

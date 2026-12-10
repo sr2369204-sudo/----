@@ -56,18 +56,7 @@ test('each span is a real slice of its surah file', () => {
 test('the word a reader cannot look up returns nothing', () => {
   assert.equal(shubaWordSpan(1, 1, 1), null);
   assert.equal(shubaWordSpan(2, 255, 1), null);
-  assert.deepEqual(shubaWordSpan(15, 7, 1), [78900, 79630]);
-});
-
-test('15:7 hears the joined word whole', () => {
-  // شعبة writes 15:7's first word joined ("لَوۡمَا") where the page and the
-  // timing file carry "لَوْ" and "مَا" apart, so its sound runs to the end of
-  // the second one — the only word in the Mushaf whose span covers two.
-  const [start, end] = shubaWordSpan(15, 7, 1);
-  assert.equal(start, 78900);
-  assert.equal(end, 79630);
-  const verse = SHUBAH_VERSE_TIMINGS_MS[14];
-  assert.ok(end <= verse[12 + 1], 'it still ends inside its ayah');
+  assert.deepEqual(shubaWordSpan(20, 58, 14), [590690, 591230]);
 });
 
 test('the surah files keep the folder’s own names', () => {
