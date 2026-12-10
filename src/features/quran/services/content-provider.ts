@@ -10,6 +10,11 @@ import {
   loadIbadaWordTimings,
 } from './ibada-word-timings.ts';
 import { MAHER_MUJAWWAD_VERSE_TIMINGS_MS } from './maher-mujawwad-verse-timings.ts';
+import {
+  MAHER_RECORDING,
+  loadMaherAyahSpans,
+  loadMaherWordTimings,
+} from './maher-word-timings.ts';
 import { SHUBAH_VERSE_TIMINGS_MS } from './shubah-verse-timings.ts';
 import type {
   AyahSearchResult,
@@ -72,6 +77,11 @@ export type TimedReciter = {
  * The murattal of محمد عبادة: the whole mushaf on the app's own bucket, taken
  * from Way2Quran, with the word timings of those files shipped inside the app
  * (see `ibada-word-timings.ts`).
+ *
+ * The murattal of ماهر المعيقلي: the whole mushaf on the app's own bucket, taken
+ * from everyayah, with the word timings of those files shipped inside the app
+ * (see `maher-word-timings.ts`). Its own entry, apart from the المجود recording
+ * above, which is a different recitation.
  */
 export const TIMED_RECITERS: TimedReciter[] = [
   {
@@ -103,6 +113,16 @@ export const TIMED_RECITERS: TimedReciter[] = [
     bundledTimings: null,
     bundledWordTimings: loadIbadaWordTimings,
     wordDerivedAyahSpans: loadIbadaAyahSpans,
+  },
+  {
+    timingId: MAHER_RECORDING.timingId,
+    name: MAHER_RECORDING.name,
+    style: MAHER_RECORDING.style,
+    folder: MAHER_RECORDING.folder,
+    surahUrls: null,
+    bundledTimings: null,
+    bundledWordTimings: loadMaherWordTimings,
+    wordDerivedAyahSpans: loadMaherAyahSpans,
   },
 ];
 

@@ -301,6 +301,8 @@ const reciterPortraitAliases: Record<number, number> = {
   // The Haram prayers of ماهر المعيقلي: the same man, so the same photo, which
   // Wikimedia Commons carries under CC0.
   [-300001]: 102,
+  // The murattal of ماهر المعيقلي: the same man again, so the same photo.
+  [-100903]: 102,
   [-178]: 178,
   [-217]: 217,
   [-253]: 253,

@@ -793,10 +793,10 @@ test('the Hafs list is the playable quran.com reciters plus the everyayah sets',
   const reciters = await new QuranComContentProvider().getReciters();
   const ids = reciters.map((reciter) => reciter.id).sort((left, right) => left - right);
   // 7 answers an ayah request, 97 does not, the two everyayah sets follow, and
-  // then the whole-surah timed reciters (timing ids 133, 901 and 902). The Haram
-  // prayers are not here: they are only listed when the developer switch in the
-  // settings asks for them.
-  assert.deepEqual(ids, [-100902, -100901, -100133, -102, -92, 7]);
+  // then the whole-surah timed reciters (timing ids 133, 901, 902 and 903). The
+  // Haram prayers are not here: they are only listed when the developer switch
+  // in the settings asks for them.
+  assert.deepEqual(ids, [-100903, -100902, -100901, -100133, -102, -92, 7]);
   assert.equal(
     reciters.some((reciter) => reciter.id === -300001),
     false,
