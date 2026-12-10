@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { Link } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -188,6 +189,11 @@ export default function QuranHeartScreen() {
 
   const handleDownloadUpdate = apkInstall.start;
 
+  const mapAnchor = useTourAnchor('heart-map');
+  const multiAnchor = useTourAnchor('heart-multiselect');
+  const colorsAnchor = useTourAnchor('heart-colors');
+  useChapterAutoStart('heart');
+
   return (
     <SafeAreaView style={StyleSheet.flatten([styles.safeArea, { backgroundColor: colors.background }])}>
       <View style={styles.header}>
@@ -287,6 +293,7 @@ export default function QuranHeartScreen() {
               </Pressable>
 
               <Pressable
+                ref={multiAnchor}
                 accessibilityRole="button"
                 accessibilityLabel="تحديد عدة سور دفعة واحدة"
                 onPress={handleToggleSelectionMode}
@@ -299,6 +306,7 @@ export default function QuranHeartScreen() {
               </Pressable>
 
               <Pressable
+                ref={colorsAnchor}
                 accessibilityRole="button"
                 accessibilityLabel="تخصيص ألوان القلب"
                 onPress={() => setAppearanceOpen(true)}
@@ -407,6 +415,7 @@ export default function QuranHeartScreen() {
           )}
         </View>
       ) : loaded ? (
+        <View ref={mapAnchor}>
         <QuranHeartMap
           memorized={memorized}
           focusedSurah={focusedSurah}
@@ -415,6 +424,7 @@ export default function QuranHeartScreen() {
           palette={palette}
           onPressSurah={handlePressSurah}
         />
+        </View>
       ) : (
         <View style={styles.loading}>
           <ActivityIndicator size="small" color={colors.primary} />

@@ -14,16 +14,42 @@ import {
  * can only point at something that is on screen right now. Each chapter ends by
  * handing over to the next one, so the whole app still reads as one journey.
  */
-export type ChapterId = 'home' | 'reader' | 'khatma' | 'prayer' | 'azkar';
+export type ChapterId =
+  | 'home'
+  | 'reader'
+  | 'khatma'
+  | 'prayer'
+  | 'adhan'
+  | 'azkar'
+  | 'tajweed'
+  | 'heart'
+  | 'settings'
+  | 'occasions';
 
-export const CHAPTER_ORDER: ChapterId[] = ['home', 'reader', 'khatma', 'prayer', 'azkar'];
+export const CHAPTER_ORDER: ChapterId[] = [
+  'home',
+  'reader',
+  'khatma',
+  'prayer',
+  'adhan',
+  'azkar',
+  'tajweed',
+  'heart',
+  'settings',
+  'occasions',
+];
 
 export const CHAPTER_ROUTE: Record<ChapterId, string> = {
   home: '/',
   reader: '/reader',
   khatma: '/khatma',
   prayer: '/prayer-times',
+  adhan: '/adhan-settings',
   azkar: '/azkar',
+  tajweed: '/tajweed',
+  heart: '/heart',
+  settings: '/settings',
+  occasions: '/occasions',
 };
 
 export const CHAPTER_TITLE: Record<ChapterId, string> = {
@@ -31,7 +57,12 @@ export const CHAPTER_TITLE: Record<ChapterId, string> = {
   reader: 'المصحف',
   khatma: 'الختمة',
   prayer: 'الصلاة',
+  adhan: 'الأذان',
   azkar: 'الأذكار',
+  tajweed: 'التجويد',
+  heart: 'قلب القرآن',
+  settings: 'الإعدادات',
+  occasions: 'المناسبات',
 };
 
 export function chapterOfTour(tourId: string | null): ChapterId | null {

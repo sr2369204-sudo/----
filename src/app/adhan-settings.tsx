@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { startActivityAsync } from 'expo-intent-launcher';
 import { useAudioPlayer } from 'expo-audio';
 import { router } from 'expo-router';
@@ -200,6 +201,12 @@ export default function AdhanSettingsScreen() {
   const nativeStatus = nativeAdhanStatus();
   const credits = MUEZZINS.filter((entry) => entry.credit);
 
+  const enableAnchor = useTourAnchor('adhan-enable');
+  const stripAnchor = useTourAnchor('adhan-strip');
+  const muezzinAnchor = useTourAnchor('adhan-muezzin');
+  const imagesAnchor = useTourAnchor('adhan-images');
+  useChapterAutoStart('adhan');
+
   return (
     <GlassBackground palette={glass}>
       <SafeAreaView style={styles.safe}>
@@ -218,6 +225,7 @@ export default function AdhanSettingsScreen() {
             </View>
           </View>
 
+          <View ref={enableAnchor}>
           <GlassCard palette={glass} style={styles.row}>
             <Switch value={settings.enabled} onValueChange={(v) => void toggleEnabled(v)} />
             <View style={styles.rowText}>
@@ -227,8 +235,10 @@ export default function AdhanSettingsScreen() {
               </Text>
             </View>
           </GlassCard>
+          </View>
 
           {Platform.OS === 'android' ? (
+            <View ref={stripAnchor}>
             <GlassCard palette={glass} style={styles.row}>
               <Switch value={barOn} onValueChange={(v) => void toggleBar(v)} />
               <View style={styles.rowText}>
@@ -238,6 +248,7 @@ export default function AdhanSettingsScreen() {
                 </Text>
               </View>
             </GlassCard>
+            </View>
           ) : null}
           {Platform.OS === 'android' ? (
             <Pressable accessibilityRole="button" disabled={barChecking} onPress={() => void checkBar()}>
@@ -260,6 +271,7 @@ export default function AdhanSettingsScreen() {
           {notice ? <Text style={[styles.notice, { color: glass.gold }]}>{notice}</Text> : null}
 
           <Text style={[styles.section, { color: glass.gold }]}>الصلوات</Text>
+          <View ref={muezzinAnchor}>
           {ADHAN_PRAYERS.map((id) => (
             <GlassCard key={id} palette={glass} style={[styles.row, styles.rowSmall]}>
               <Switch
@@ -285,6 +297,7 @@ export default function AdhanSettingsScreen() {
               </Pressable>
             </GlassCard>
           ))}
+          </View>
 
           <Pressable
             accessibilityRole="button"
@@ -313,7 +326,10 @@ export default function AdhanSettingsScreen() {
             </GlassCard>
           </Pressable>
 
-          <Pressable accessibilityRole="button" onPress={() => router.push('/adhan-images')}>
+          <Pressable
+            ref={imagesAnchor}
+            accessibilityRole="button"
+            onPress={() => router.push('/adhan-images')}>
             <GlassCard palette={glass} style={styles.row}>
               <Ionicons name="chevron-back" size={20} color={glass.textSecondary} />
               <View style={styles.rowText}>

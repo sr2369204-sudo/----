@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { router, Link } from 'expo-router';
 import { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -94,6 +95,9 @@ export default function OccasionsScreen() {
   const filled = Math.round(ringFraction * SEGMENTS);
   const rest = entries.filter((entry) => entry.id !== next?.id);
 
+  const heroAnchor = useTourAnchor('occasions-hero');
+  useChapterAutoStart('occasions');
+
   return (
     <GlassBackground palette={glass}>
       <SafeAreaView style={styles.safe}>
@@ -120,6 +124,7 @@ export default function OccasionsScreen() {
           <View style={styles.gap} />
 
           {next ? (
+            <View ref={heroAnchor}>
             <HeroBox palette={glass} height={176}>
               <View style={styles.heroRow}>
                 <View style={styles.heroText}>
@@ -156,6 +161,7 @@ export default function OccasionsScreen() {
                 <Text style={[styles.segmentLabel, { color: glass.heroText }]}>{next.hijriLabel}</Text>
               </View>
             </HeroBox>
+            </View>
           ) : null}
 
           {rest.map((entry) => (

@@ -124,6 +124,16 @@ export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
 }
 
 /**
+ * The id of the step on screen right now, or null when no chapter is running.
+ * A screen that has to change its own state for a step (the reader opening the
+ * word menu) watches this instead of guessing from timers.
+ */
+export function useTourStepId(): string | null {
+  const { currentStep, isActive } = useTour();
+  return isActive ? (currentStep?.id ?? null) : null;
+}
+
+/**
  * The ref for a view a step should point at. Screens attach it directly, so the
  * tour never has to keep a second copy of the node.
  */

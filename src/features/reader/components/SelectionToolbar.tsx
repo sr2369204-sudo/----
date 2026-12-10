@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { KHATMA_KIND_TEXT, type KhatmaKind } from '@/features/khatma/services/khatma';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -51,6 +51,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 import { TafsirStoryViewer, type TafsirStoryItem } from '@/features/reader/components/TafsirStoryViewer';
+import { useTourAnchor } from '@/features/onboarding';
 const HIGHLIGHT_COLORS = [
   '#FFD54F',
   '#AED581',
@@ -698,12 +699,15 @@ function Toolbar({
           ? 'تمييز النص'
           : 'نتائج البحث';
 
+  const ringAnchor = useTourAnchor('sel-ring');
+
   return (
     <>
       <View
         style={[styles.overlay, panel === 'meaning' && styles.hidden]}
         pointerEvents={panel === 'meaning' ? 'none' : 'box-none'}>
         <View
+          ref={ringAnchor}
           style={styles.ring}
           pointerEvents="box-none">
           <Pressable
@@ -725,15 +729,11 @@ function Toolbar({
           {actions.map((action, index) => {
             const point = layout.points[index];
             return (
-              <View
+              <RingSlot
                 key={action.key}
-                style={[
-                  styles.iconWrap,
-                  {
-                    left: point.left,
-                    top: point.top,
-                  },
-                ]}>
+                anchorId={`sel-${action.key}`}
+                left={point.left}
+                top={point.top}>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={action.label}
@@ -758,7 +758,7 @@ function Toolbar({
                     color={action.active ? palette.background : palette.text}
                   />
                 </Pressable>
-              </View>
+              </RingSlot>
             );
           })}
         </View>
@@ -1943,3 +1943,26 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 });
+
+/**
+ * One slot of the tools ring. It carries its own tour anchor, so a step can
+ * point at the exact button instead of at the whole ring.
+ */
+function RingSlot({
+  anchorId,
+  left,
+  top,
+  children,
+}: {
+  anchorId: string;
+  left: number;
+  top: number;
+  children: ReactNode;
+}) {
+  const anchor = useTourAnchor(anchorId);
+  return (
+    <View ref={anchor} style={[styles.iconWrap, { left, top }]}>
+      {children}
+    </View>
+  );
+}
