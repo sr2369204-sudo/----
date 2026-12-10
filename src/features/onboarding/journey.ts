@@ -157,7 +157,10 @@ export const useJourney = create<JourneyState>((set, get) => ({
   },
 
   request: (chapter, navigate = true) =>
-    set({ pending: chapter, pendingAt: Date.now(), navigate }),
+    // `current` records that he is heading into this chapter, not only that a
+    // screen change is pending. If the hand-over itself is lost on the way (the
+    // screen mounts without it), the chapter can still be armed from here.
+    set({ pending: chapter, pendingAt: Date.now(), navigate, current: chapter, currentStep: 0 }),
 
   clearNavigate: () => set({ navigate: false }),
 

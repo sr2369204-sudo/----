@@ -15,7 +15,8 @@ import { resolveScrollOffset, type ScrollAlign } from './scroll';
  * retry rather than freeze.
  */
 export function measureTarget(
-  ref: RefObject<View | null> | undefined | null
+  ref: RefObject<View | null> | undefined | null,
+  timeoutMs = 250
 ): Promise<TargetRect | null> {
   return new Promise((resolve) => {
     const node = ref?.current as
@@ -28,13 +29,30 @@ export function measureTarget(
       return;
     }
 
-    node.measureInWindow((x, y, width, height) => {
-      if (!isFinite(x) || !isFinite(y) || (width === 0 && height === 0)) {
-        resolve(null);
-        return;
-      }
-      resolve({ x, y, width, height });
-    });
+    // A host view that never calls back (not attached, mid-teardown, or a node the
+    // native side quietly drops) must not hang the measurement. A promise that
+    // never settles meant the spotlight never appeared AND the tour stayed active
+    // with no card on it, which reads as a frozen screen with no way forward.
+    let settled = false;
+    const finish = (rect: TargetRect | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(rect);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+
+    try {
+      node.measureInWindow((x, y, width, height) => {
+        if (!isFinite(x) || !isFinite(y) || (width === 0 && height === 0)) {
+          finish(null);
+          return;
+        }
+        finish({ x, y, width, height });
+      });
+    } catch {
+      finish(null);
+    }
   });
 }
 
