@@ -9,6 +9,7 @@ import {
   markChapterSeen,
   markTourStarted,
   saveCheckpoint,
+  takeTourReset,
 } from './tour-progress';
 
 /**
@@ -109,8 +110,6 @@ type JourneyState = {
    * it at the step he had reached instead of starting the journey over.
    */
   interrupt: (chapter: ChapterId, step: number) => void;
-  /** Where a resuming chapter should start. */
-  resumeStepFor: (chapter: ChapterId) => number;
   restart: () => Promise<void>;
 };
 
@@ -127,9 +126,11 @@ export const useJourney = create<JourneyState>((set, get) => ({
     if (get().hydrated) {
       return;
     }
-    const stored = await loadSeenChapters();
+    // A new build of the tour starts over for everyone, once.
+    const fresh = await takeTourReset();
+    const stored = fresh ? [] : await loadSeenChapters();
     const seen = stored.filter((id): id is ChapterId => CHAPTER_ORDER.includes(id as ChapterId));
-    const checkpoint = await loadCheckpoint();
+    const checkpoint = fresh ? null : await loadCheckpoint();
     const interrupted =
       checkpoint && CHAPTER_ORDER.includes(checkpoint.chapter as ChapterId)
         ? (checkpoint.chapter as ChapterId)
@@ -137,7 +138,7 @@ export const useJourney = create<JourneyState>((set, get) => ({
     // An unfinished chapter wins over everything: he walked away from it, he did
     // not finish it, so the journey waits on the screen he left rather than
     // arming a new one. Otherwise only a first run arms the tour by itself.
-    const firstRun = !(await hasTourStarted());
+    const firstRun = fresh || !(await hasTourStarted());
     const pending = interrupted ?? (firstRun ? 'home' : null);
     set({
       seen,
@@ -176,8 +177,6 @@ export const useJourney = create<JourneyState>((set, get) => ({
     });
     void saveCheckpoint({ chapter, step });
   },
-
-  resumeStepFor: (chapter) => (get().current === chapter ? get().currentStep : 0),
 
   finish: async (chapter) => {
     const seen = get().seen;
@@ -226,6 +225,9 @@ export function continueJourney(chapter: ChapterId): void {
 /** Open a chapter on its own screen, e.g. from the settings row. */
 export function openChapter(chapter: ChapterId): void {
   // He tapped the row himself, so this screen opens the chapter's screen by hand.
+  // It starts from the top: pressing "start the tour" means start, not resume the
+  // step he happened to walk away from.
+  useJourney.setState({ current: null, currentStep: 0 });
   useJourney.getState().request(chapter, false);
   if (CHAPTER_ROUTE[chapter] === '/') {
     router.push('/');

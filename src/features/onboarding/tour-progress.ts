@@ -14,6 +14,13 @@ const STARTED_KEY = 'onboarding.tour.started';
  * half-seen chapter as done.
  */
 const CURRENT_KEY = 'onboarding.tour.current';
+/**
+ * Which build of the tour this device has seen. Bump it when the tour changes
+ * enough that everyone should walk it again: the old "seen" chapters are then
+ * forgotten once, on the first launch after the update.
+ */
+const VERSION_KEY = 'onboarding.tour.version';
+const TOUR_VERSION = '2';
 
 let database: SQLiteDatabase | null = null;
 let cache: string[] | null = null;
@@ -154,5 +161,39 @@ export async function saveCheckpoint(checkpoint: TourCheckpoint | null): Promise
     );
   } catch (error) {
     console.error('تعذر حفظ موضع الجولة.', error);
+  }
+}
+
+/**
+ * True when this build of the tour has not run on this device yet, and clears
+ * the record of the previous one so the new tour starts from the top. Without
+ * this, a device that had already seen (or half-seen) the old tour would never
+ * see the new one.
+ */
+export async function takeTourReset(): Promise<boolean> {
+  if (!database) {
+    return false;
+  }
+  try {
+    const row = await database.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      VERSION_KEY,
+    );
+    if (row?.value === TOUR_VERSION) {
+      return false;
+    }
+    await database.runAsync(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      VERSION_KEY,
+      TOUR_VERSION,
+      new Date().toISOString(),
+    );
+    await writeSeen([]);
+    await database.runAsync('DELETE FROM app_settings WHERE key IN (?, ?)', STARTED_KEY, CURRENT_KEY);
+    return true;
+  } catch (error) {
+    console.error('تعذر تهيئة جولة جديدة.', error);
+    return false;
   }
 }

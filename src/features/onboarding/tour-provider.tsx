@@ -73,8 +73,9 @@ export function OnboardingTourProvider({
 
 /**
  * If he taps through the spotlight and lands on another screen, the chapter he
- * was in no longer has anything to point at, so it ends quietly instead of
- * leaving a scrim over a screen it does not belong to.
+ * was in no longer has anything to point at, so it pauses instead of leaving a
+ * scrim over a screen it does not belong to. The step he reached is remembered,
+ * and the chapter picks up there when he comes back.
  */
 function TourScreenGuard() {
   const pathname = usePathname();
