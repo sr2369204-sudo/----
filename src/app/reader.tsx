@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/immutability -- expo-audio exposes `loop` and
    `playbackRate` on AudioPlayer/AudioPlaylist only as mutable properties. */
 import { Link, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useTour } from 'guideway';
+import { useTour } from '@/features/onboarding/guideway';
 import { Ionicons } from '@expo/vector-icons';
 import { toDateKey } from '@/features/memorization/services/review-schedule';
 import { KhatmaPickSheet } from '@/features/khatma/components/khatma-pick-sheet';

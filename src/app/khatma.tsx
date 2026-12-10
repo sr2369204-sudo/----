@@ -362,7 +362,6 @@ export default function KhatmaScreen() {
   const listAnchor = useTourAnchor<ScrollViewInstance>('khatma-list');
   useChapterAutoStart('khatma');
 
-  const setupAnchor = useTourAnchor('khatma-setup');
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
@@ -451,7 +450,6 @@ export default function KhatmaScreen() {
           </>
         ) : showSetup || !khatma || !status ? (
           <>
-            <View ref={setupAnchor}>
             <GlassSurface variant="emerald" radius={Radius.xl} contentStyle={styles.setupHero}>
               <ConcentricRings size={200} opacity={0.1} style={styles.heroRings} />
               <IslamicArch width={56} opacity={0.16} style={styles.heroArch} />
@@ -459,7 +457,6 @@ export default function KhatmaScreen() {
               <Text style={styles.setupTitle}>ابدأ ختمة جديدة</Text>
               <Text style={styles.setupSub}>اختر النوع والنطاق والمدة، وسنحسب لك ورد كل يوم.</Text>
             </GlassSurface>
-            </View>
 
             <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               {sectionHead(1, 'نوع الختمة')}

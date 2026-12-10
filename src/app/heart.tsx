@@ -192,7 +192,7 @@ export default function QuranHeartScreen() {
   const mapAnchor = useTourAnchor('heart-map');
   const multiAnchor = useTourAnchor('heart-multiselect');
   const colorsAnchor = useTourAnchor('heart-colors');
-  useChapterAutoStart('heart');
+  useChapterAutoStart('heart', loaded);
 
   return (
     <SafeAreaView style={StyleSheet.flatten([styles.safeArea, { backgroundColor: colors.background }])}>

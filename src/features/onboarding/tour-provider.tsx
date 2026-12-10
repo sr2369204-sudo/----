@@ -1,6 +1,6 @@
-import { usePathname } from 'expo-router';
+import { usePathname, useRouter } from 'expo-router';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { TourProvider, useTour, useTourTarget } from 'guideway';
+import { TourProvider, useTour, useTourTarget } from './guideway';
 import { useEffect, useMemo, type ReactNode, type RefObject } from 'react';
 import type { FlatList, ScrollView, ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -56,6 +56,8 @@ export function OnboardingTourProvider({
       theme={theme}
       colorScheme={dark ? 'dark' : 'light'}
       tooltipComponent={TourTooltip}
+      // Only the tooltip's safe-area margins use these; the spotlight hole is
+      // placed from the raw measured rect (see guideway/TourProvider.tsx).
       insets={insets}
       // The spotlight hole stays tappable, so a step can say "try it" and he
       // really uses the element instead of watching a slideshow.
@@ -64,18 +66,20 @@ export function OnboardingTourProvider({
     >
       {children}
       <TourScreenGuard />
+      <JourneyNavigator />
     </TourProvider>
   );
 }
 
 /**
  * If he taps through the spotlight and lands on another screen, the chapter he
- * was in no longer has anything to point at, so it ends quietly instead of
- * leaving a scrim over a screen it does not belong to.
+ * was in no longer has anything to point at, so it pauses instead of leaving a
+ * scrim over a screen it does not belong to. The step he reached is remembered,
+ * and the chapter picks up there when he comes back.
  */
 function TourScreenGuard() {
   const pathname = usePathname();
-  const { activeTourId, isActive, stop } = useTour();
+  const { activeTourId, isActive, stepIndex, stop } = useTour();
 
   useEffect(() => {
     if (!isActive) {
@@ -86,9 +90,53 @@ function TourScreenGuard() {
       return;
     }
     if (pathname !== CHAPTER_ROUTE[chapter]) {
+      const journey = useJourney.getState();
+      // A hand-over to the next chapter is already waiting for its screen: the
+      // pathname is changing because the journey asked it to, not because he
+      // walked out, so the chapter he just finished must not be re-armed.
+      if (journey.pending && journey.pending !== chapter) {
+        return;
+      }
+      // Leaving the chapter's screen is a pause, not a finish. The step he had
+      // reached is remembered, so coming back resumes the chapter there and the
+      // journey is not counted as done.
+      journey.interrupt(chapter, Math.max(0, stepIndex));
       stop();
     }
-  }, [activeTourId, isActive, pathname, stop]);
+  }, [activeTourId, isActive, pathname, stepIndex, stop]);
+
+  return null;
+}
+
+/**
+ * Opens the screen a finished chapter hands over to.
+ *
+ * It waits for the tour to be idle first: pushing a route while the old tour is
+ * still active is what left the journey stuck on the home screen.
+ */
+function JourneyNavigator() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { isActive } = useTour();
+  const pending = useJourney((state) => state.pending);
+  const navigate = useJourney((state) => state.navigate);
+
+  useEffect(() => {
+    if (!pending || !navigate || isActive) {
+      return;
+    }
+    const route = CHAPTER_ROUTE[pending];
+    if (pathname === route) {
+      useJourney.getState().clearNavigate();
+      return;
+    }
+    // One frame clear of the tooltip's exit, then go.
+    const timer = setTimeout(() => {
+      useJourney.getState().clearNavigate();
+      router.push(route as never);
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [isActive, navigate, pathname, pending, router]);
 
   return null;
 }
@@ -104,23 +152,33 @@ export function useChapterAutoStart(chapter: ChapterId, ready = true): void {
   const { start, isActive } = useTour();
   const pending = useJourney((state) => state.pending);
   const pendingAt = useJourney((state) => state.pendingAt);
+  const current = useJourney((state) => state.current);
+  const currentStep = useJourney((state) => state.currentStep);
+  const resuming = current === chapter;
 
   useEffect(() => {
     if (!ready || pending !== chapter || isActive) {
       return;
     }
-    if (pendingAt !== null && Date.now() - pendingAt > PENDING_MAX_AGE_MS) {
+    // A hand-over from the previous chapter goes stale; an interrupted chapter
+    // does not, because he may come back to its screen much later.
+    if (
+      !resuming &&
+      pendingAt !== null &&
+      Date.now() - pendingAt > PENDING_MAX_AGE_MS
+    ) {
       useJourney.setState({ pending: null, pendingAt: null });
       return;
     }
-    // The targets register on mount; a beat after that the screen is measured
-    // correctly, including the first frame of a FlatList header.
+    const fromIndex = resuming ? currentStep : 0;
+    // The targets register on mount. The spotlight waits for a rect that holds
+    // still, so this only needs to clear the screen's own entrance animation.
     const timer = setTimeout(() => {
       useJourney.getState().consume();
-      start(TOUR_ID[chapter]);
-    }, 650);
+      start(TOUR_ID[chapter], { fromIndex });
+    }, 320);
     return () => clearTimeout(timer);
-  }, [chapter, isActive, pending, pendingAt, ready, start]);
+  }, [chapter, currentStep, isActive, pending, pendingAt, ready, resuming, start]);
 }
 
 /**

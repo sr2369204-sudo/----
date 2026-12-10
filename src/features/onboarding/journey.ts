@@ -4,9 +4,12 @@ import { create } from 'zustand';
 import {
   clearSeenChapters,
   hasTourStarted,
+  loadCheckpoint,
   loadSeenChapters,
   markChapterSeen,
   markTourStarted,
+  saveCheckpoint,
+  takeTourReset,
 } from './tour-progress';
 
 /**
@@ -85,11 +88,28 @@ type JourneyState = {
   pendingAt: number | null;
   /** Chapters he has already walked through. */
   seen: ChapterId[];
+  /** The chapter he is inside right now, and the step he reached in it. */
+  current: ChapterId | null;
+  currentStep: number;
+  /**
+   * Whether the pending chapter also needs its screen opened. A hand-over to the
+   * next chapter does; resuming the chapter he walked out of does not, because
+   * going back there is his own move.
+   */
+  navigate: boolean;
   hydrated: boolean;
   hydrate: () => Promise<void>;
-  request: (chapter: ChapterId) => void;
+  request: (chapter: ChapterId, navigate?: boolean) => void;
+  /** The screen change for the pending chapter has been made. */
+  clearNavigate: () => void;
   consume: () => ChapterId | null;
   finish: (chapter: ChapterId) => Promise<void>;
+  /**
+   * The tour was cut short, not finished: he opened a tile, or left the screen.
+   * The chapter stays the one he is in, so coming back to that screen resumes
+   * it at the step he had reached instead of starting the journey over.
+   */
+  interrupt: (chapter: ChapterId, step: number) => void;
   restart: () => Promise<void>;
 };
 
@@ -97,51 +117,100 @@ export const useJourney = create<JourneyState>((set, get) => ({
   pending: null,
   pendingAt: null,
   seen: [],
+  current: null,
+  currentStep: 0,
+  navigate: false,
   hydrated: false,
 
   hydrate: async () => {
     if (get().hydrated) {
       return;
     }
-    const stored = await loadSeenChapters();
+    // A new build of the tour starts over for everyone, once.
+    const fresh = await takeTourReset();
+    const stored = fresh ? [] : await loadSeenChapters();
     const seen = stored.filter((id): id is ChapterId => CHAPTER_ORDER.includes(id as ChapterId));
-    // Only a first run arms the tour by itself. After that it never starts on
-    // its own again, so a skipped chapter does not come back every launch.
-    const firstRun = !(await hasTourStarted());
+    const checkpoint = fresh ? null : await loadCheckpoint();
+    const interrupted =
+      checkpoint && CHAPTER_ORDER.includes(checkpoint.chapter as ChapterId)
+        ? (checkpoint.chapter as ChapterId)
+        : null;
+    // An unfinished chapter wins over everything: he walked away from it, he did
+    // not finish it, so the journey waits on the screen he left rather than
+    // arming a new one. Otherwise only a first run arms the tour by itself.
+    const firstRun = fresh || !(await hasTourStarted());
+    const pending = interrupted ?? (firstRun ? 'home' : null);
     set({
       seen,
       hydrated: true,
-      pending: firstRun ? 'home' : null,
-      pendingAt: firstRun ? Date.now() : null,
+      current: interrupted,
+      currentStep: interrupted && checkpoint ? checkpoint.step : 0,
+      pending,
+      pendingAt: pending ? Date.now() : null,
+      navigate: false,
     });
   },
 
-  request: (chapter) => set({ pending: chapter, pendingAt: Date.now() }),
+  request: (chapter, navigate = true) =>
+    set({ pending: chapter, pendingAt: Date.now(), navigate }),
+
+  clearNavigate: () => set({ navigate: false }),
 
   consume: () => {
     const pending = get().pending;
-    set({ pending: null, pendingAt: null });
+    set({ pending: null, pendingAt: null, current: pending, currentStep: 0 });
     void markTourStarted();
+    if (pending) {
+      void saveCheckpoint({ chapter: pending, step: 0 });
+    }
     return pending;
+  },
+
+  interrupt: (chapter, step) => {
+    set({
+      current: chapter,
+      currentStep: step,
+      pending: chapter,
+      pendingAt: Date.now(),
+      // Not a hand-over: the chapter is waiting on its own screen, not this one.
+      navigate: false,
+    });
+    void saveCheckpoint({ chapter, step });
   },
 
   finish: async (chapter) => {
     const seen = get().seen;
-    if (!seen.includes(chapter)) {
-      set({ seen: [...seen, chapter] });
-    }
+    set({
+      seen: seen.includes(chapter) ? seen : [...seen, chapter],
+      current: null,
+      currentStep: 0,
+    });
+    await saveCheckpoint(null);
     await markChapterSeen(chapter);
   },
 
   restart: async () => {
     await clearSeenChapters();
-    set({ seen: [], pending: 'home', pendingAt: Date.now() });
+    await saveCheckpoint(null);
+    set({
+      seen: [],
+      current: null,
+      currentStep: 0,
+      pending: 'home',
+      pendingAt: Date.now(),
+      navigate: true,
+    });
   },
 }));
 
 /**
- * The end of a chapter: remember it, then hand over to the next screen so its
- * own chapter can start as soon as the screen is laid out.
+ * The chapter is finished: mark it, and hand the next one over.
+ *
+ * The screen change is left to <JourneyNavigator>, which waits until the tour
+ * has actually gone idle. Pushing the route from inside the last step's
+ * completion ran while the old tour was still active, so the new screen saw a
+ * tour already running and never armed its own chapter, and the guard tore the
+ * old one down mid-push: the journey ended on the home screen.
  */
 export function continueJourney(chapter: ChapterId): void {
   const journey = useJourney.getState();
@@ -151,12 +220,15 @@ export function continueJourney(chapter: ChapterId): void {
     return;
   }
   journey.request(next);
-  router.push(CHAPTER_ROUTE[next] as never);
 }
 
 /** Open a chapter on its own screen, e.g. from the settings row. */
 export function openChapter(chapter: ChapterId): void {
-  useJourney.getState().request(chapter);
+  // He tapped the row himself, so this screen opens the chapter's screen by hand.
+  // It starts from the top: pressing "start the tour" means start, not resume the
+  // step he happened to walk away from.
+  useJourney.setState({ current: null, currentStep: 0 });
+  useJourney.getState().request(chapter, false);
   if (CHAPTER_ROUTE[chapter] === '/') {
     router.push('/');
     return;

@@ -1,6 +1,6 @@
-import type { TourDefinition } from 'guideway';
+import type { TourDefinition } from './guideway';
 
-import { continueJourney, useJourney, type ChapterId } from './journey';
+import { continueJourney, type ChapterId } from './journey';
 
 /**
  * One spotlight step's look. The id is the same id the screen registers with
@@ -41,7 +41,6 @@ export const STEP_META: Record<string, StepMeta> = {
 
   'khatma-top': { icon: 'ribbon' },
   'khatma-list': { icon: 'stats-chart' },
-  'khatma-setup': { icon: 'options' },
 
   'prayer-hero': { icon: 'time' },
   'prayer-bell': { icon: 'notifications' },
@@ -87,7 +86,7 @@ export const TOURS: TourDefinition[] = [
   {
     id: TOUR_ID.home,
     onComplete: () => continueJourney('home'),
-    onSkip: () => void useJourney.getState().finish('home'),
+    onSkip: () => continueJourney('home'),
     steps: [
       {
         id: 'home-search',
@@ -157,7 +156,7 @@ export const TOURS: TourDefinition[] = [
   {
     id: TOUR_ID.reader,
     onComplete: () => continueJourney('reader'),
-    onSkip: () => void useJourney.getState().finish('reader'),
+    onSkip: () => continueJourney('reader'),
     steps: [
       {
         id: 'reader-page',
@@ -262,7 +261,7 @@ export const TOURS: TourDefinition[] = [
   {
     id: TOUR_ID.khatma,
     onComplete: () => continueJourney('khatma'),
-    onSkip: () => void useJourney.getState().finish('khatma'),
+    onSkip: () => continueJourney('khatma'),
     steps: [
       {
         id: 'khatma-top',
@@ -278,19 +277,12 @@ export const TOURS: TourDefinition[] = [
         cutout: { shape: 'rounded', radius: 26, padding: 6 },
         placement: 'top',
       },
-      {
-        id: 'khatma-setup',
-        title: 'اختار ختمتك',
-        body: 'نوع الختمة ونطاقها والمدة: مصحف كامل أو جزء أو سورة، عادي أو عكسي، والتطبيق يحسب لك ورد كل يوم.',
-        cutout: { shape: 'rounded', radius: 22, padding: 6 },
-        placement: 'top',
-      },
     ],
   },
   {
     id: TOUR_ID.prayer,
     onComplete: () => continueJourney('prayer'),
-    onSkip: () => void useJourney.getState().finish('prayer'),
+    onSkip: () => continueJourney('prayer'),
     steps: [
       {
         id: 'prayer-hero',
@@ -318,7 +310,7 @@ export const TOURS: TourDefinition[] = [
   {
     id: TOUR_ID.adhan,
     onComplete: () => continueJourney('adhan'),
-    onSkip: () => void useJourney.getState().finish('adhan'),
+    onSkip: () => continueJourney('adhan'),
     steps: [
       {
         id: 'adhan-enable',
@@ -353,7 +345,7 @@ export const TOURS: TourDefinition[] = [
   {
     id: TOUR_ID.azkar,
     onComplete: () => continueJourney('azkar'),
-    onSkip: () => void useJourney.getState().finish('azkar'),
+    onSkip: () => continueJourney('azkar'),
     steps: [
       {
         id: 'azkar-sets',
@@ -374,7 +366,7 @@ export const TOURS: TourDefinition[] = [
   {
     id: TOUR_ID.tajweed,
     onComplete: () => continueJourney('tajweed'),
-    onSkip: () => void useJourney.getState().finish('tajweed'),
+    onSkip: () => continueJourney('tajweed'),
     steps: [
       {
         id: 'tajweed-search',
@@ -395,7 +387,7 @@ export const TOURS: TourDefinition[] = [
   {
     id: TOUR_ID.heart,
     onComplete: () => continueJourney('heart'),
-    onSkip: () => void useJourney.getState().finish('heart'),
+    onSkip: () => continueJourney('heart'),
     steps: [
       {
         id: 'heart-map',
@@ -423,7 +415,7 @@ export const TOURS: TourDefinition[] = [
   {
     id: TOUR_ID.settings,
     onComplete: () => continueJourney('settings'),
-    onSkip: () => void useJourney.getState().finish('settings'),
+    onSkip: () => continueJourney('settings'),
     steps: [
       {
         id: 'settings-appearance',
@@ -458,7 +450,7 @@ export const TOURS: TourDefinition[] = [
   {
     id: TOUR_ID.occasions,
     onComplete: () => continueJourney('occasions'),
-    onSkip: () => void useJourney.getState().finish('occasions'),
+    onSkip: () => continueJourney('occasions'),
     steps: [
       {
         id: 'occasions-hero',
