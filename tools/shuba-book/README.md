@@ -25,7 +25,7 @@ python3 assemble_rows.py                 # -> final_rows.json (surah:ayah for ev
 python3 check_row_counts.py final_rows.json   # lists any row still not placed
 python3 make_dataset.py                  # -> dataset_raw.json (marked words + flags)
 python3 write_app_dataset.py dataset_raw.json out.json
-diff out.json ../assets/shuba/hafs-shuba-diff.json   # must be empty
+diff out.json <repo>/assets/shuba/hafs-shuba-diff.json   # must be empty
 ```
 
 Then re-run `scripts/build-shuba-word-timings.py` at the repo root: it keeps one timing per marked word, so the word set changed.
