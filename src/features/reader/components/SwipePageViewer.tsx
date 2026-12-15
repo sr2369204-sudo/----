@@ -28,7 +28,6 @@ import {
   MushafPageViewer,
   type ElementRect,
   type PageTurnDirection,
-  type Tasmi3Reveal,
   type TopicBand,
 } from './MushafPageViewer';
 import type {
@@ -72,7 +71,6 @@ export type SwipePageViewerProps = {
   /** True while a recitation is running: only its frame is drawn. */
   recitationFocus: boolean;
   /** Memorisation progress and completed-ayah review marks shown on the page. */
-  tasmi3Reveal?: Tasmi3Reveal[] | null;
   onWordPress: (
     surahNumber: number,
     ayahNumber: number,
@@ -162,7 +160,6 @@ export function SwipePageViewer({
   activeAyahId,
   activeWordId,
   recitationFocus,
-  tasmi3Reveal = null,
   onWordPress,
   onAyahPress,
   onBackgroundPress,
@@ -493,7 +490,6 @@ export function SwipePageViewer({
                     activeAyahId={isCurrent ? activeAyahId : null}
                     activeWordId={isCurrent ? activeWordId : null}
                     recitationFocus={isCurrent ? recitationFocus : false}
-                    tasmi3Reveal={isCurrent ? tasmi3Reveal : null}
                     isInteractive={isCurrent}
                     onWordPress={onWordPress}
                     onAyahPress={onAyahPress}
@@ -554,7 +550,6 @@ type PageSlotProps = {
   /** True while a recitation is running: only its frame is drawn. */
   recitationFocus: boolean;
   /** Memorisation progress and completed-ayah review marks shown on the page. */
-  tasmi3Reveal: Tasmi3Reveal[] | null;
   isInteractive: boolean;
   onWordPress: (
     surahNumber: number,
@@ -606,7 +601,6 @@ const PageSlot = memo(function PageSlot({
   activeAyahId,
   activeWordId,
   recitationFocus,
-  tasmi3Reveal,
   isInteractive,
   onWordPress,
   onAyahPress,
@@ -685,7 +679,6 @@ const PageSlot = memo(function PageSlot({
         activeAyahId={activeAyahId}
         activeWordId={activeWordId}
         recitationFocus={recitationFocus}
-        tasmi3Reveal={tasmi3Reveal}
         onWordPress={onWordPress}
         onAyahPress={onAyahPress}
         onBackgroundPress={onBackgroundPress}

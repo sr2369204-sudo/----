@@ -34,10 +34,6 @@ import {
   formatRecordingStamp,
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
-import { QuranLabTake } from '@/features/quranlab/components/QuranLabTake';
-import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
-import { cancelQuranLabTake, quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
-import { useTasmi3DevStore } from '@/features/quranlab/state/tasmi3-dev-store';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -50,15 +46,6 @@ const RECENT_RECORDINGS_LIMIT = 3;
 type Props = {
   visible: boolean;
   scope: RecitationScope;
-  ayahWords: string[] | null;
-  ayahWordCounts: number[] | null;
-  /** Reports the word the reader has reached, so the page uncovers it live. */
-  onProgress?: (word: number | null) => void;
-  onAyahFeedback?: (ayahNumber: number, reviews: QuranLabWordReview[]) => void;
-  /** The words of the scope, in order: passed, to look at, or not reached. */
-  wordStatus?: ('ok' | 'wrong' | 'pending')[] | null;
-  /** How many words the page has uncovered so far. */
-  reachedWord?: number | null;
   onHide: () => void;
   onReveal: () => void;
   onExit: () => void;
@@ -67,12 +54,6 @@ type Props = {
 export function Tasmi3Panel({
   visible,
   scope,
-  ayahWords,
-  ayahWordCounts,
-  onProgress,
-  onAyahFeedback,
-  wordStatus,
-  reachedWord,
   onHide,
   onReveal,
   onExit,
@@ -96,17 +77,6 @@ export function Tasmi3Panel({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
-  // True while Quran Lab is listening, so the floating control shows the same
-  // stop state as the panel's own button.
-  const [takeRunning, setTakeRunning] = useState(false);
-  // Both tones are his to silence; the switch sits in the sheet.
-  const [muted, setMuted] = useState(false);
-  const hydrateDeveloper = useTasmi3DevStore((state) => state.hydrate);
-  useEffect(() => {
-    void hydrateDeveloper(database);
-  }, [hydrateDeveloper, database]);
-
-  const stopTakeRef = useRef<(() => void) | null>(null);
   const [pan] = useState(() => new Animated.ValueXY());
   const panOffset = useRef({ x: 0, y: 0 });
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
@@ -115,9 +85,7 @@ export function Tasmi3Panel({
     () => recordings.find((recording) => recording.id === playingId) ?? null,
     [recordings, playingId],
   );
-  // The floating control follows the active path only; a stale recorder state
-  // must not make the Quran Lab flow look as though it is listening.
-  const isListening = quranLabAvailable() ? takeRunning : recorderState.isRecording;
+  const isListening = recorderState.isRecording;
   const isPlayingCurrent = !!currentRecording && playerStatus.playing;
   const panResponder = useMemo(
     () =>
@@ -298,12 +266,6 @@ export function Tasmi3Panel({
   }
 
   async function exitTasmi3(): Promise<void> {
-    if (takeRunning) {
-      // Listening lives in Quran Lab, not the recorder, so it is stopped the
-      // same way the take's own button would.
-      cancelQuranLabTake();
-      setTakeRunning(false);
-    }
     if (recorderState.isRecording) {
       await recorder.stop().catch(() => undefined);
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
@@ -312,24 +274,6 @@ export function Tasmi3Panel({
     setPlayingId(null);
     onExit();
   }
-
-  function handleTakeRunningChange(isRunning: boolean, stop?: () => void): void {
-    setTakeRunning(isRunning);
-    stopTakeRef.current = stop ?? null;
-    if (isRunning) {
-      setExpanded(false);
-    }
-  }
-
-  // The line under the header: how far the take has gone, and where a word needs
-  // a look. It is the same thin line the rest of the app uses for progress.
-  const words = wordStatus ?? [];
-  const totalWords = words.length;
-  const passedWords = Math.max(0, Math.min(totalWords, reachedWord ?? 0));
-  const linePercent = totalWords > 0 ? Math.round((passedWords / totalWords) * 100) : 0;
-  const wrongMarks = words
-    .map((state, index) => (state === 'wrong' ? index : -1))
-    .filter((index) => index >= 0);
 
   if (!visible) {
     return null;
@@ -368,46 +312,14 @@ export function Tasmi3Panel({
             </View>
           </View>
 
-          {takeRunning && totalWords > 0 && (
-            <View style={styles.progress}>
-              <View style={[styles.progressFill, { width: `${linePercent}%` }]} />
-              {wrongMarks.map((index) => (
-                <View
-                  key={index}
-                  style={[
-                    styles.progressMark,
-                    { right: `${totalWords > 1 ? (index / (totalWords - 1)) * 100 : 0}%` },
-                  ]}
-                />
-              ))}
-            </View>
-          )}
-
           <View style={[styles.notice, { backgroundColor: colors.backgroundSelected }]}>
             <Ionicons name="eye-off-outline" size={20} color={colors.primary} />
             <Text style={[styles.noticeText, { color: colors.text }]}>
-              {quranLabAvailable()
-                ? 'الآيات مخفية. الأخضر: لم يرصد المحرك اختلافًا محتملًا، والأحمر: موضع للمراجعة. التحليل آلي وقد يخطئ ولا يؤكد صحة القراءة.'
-                : 'الآيات مخفية. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.'}
+              الآيات مخفية. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.
             </Text>
           </View>
 
-          {quranLabAvailable() && (
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityLabel="تنبيه التسميع"
-              accessibilityState={{ checked: !muted }}
-              onPress={() => setMuted((value) => !value)}
-              style={({ pressed }) => [styles.toneRow, pressed && styles.pressed]}>
-              <View style={[styles.toneSwitch, muted && styles.toneSwitchOff]}>
-                <View style={[styles.toneKnob, muted && styles.toneKnobOff]} />
-              </View>
-              <Text style={[styles.toneLabel, { color: colors.textSecondary }]}>التنبيه</Text>
-            </Pressable>
-          )}
-
-          {!quranLabAvailable() && (
-            <>
+          <>
               <View
                 style={[
                   styles.recordRing,
@@ -445,7 +357,6 @@ export function Tasmi3Panel({
                   : 'اضغط لبدء التسميع'}
               </Text>
             </>
-          )}
 
           {recordings.length > 0 && (
             <View style={styles.recordings}>
@@ -516,19 +427,6 @@ export function Tasmi3Panel({
               </ScrollView>
             </View>
           )}
-          {quranLabAvailable() && (
-            <QuranLabTake
-              scope={scope}
-              ayahWords={ayahWords}
-              ayahWordCounts={ayahWordCounts}
-              onHide={onHide}
-              onReveal={onReveal}
-              onProgress={onProgress}
-              onAyahFeedback={onAyahFeedback}
-              onRunningChange={handleTakeRunningChange}
-              muted={muted}
-            />
-          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="إنهاء وضع التسميع"
@@ -546,13 +444,7 @@ export function Tasmi3Panel({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="إيقاف التسميع"
-            onPress={() => {
-              if (quranLabAvailable()) {
-                stopTakeRef.current?.();
-              } else {
-                void stopRecording();
-              }
-            }}
+            onPress={() => void stopRecording()}
             style={({ pressed }) => [
               styles.liveStopButton,
               { backgroundColor: '#C62828', borderColor: colors.accent },

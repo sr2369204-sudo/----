@@ -126,7 +126,6 @@ import {
   withPageAyahs,
 } from '@/features/reader/services/selection-range';
 import { Tasmi3Panel } from '@/features/reader/components/Tasmi3Panel';
-import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import { MushafPageCache } from '@/features/reader/services/mushaf-page-cache';
 import { perfStart } from '@/features/reader/services/reader-perf';
 import {
@@ -302,10 +301,6 @@ export default function ReaderScreen() {
   const [tasmi3Revealed, setTasmi3Revealed] = useState(false);
   /** Whether a take has begun, so the page is only hidden once he starts. */
   const [tasmi3Started, setTasmi3Started] = useState(false);
-  const [tasmi3Feedback, setTasmi3Feedback] = useState<Record<number, QuranLabWordReview[]>>({});
-  // The word the reader has reached in the memorisation ayah, as the model
-  // heard it. It is a place in the text only, never a judgement.
-  const [tasmi3Word, setTasmi3Word] = useState<number | null>(null);
   const [selectionAnchor, setSelectionAnchor] = useState<ElementRect | null>(null);
   // The page the bar belongs to: a run keeps its highlight on every page it
   // covers, but the bar itself only sits over the ayah he actually touched.
@@ -810,109 +805,6 @@ export default function ReaderScreen() {
   );
 
   const page = pageQuery.data?.page;
-  // The ayah range a memorisation take covers, resolved to the words of each
-  // ayah in order. A take may cover one ayah or a run of them read in turn; the
-  // words come from the page on screen, so when any ayah of the range is not on
-  // it the whole list is null and the comparison never starts.
-  const quranLabAyahs = useMemo(() => {
-    const range =
-      tasmi3Session?.type === 'ayah'
-        ? {
-            surahNumber: tasmi3Session.surahNumber,
-            fromAyah: tasmi3Session.ayahNumber,
-            toAyah: tasmi3Session.ayahNumber,
-          }
-        : tasmi3Session?.type === 'ayahRange'
-          ? {
-              surahNumber: tasmi3Session.surahNumber,
-              fromAyah: tasmi3Session.fromAyah,
-              toAyah: tasmi3Session.toAyah,
-            }
-          : null;
-    if (!range || !page) {
-      return null;
-    }
-    const ayahs: { ayahNumber: number; words: string[] }[] = [];
-    for (let ayahNumber = range.fromAyah; ayahNumber <= range.toAyah; ayahNumber += 1) {
-      const ayah = page.ayahs.find(
-        (candidate) =>
-          candidate.surahNumber === range.surahNumber && candidate.ayahNumber === ayahNumber,
-      );
-      if (!ayah) {
-        return null;
-      }
-      ayahs.push({ ayahNumber, words: ayah.words.map((word) => word.textUthmani) });
-    }
-    return { surahNumber: range.surahNumber, ayahs };
-  }, [page, tasmi3Session]);
-  const quranLabAyahWords = quranLabAyahs
-    ? quranLabAyahs.ayahs.flatMap((ayah) => ayah.words)
-    : null;
-  const quranLabAyahWordCounts = quranLabAyahs
-    ? quranLabAyahs.ayahs.map((ayah) => ayah.words.length)
-    : null;
-
-  // While memorisation listening runs, the words of the scope appear one by one
-  // up to the place the reader has reached. Completed-word reviews are layered
-  // onto their Mushaf words and remain visible after listening.
-  const tasmi3Reveal = useMemo(() => {
-    if (!quranLabAyahs) {
-      return null;
-    }
-    const reveals: {
-      ayahId: string;
-      upTo: number;
-      wordReviews: QuranLabWordReview[];
-    }[] = [];
-    let remaining = tasmi3Revealed ? Number.MAX_SAFE_INTEGER : (tasmi3Word ?? 0);
-    for (const ayah of quranLabAyahs.ayahs) {
-      const upTo = tasmi3Revealed
-        ? ayah.words.length
-        : Math.max(0, Math.min(ayah.words.length, remaining));
-      const wordReviews = tasmi3Feedback[ayah.ayahNumber] ?? [];
-      if (upTo > 0 || wordReviews.length > 0) {
-        reveals.push({
-          ayahId: `ayah-${quranLabAyahs.surahNumber}-${ayah.ayahNumber}`,
-          upTo,
-          wordReviews,
-        });
-      }
-      remaining -= ayah.words.length;
-      if (!tasmi3Revealed && remaining <= 0) {
-        break;
-      }
-    }
-    return reveals.length > 0 ? reveals : null;
-  }, [quranLabAyahs, tasmi3Feedback, tasmi3Revealed, tasmi3Word]);
-
-  // The same verdicts as one flat line for the card: every word of the scope, in
-  // the order he reads them, passed or to look at or not reached yet.
-  const tasmi3WordStatus = useMemo(() => {
-    if (!quranLabAyahs) {
-      return null;
-    }
-    const states: ('ok' | 'wrong' | 'pending')[] = [];
-    const reached = tasmi3Revealed ? Number.MAX_SAFE_INTEGER : (tasmi3Word ?? 0);
-    let start = 0;
-    for (const ayah of quranLabAyahs.ayahs) {
-      const reviews = tasmi3Feedback[ayah.ayahNumber] ?? [];
-      for (let index = 0; index < ayah.words.length; index += 1) {
-        const review = reviews.find((entry) => entry.index === index);
-        if (review?.state === 'plain') {
-          states.push('pending');
-        } else if (review?.flagged) {
-          states.push('wrong');
-        } else if (start + index < reached) {
-          states.push('ok');
-        } else {
-          states.push('pending');
-        }
-      }
-      start += ayah.words.length;
-    }
-    return states;
-  }, [quranLabAyahs, tasmi3Feedback, tasmi3Word, tasmi3Revealed]);
-
   // The ayah the reciter is on right now. It drives the frame drawn around the
   // ayah on the page as well as the automatic page turn that keeps the reader
   // in step with the recitation.
@@ -1376,7 +1268,9 @@ export default function ReaderScreen() {
 
   useEffect(() => {
     let active = true;
-    setAudioModeAsync({ playsInSilentMode: true }).catch((error: unknown) => {
+    // Recitation keeps playing when he leaves the app: the mode asks for it, and
+    // the build carries the playback service that keeps the process alive.
+    setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch((error: unknown) => {
       if (active) {
         setAudioError(
           friendlyError(error, 'تعذر تهيئة الصوت.'),
@@ -1752,8 +1646,6 @@ export default function ReaderScreen() {
     setTasmi3Session(selectedScope);
     setTasmi3Started(false);
     setTasmi3Revealed(false);
-    setTasmi3Word(null);
-    setTasmi3Feedback({});
     setScopeDialogOpen(false);
     useReaderSelectionStore.getState().clearSelection();
     // Memorisation mode hides its ayahs, so the chrome goes away with them.
@@ -2874,7 +2766,6 @@ export default function ReaderScreen() {
           activeAyahId={activeAyahId}
           activeWordId={activeWordId}
           recitationFocus={isReciting}
-          tasmi3Reveal={tasmi3Reveal}
           onWordPress={onWordPress}
           onAyahPress={onAyahPress}
           onBackgroundPress={handleBackgroundPress}
@@ -3201,19 +3092,9 @@ export default function ReaderScreen() {
         <Tasmi3Panel
           visible
           scope={tasmi3Session}
-          ayahWords={quranLabAyahWords}
-          ayahWordCounts={quranLabAyahWordCounts}
-          onProgress={setTasmi3Word}
-          wordStatus={tasmi3WordStatus}
-          reachedWord={tasmi3Word}
-          onAyahFeedback={(ayahNumber, reviews) => {
-            setTasmi3Feedback((current) => ({ ...current, [ayahNumber]: reviews }));
-          }}
           onHide={() => {
             setTasmi3Started(true);
             setTasmi3Revealed(false);
-            setTasmi3Word(null);
-            setTasmi3Feedback({});
           }}
           onReveal={() => {
             setTasmi3Started(false);
@@ -3223,8 +3104,6 @@ export default function ReaderScreen() {
             setTasmi3Session(null);
             setTasmi3Started(false);
             setTasmi3Revealed(false);
-            setTasmi3Word(null);
-            setTasmi3Feedback({});
           }}
         />
       )}
