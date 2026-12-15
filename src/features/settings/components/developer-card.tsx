@@ -3,10 +3,6 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import {
-  DEVELOPER_CODE,
-  useTasmi3DevStore,
-} from '@/features/quranlab/state/tasmi3-dev-store';
 import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
 import { getTourSnapshot } from '@/features/onboarding';
 import { useTheme } from '@/hooks/use-theme';
@@ -15,16 +11,14 @@ import { useTheme } from '@/hooks/use-theme';
  * The developer section of the settings screen.
  *
  * It stays folded away behind a code so a reader never meets it, and it is only
- * a gate: nothing here is protected, and the only thing it controls is whether
- * the tasmi3 take shows its diagnostic box. The choice is remembered in the
- * app's settings table, so it is set once.
+ * a gate: nothing here is protected.
  */
+
+/** The code that reveals the developer section. A UI gate, not a password. */
+const DEVELOPER_CODE = '0111';
 export function DeveloperCard() {
   const colors = useTheme();
   const database = useSQLiteContext();
-  const diagnostics = useTasmi3DevStore((state) => state.diagnostics);
-  const setDiagnostics = useTasmi3DevStore((state) => state.setDiagnostics);
-  const hydrate = useTasmi3DevStore((state) => state.hydrate);
   const haramReciter = useDeveloperOptionsStore((state) => state.haramReciter);
   const setHaramReciter = useDeveloperOptionsStore((state) => state.setHaramReciter);
   const hydrateDeveloperOptions = useDeveloperOptionsStore((state) => state.hydrate);
@@ -34,10 +28,6 @@ export function DeveloperCard() {
   // Why the intro tour did or did not start on the last screen that tried. Read
   // on demand, so it shows what happened after a test run rather than at mount.
   const [tour, setTour] = useState<ReturnType<typeof getTourSnapshot> | null>(null);
-
-  useEffect(() => {
-    void hydrate(database);
-  }, [hydrate, database]);
 
   useEffect(() => {
     void hydrateDeveloperOptions(database);
@@ -115,31 +105,6 @@ export function DeveloperCard() {
                   ? `\nالتسلسل: ${formatTourHistory(tour.history)}`
                   : ''}
                 {'\n'}اضغط لتحديث القراءة.
-              </Text>
-            </View>
-          </Pressable>
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityLabel="تشخيص التسميع"
-            accessibilityState={{ checked: diagnostics === true }}
-            onPress={() => setDiagnostics(!(diagnostics === true))}
-            style={({ pressed }) => [styles.switchRow, pressed && styles.pressed]}>
-            <View
-              style={[
-                styles.switch,
-                { backgroundColor: diagnostics === true ? colors.primary : colors.backgroundSelected },
-              ]}>
-              <View
-                style={[
-                  styles.knob,
-                  diagnostics === true ? styles.knobOn : styles.knobOff,
-                ]}
-              />
-            </View>
-            <View style={styles.switchText}>
-              <Text style={[styles.switchLabel, { color: colors.text }]}>تشخيص التسميع</Text>
-              <Text style={[styles.hint, { color: colors.textSecondary }]}>
-                يعرض صندوق التشخيص داخل التسميع: ما سمعه النظام حرفًا حرفًا وعدّاداته.
               </Text>
             </View>
           </Pressable>

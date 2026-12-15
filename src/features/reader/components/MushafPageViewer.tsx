@@ -7,7 +7,6 @@ import { SURAH_NAME_ART } from '@/features/reader/assets/surah-name-art';
 import { SURAH_HEADER_ART_URI } from '@/features/reader/assets/surah-header-art';
 import type { Highlight } from '@/features/annotations/types';
 import type { MushafPage } from '@/features/quran/types';
-import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import { shubaDiffWord } from '@/features/reader/data/hafs-shuba-diff';
 import type {
@@ -51,12 +50,6 @@ export type TopicBand = {
   color: string;
   /** Document ids of the ayahs in the band, e.g. `ayah-2-10`. */
   ayahIds: string[];
-};
-
-export type Tasmi3Reveal = {
-  ayahId: string;
-  upTo: number;
-  wordReviews?: QuranLabWordReview[];
 };
 
 type Props = {
@@ -130,7 +123,6 @@ type Props = {
    * completed ayahs. Heard progress reveals text; only completed-take feedback
    * marks a word for review.
    */
-  tasmi3Reveal?: Tasmi3Reveal[] | null;
   onWordPress: (
     surahNumber: number,
     ayahNumber: number,
@@ -268,7 +260,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   activeAyahId,
   activeWordId = null,
   recitationFocus = false,
-  tasmi3Reveal = null,
   onWordPress,
   onAyahPress,
   onInteractionError,
@@ -525,19 +516,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [hiddenAyahIds]);
 
-  const syncTasmi3Reveal = useCallback(() => {
-    if (Platform.OS === 'web') {
-      iframeRef.current?.contentWindow?.postMessage(
-        { source: 'mushaf-page-parent', tasmi3Reveal },
-        '*',
-      );
-    } else {
-      webViewRef.current?.injectJavaScript(
-        `window.setTasmi3Reveal?.(${JSON.stringify(tasmi3Reveal)}); true;`,
-      );
-    }
-  }, [tasmi3Reveal]);
-
   const syncHighlights = useCallback((entries: HighlightElementMap) => {
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -581,7 +559,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncRecitationWord();
     syncRecitationFocus();
     syncHiddenAyahs();
-    syncTasmi3Reveal();
     syncHighlights(highlightEntries);
     syncTopicBands();
     syncShubaDiff();
@@ -595,7 +572,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncHiddenAyahs,
     syncSelectedElement,
     syncShubaDiff,
-    syncTasmi3Reveal,
     syncTopicBands,
   ]);
 
@@ -608,10 +584,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(() => {
     syncHiddenAyahs();
   }, [hiddenAyahIds, syncHiddenAyahs]);
-
-  useEffect(() => {
-    syncTasmi3Reveal();
-  }, [syncTasmi3Reveal]);
 
   useEffect(syncShubaDiff, [syncShubaDiff]);
 
