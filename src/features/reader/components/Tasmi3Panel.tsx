@@ -168,7 +168,11 @@ export function Tasmi3Panel({
       onHide();
       setExpanded(true);
     } catch (recordingError) {
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+      }).catch(() => undefined);
       setError(friendlyError(recordingError, 'تعذر بدء التسجيل.'));
     }
   }
@@ -180,7 +184,11 @@ export function Tasmi3Panel({
       const durationMs = recorderState.durationMillis;
       await recorder.stop();
       const uri = recorder.uri;
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+      });
       if (!uri) {
         throw new Error('تعذر إنشاء ملف التسجيل.');
       }
@@ -268,7 +276,11 @@ export function Tasmi3Panel({
   async function exitTasmi3(): Promise<void> {
     if (recorderState.isRecording) {
       await recorder.stop().catch(() => undefined);
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+      }).catch(() => undefined);
     }
     player.pause();
     setPlayingId(null);

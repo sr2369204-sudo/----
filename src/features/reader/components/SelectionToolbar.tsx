@@ -410,7 +410,11 @@ function Toolbar({
       await recorder.prepareToRecordAsync();
       recorder.record();
     } catch (recordError) {
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+      }).catch(() => {
         /* the session keeps working; only the recording failed */
       });
       setError(
@@ -430,8 +434,13 @@ function Toolbar({
       await recorder.stop();
       const recordedUri = recorder.uri;
       // Recording routes audio to the earpiece on iOS, so the session has to be
-      // handed back to plain playback as soon as the microphone is released.
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      // handed back to plain playback as soon as the microphone is released,
+      // with background playback still allowed for the reader.
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+      });
       if (!recordedUri) {
         setError('تعذر إنشاء ملف التسجيل.');
         return;

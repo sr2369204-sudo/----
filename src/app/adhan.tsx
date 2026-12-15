@@ -60,6 +60,13 @@ export default function AdhanScreen() {
     void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(
       () => undefined,
     );
+    // The reader's own mode is restored on the way out: the adhan screen only
+    // needs the foreground while it is open.
+    return () => {
+      void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch(
+        () => undefined,
+      );
+    };
   }, []);
 
   useEffect(() => {
