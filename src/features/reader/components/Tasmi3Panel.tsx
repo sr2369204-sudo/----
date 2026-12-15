@@ -313,9 +313,15 @@ export function Tasmi3Panel({
           </View>
 
           <View style={[styles.notice, { backgroundColor: colors.backgroundSelected }]}>
-            <Ionicons name="eye-off-outline" size={20} color={colors.primary} />
+            <Ionicons
+              name={recorderState.isRecording ? 'eye-off-outline' : 'eye-outline'}
+              size={20}
+              color={colors.primary}
+            />
             <Text style={[styles.noticeText, { color: colors.text }]}>
-              الآيات مخفية. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.
+              {recorderState.isRecording
+                ? 'الآيات مخفية ببلور. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.'
+                : 'الآيات ظاهرة. لما تبدأ التسجيل بتتبلور الصفحة، وترجع زي ما هي لما توقف.'}
             </Text>
           </View>
 

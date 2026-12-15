@@ -1123,11 +1123,12 @@ html.scroll-mode .page .lines {
   outline: none;
 }
 .tasmi3-hidden {
-  visibility: hidden;
+  filter: blur(9px);
   user-select: none;
   pointer-events: none;
 }
 body.tasmi3-hidden-page .word,
+body.tasmi3-hidden-page .ayah-marker,
 body.tasmi3-hidden-page .basmala-word,
 body.tasmi3-hidden-page .st-name,
 body.tasmi3-hidden-page .surah-title,
@@ -1140,15 +1141,9 @@ body.tasmi3-hidden-page #highlight-layer,
 body.tasmi3-hidden-page #selection-layer,
 body.tasmi3-hidden-page #recitation-layer,
 body.tasmi3-hidden-page #recitation-word-layer {
-  visibility: hidden;
+  filter: blur(9px);
   user-select: none;
   pointer-events: none;
-}
-/* Words the reader has reached during memorisation are uncovered one by one by
-   the model's count of what was heard; the page stays hidden around them, so
-   the words simply appear as they are read. */
-body.tasmi3-hidden-page .word.tasmi3-revealed {
-  visibility: visible;
 }
 .word.tasmi3-reviewed {
   border-radius: 4px;
