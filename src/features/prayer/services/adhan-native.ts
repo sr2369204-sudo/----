@@ -13,6 +13,7 @@ type NativeAdhan = {
   stopAdhan(): boolean;
   recordScreen(via: string, prayer: string): boolean;
   setImmersive(enable: boolean): boolean;
+  setShowOverLockScreen(enable: boolean): boolean;
 };
 
 export type NativeAdhanItem = {
@@ -169,6 +170,19 @@ export function recordNativeAdhanScreen(via: string, prayer: string): void {
 export function setNativeImmersive(enable: boolean): boolean {
   try {
     return native?.setImmersive(enable) === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Lets the adhan screen sit over the lock screen while it is open. Builds made
+ * before this call existed have no such function, and the manifest used to do
+ * it for the whole app; false means nothing changed.
+ */
+export function setNativeShowOverLockScreen(enable: boolean): boolean {
+  try {
+    return native?.setShowOverLockScreen(enable) === true;
   } catch {
     return false;
   }

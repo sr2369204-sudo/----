@@ -96,6 +96,22 @@ class AdhanAlarmModule : Module() {
       }
     }
 
+    Function("setShowOverLockScreen") { enable: Boolean ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        false
+      } else {
+        activity.runOnUiThread {
+          try {
+            LockScreen.apply(activity, enable)
+          } catch (e: Throwable) {
+            // The lock screen stays as it is.
+          }
+        }
+        true
+      }
+    }
+
     Function("scheduleTest") { json: String ->
       val ctx = context
       if (ctx == null) "" else AdhanScheduler.scheduleTest(ctx, json)

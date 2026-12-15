@@ -12,7 +12,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { toArabicNumbers } from '@/features/home/utils/format';
 import { adhanFor, phraseIndexAt } from '@/features/prayer/data/adhan-media';
-import { recordNativeAdhanScreen, takeOverNativeAdhan } from '@/features/prayer/services/adhan-native';
+import {
+  recordNativeAdhanScreen,
+  setNativeShowOverLockScreen,
+  takeOverNativeAdhan,
+} from '@/features/prayer/services/adhan-native';
 import { PRAYER_LABELS } from '@/features/prayer/services/adhan-scheduler';
 import {
   DEFAULT_ADHAN_SETTINGS,
@@ -62,6 +66,16 @@ export default function AdhanScreen() {
     recordNativeAdhanScreen(params.via ?? 'app', params.prayer ?? '');
   }, [params.via, params.prayer]);
 
+  // The adhan screen is the one screen allowed over the lock screen, and only
+  // while it is open: the manifest no longer asks for it, so the mushaf never
+  // covers the lock screen when the phone wakes.
+  useEffect(() => {
+    setNativeShowOverLockScreen(true);
+    return () => {
+      setNativeShowOverLockScreen(false);
+    };
+  }, []);
+
   // Start once, as soon as the chosen recording has loaded. If the background
   // service was already playing it, carry on from where it was.
   const started = useRef(false);
@@ -85,6 +99,7 @@ export default function AdhanScreen() {
   const finished = status.didJustFinish || (status.duration > 0 && status.currentTime >= status.duration - 0.3);
 
   const close = () => {
+    setNativeShowOverLockScreen(false);
     try {
       player.pause();
     } catch {
