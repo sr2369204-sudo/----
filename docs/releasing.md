@@ -6,9 +6,24 @@
 > `permissions: contents: write` lines into `.github/workflows/main.yml` on GitHub). Until then,
 > upload `mushaf.apk` to a GitHub Release named `v<version>` by hand and edit `latest-release.json`.
 
+## CI gate: nothing ships unless `verify` is green
+The workflow's `verify` job runs on every push to `main` and on manual dispatch
+(`workflow_dispatch`): checkout, Node 24 with the npm cache, `npm ci`, `npm test`,
+`npx tsc --noEmit`, and `npm run lint`. Both `publish-update` (the OTA publish on push) and
+`build` (the manual APK build) declare `needs: verify`, so a red gate means no OTA update is
+published and no APK is built.
+
+Lint is currently red (61 errors, as of 2026-12-19), so the gate will stop OTA publishing —
+and manual APK builds — until the lint errors are fixed. That freeze is intentional and safe:
+it is better to ship nothing than to push unchecked code to every reader's phone. Fix the lint
+errors to unfreeze releases; do not bypass the gate by removing `needs: verify` or adding
+`continue-on-error`. The gate also does not replace OTA code signing, which is not configured
+yet, or branch protection on `main`.
+
 ## Normal change (screens, text, logic, images)
-Push to `main`. The workflow publishes an over-the-air update. Keep `version` in
-`app.json` unchanged: with the `appVersion` runtime policy an update only reaches
+Push to `main`. Once the `verify` gate above is green, the workflow publishes an over-the-air
+update. Keep `version` in `app.json` unchanged: with the `appVersion` runtime policy an update
+only reaches
 phones whose installed APK has the same version. Phones check for the update when
 the app opens and ask the reader to install it.
 
@@ -47,3 +62,26 @@ key to reuse `apkUrl`.
 page (fast for readers in Egypt) and `fallbackUrl` is the GitHub release file. A main link that is a
 page opens in the browser. A main link that ends in `.apk` (a direct file) is downloaded and installed
 inside the app, and if that fails the app opens `fallbackUrl` in the browser.
+
+## Trusted hosts and the APK fingerprint (`sha256`)
+The app only accepts `apkUrl`/`fallbackUrl` links that are `https` on a trusted host:
+`mediafire.com`, `www.mediafire.com`, MediaFire's direct-download servers
+(`download1234.mediafire.com` and the like), `github.com`, or `www.github.com` — with no userinfo
+(`https://user@host/…`) and no non-standard port. Look-alike hosts such as
+`mediafire.com.evil.example` or `evilmediafire.com` are rejected, as is any other host,
+including `objects.githubusercontent.com`: keep the stable
+`github.com/…/releases/latest/download/mushaf.apk` link in the JSON and let GitHub redirect at
+download time. A present-but-untrusted `fallbackUrl` rejects the whole release file; omitting
+`fallbackUrl` reuses `apkUrl`. Note that a trusted host alone does not prove the file is ours —
+anyone can upload to MediaFire or GitHub — so the fingerprint below is what actually pins the APK.
+
+`latest-release.json` may carry an optional `sha256`: the SHA-256 of the APK file as 64 hex
+characters (either case; the app normalises it to lowercase). A malformed `sha256` rejects the
+whole release file, and omitting it is still accepted for now. When releasing, compute the real
+fingerprint of the exact APK being published (for example `sha256sum mushaf.apk`) and put it in
+the JSON; never copy a fingerprint from anywhere else.
+
+Still required before this channel can be called safe: publishing the real `sha256` for the
+current APK (none is published yet, and none should be invented), and making the app verify the
+downloaded APK against it before opening the installer. Today the app only validates the
+fingerprint's format when parsing the JSON; it does not yet check the downloaded file.
