@@ -138,8 +138,9 @@ export function quranLabAvailable(): boolean {
 }
 
 /**
- * Downloads and verifies the model. Called once at first launch so a learner
- * never waits for it at the first recitation.
+ * Downloads and verifies the model (about 55 MB the first time). Called only
+ * after the reader opens tasmi3 himself and accepts the disclosure shown
+ * there (SEC-04/AUDIO-09) — never automatically at launch.
  */
 export async function prefetchQuranLabModel(
   onProgress?: (done: number, total: number) => void,
