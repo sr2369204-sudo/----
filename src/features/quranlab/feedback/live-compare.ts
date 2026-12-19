@@ -880,18 +880,6 @@ export function isWordJudged(aligner: Aligner, index: number): boolean {
   return index < aligner.reached;
 }
 
-/** Whether a word of the text was heard exactly as written, at its own place. */
-function heardExactly(aligner: Aligner, index: number): boolean {
-  if (index < 0 || index >= aligner.hits.length) return false;
-  if (index >= aligner.reached) return false;
-  return (
-    aligner.wordSounds[index] > 0 &&
-    aligner.hits[index] === aligner.wordSounds[index] &&
-    aligner.diff[index] === 0 &&
-    aligner.doubted[index] === 0
-  );
-}
-
 /** Letters of the word heard at their place, less the extra sounds put in among them. */
 /** Whether a long vowel of the word's pronounced path was not heard. */
 function longVowelMissing(aligner: Aligner, index: number): boolean {
@@ -919,25 +907,6 @@ export function isWordConfirmed(aligner: Aligner, index: number): boolean {
   if (sounds === 0 || aligner.consumed[index] === 0) return false;
   if (longVowelMissing(aligner, index)) return false;
   return matchedLetters(aligner, index) * 4 >= sounds * 3;
-}
-
-/**
- * Whether the place around a word can be trusted: the words next to it were
- * heard exactly where the text has them, and the place itself was never
- * doubted there. A place that has drifted produces no such neighbour, and a
- * doubt is not a verdict, so a doubtful word keeps the page's own ink.
- */
-function placeIsConfident(aligner: Aligner, index: number): boolean {
-  if (aligner.doubted[index] > 0) return false;
-  let exact = 0;
-  for (let w = 0; w < aligner.reached; w += 1) {
-    if (heardExactly(aligner, w)) exact += 1;
-  }
-  if (exact >= 2) return true;
-  for (let k = 1; k <= 2; k += 1) {
-    if (heardExactly(aligner, index - k) || heardExactly(aligner, index + k)) return true;
-  }
-  return false;
 }
 
 /**
