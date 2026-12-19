@@ -293,7 +293,7 @@ export default function SettingsScreen() {
       }
     }
     downloadWasRunning.current = running;
-  }, [downloadSnapshot, refreshRecitationStatuses]);
+  }, [downloadSnapshot, refreshRecitationStatuses, setPreferenceError]);
 
   const tourScrollRef = useRef<ScrollViewInstance>(null);
   const appearanceAnchor = useTourAnchor('settings-appearance', { scrollRef: tourScrollRef });

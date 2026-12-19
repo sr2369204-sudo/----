@@ -29,7 +29,7 @@ import {
   syncPrayerBar,
 } from '@/features/prayer/services/prayer-bar';
 import { nativeAdhanStatus } from '@/features/prayer/services/adhan-native';
-import { FAJR_ADHAN, MUEZZINS, voiceName, type MuezzinId } from '@/features/prayer/data/adhan-media';
+import { FAJR_ADHAN, MUEZZINS, voiceName } from '@/features/prayer/data/adhan-media';
 import { DOWNLOADABLE_VOICES, type DownloadableVoice } from '@/features/prayer/data/adhan-voices';
 import {
   downloadVoice,

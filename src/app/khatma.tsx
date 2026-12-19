@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -61,6 +62,7 @@ import {
   weekdayName,
 } from '@/features/khatma/utils/khatma-labels';
 import { toDateKey } from '@/features/memorization/services/review-schedule';
+import { canWriteAfterLoad } from '@/features/memorization/state/load-failure-guard';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
 import { loadLastReadingPosition } from '@/features/reader/services/reading-progress';
 import { useTheme } from '@/hooks/use-theme';
@@ -100,11 +102,20 @@ export default function KhatmaScreen() {
     staleTime: 0,
   });
   const list = khatmaQuery.data ?? EMPTY_KHATMA_LIST;
+  // The empty fallback above is only for rendering. Until a load has
+  // actually succeeded it must never be written back: creating a khatma
+  // on top of it would erase the stored plans (HOME-01).
+  const canPersistList = canWriteAfterLoad({
+    loaded: khatmaQuery.data !== undefined,
+    loadFailed: khatmaQuery.isError,
+  });
   const [view, setView] = useState<'list' | 'detail' | 'new'>('list');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = list.items.find((item) => item.id === selectedId) ?? null;
   const khatma = view === 'detail' ? (selected?.khatma ?? null) : null;
-  const showSetup = view === 'new' || (view === 'list' && list.items.length === 0 && !khatmaQuery.isPending);
+  const showSetup =
+    canPersistList &&
+    (view === 'new' || (view === 'list' && list.items.length === 0 && !khatmaQuery.isPending));
 
   const [kind, setKind] = useState<KhatmaKind>('reading');
   const [mode, setMode] = useState<RangeMode>('full');
@@ -201,6 +212,9 @@ export default function KhatmaScreen() {
 
   const persist = useCallback(
     async (next: KhatmaList) => {
+      if (!canPersistList) {
+        return;
+      }
       queryClient.setQueryData(['khatmas'], next);
       try {
         await saveKhatmaList(database, next);
@@ -208,11 +222,11 @@ export default function KhatmaScreen() {
         console.error('تعذر حفظ الختمة.', error);
       }
     },
-    [database, queryClient],
+    [canPersistList, database, queryClient],
   );
 
   const begin = useCallback(async () => {
-    if (!range) {
+    if (!range || !canPersistList) {
       return;
     }
     const next = addKhatmaToList(
@@ -228,7 +242,7 @@ export default function KhatmaScreen() {
     await persist(next);
     setSelectedId(next.activeId);
     setView('detail');
-  }, [plannedDays, portionPages, kind, list, persist, range, today]);
+  }, [canPersistList, plannedDays, portionPages, kind, list, persist, range, today]);
 
   /** Starts the range from the page where the reader last stopped. */
   const startFromLastPosition = useCallback(async () => {
@@ -400,7 +414,45 @@ export default function KhatmaScreen() {
           </View>
         </View>
 
-        {view === 'list' && list.items.length > 0 ? (
+        {khatmaQuery.isError ? (
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={styles.cardHead}>
+              <Ionicons name="alert-circle-outline" size={20} color="#B24C4C" />
+              <Text style={[styles.heading, { color: colors.text }]}>تعذر تحميل ختماتك</Text>
+            </View>
+            <Text style={[styles.note, { color: colors.textSecondary }]}>
+              حدثت مشكلة أثناء قراءة بيانات الختمة المحفوظة على جهازك. ختماتك لم تتغير، ولن نعرض
+              شاشة إنشاء ختمة جديدة حتى تنجح القراءة حتى لا تُكتب فوق بياناتك.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="إعادة محاولة تحميل الختمات"
+              accessibilityState={{ disabled: khatmaQuery.isFetching }}
+              disabled={khatmaQuery.isFetching}
+              onPress={() => void khatmaQuery.refetch()}
+              style={[
+                styles.primaryButton,
+                { backgroundColor: colors.primary, opacity: khatmaQuery.isFetching ? 0.5 : 1 },
+              ]}
+            >
+              {khatmaQuery.isFetching ? (
+                <ActivityIndicator size="small" color={KHATMA_GOLD_LIGHT} />
+              ) : (
+                <Ionicons name="refresh" size={20} color={KHATMA_GOLD_LIGHT} />
+              )}
+              <Text style={styles.primaryText}>
+                {khatmaQuery.isFetching ? 'جارٍ إعادة المحاولة…' : 'إعادة المحاولة'}
+              </Text>
+            </Pressable>
+          </View>
+        ) : khatmaQuery.isPending ? (
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={[styles.note, { color: colors.textSecondary, textAlign: 'center' }]}>
+              جارٍ تحميل ختماتك…
+            </Text>
+          </View>
+        ) : view === 'list' && list.items.length > 0 ? (
           <>
             {list.items.map(({ id, khatma: item }) => {
               const st = khatmaStatus(item, today);

@@ -33,6 +33,8 @@ export default function QuranHeartScreen() {
 
   const memorized = useMemorizationStore((state) => state.memorized);
   const loaded = useMemorizationStore((state) => state.loaded);
+  const memorizationLoadFailed = useMemorizationStore((state) => state.loadFailed);
+  const memorizationLoading = useMemorizationStore((state) => state.loading);
   const memorizationError = useMemorizationStore((state) => state.error);
   const load = useMemorizationStore((state) => state.load);
   const toggle = useMemorizationStore((state) => state.toggle);
@@ -40,24 +42,70 @@ export default function QuranHeartScreen() {
   const reset = useMemorizationStore((state) => state.reset);
 
   const colorOverrides = useHeartAppearanceStore((state) => state.overrides);
+  const appearanceLoadFailed = useHeartAppearanceStore((state) => state.loadFailed);
+  const appearanceLoading = useHeartAppearanceStore((state) => state.loading);
   const colorError = useHeartAppearanceStore((state) => state.error);
   const loadAppearance = useHeartAppearanceStore((state) => state.load);
   const setColor = useHeartAppearanceStore((state) => state.setColor);
   const resetColors = useHeartAppearanceStore((state) => state.reset);
 
-  /** The appearance failure wins: it silently reverts the reader's colours. */
-  const error = colorError ?? memorizationError;
-
   const reviewDates = useReviewStore((state) => state.dates);
+  const reviewLoadFailed = useReviewStore((state) => state.loadFailed);
+  const reviewLoading = useReviewStore((state) => state.loading);
+  const reviewError = useReviewStore((state) => state.error);
   const syncReview = useReviewStore((state) => state.sync);
   const markReviewed = useReviewStore((state) => state.markReviewed);
+
+  const anyLoadFailed = memorizationLoadFailed || appearanceLoadFailed || reviewLoadFailed;
+  const retryingLoad = memorizationLoading || appearanceLoading || reviewLoading;
+  /** A load failure wins over a save error: writes stay blocked until it clears. */
+  const loadError = memorizationLoadFailed
+    ? memorizationError
+    : appearanceLoadFailed
+      ? colorError
+      : reviewLoadFailed
+        ? reviewError
+        : null;
+  const error = loadError ?? colorError ?? memorizationError ?? reviewError;
+
+  /**
+   * Retries whichever load failed. Review dates are only re-read once the
+   * memorized set itself is trustworthy; if that load was the failed one,
+   * its success re-triggers the review sync effect below.
+   */
+  const handleRetryLoad = useCallback(() => {
+    if (memorizationLoadFailed) {
+      void load(database);
+    }
+    if (appearanceLoadFailed) {
+      void loadAppearance(database);
+    }
+    if (reviewLoadFailed && loaded && !memorizationLoadFailed) {
+      void syncReview(database, memorized);
+    } else if (reviewLoadFailed && !loaded && !memorizationLoadFailed) {
+      // Memorization has not finished loading; its success re-triggers sync.
+      void load(database);
+    }
+  }, [
+    appearanceLoadFailed,
+    database,
+    load,
+    loadAppearance,
+    loaded,
+    memorizationLoadFailed,
+    memorized,
+    reviewLoadFailed,
+    syncReview,
+  ]);
   const [reviewOpen, setReviewOpen] = useState(false);
   const due = useMemo(() => dueSurahs(reviewDates, toDateKey(new Date())), [reviewDates]);
   useEffect(() => {
-    if (loaded) {
+    // Never reconcile review dates against a memorized set whose own load
+    // failed: the empty fallback would erase every stored review date.
+    if (loaded && !memorizationLoadFailed) {
       void syncReview(database, memorized);
     }
-  }, [database, loaded, memorized, syncReview]);
+  }, [database, loaded, memorizationLoadFailed, memorized, syncReview]);
 
   const [focusedSurah, setFocusedSurah] = useState<number | null>(null);
   const [showLabels, setShowLabels] = useState(true);
@@ -159,14 +207,14 @@ export default function QuranHeartScreen() {
 
   /** Applies the batch in a single write, then leaves multi-select. */
   const handleApplySelection = useCallback((value: boolean) => {
-    if (selected.size === 0) {
+    if (selected.size === 0 || memorizationLoadFailed) {
       return;
     }
     void setMemorized(database, [...selected], value);
     setSelectionMode(false);
     setSelected(new Set<number>());
     setSelectionSheetOpen(false);
-  }, [database, selected, setMemorized]);
+  }, [database, memorizationLoadFailed, selected, setMemorized]);
 
   const handleReset = useCallback(() => {
     Alert.alert(
@@ -296,10 +344,13 @@ export default function QuranHeartScreen() {
                 ref={multiAnchor}
                 accessibilityRole="button"
                 accessibilityLabel="تحديد عدة سور دفعة واحدة"
+                accessibilityState={{ disabled: memorizationLoadFailed }}
+                disabled={memorizationLoadFailed}
                 onPress={handleToggleSelectionMode}
                 style={StyleSheet.flatten([
                   styles.toggleButton,
                   { backgroundColor: colors.surface, borderColor: colors.border },
+                  memorizationLoadFailed && styles.disabled,
                 ])}>
                 <Ionicons name="checkmark-done-outline" size={17} color={colors.primary} />
                 <Text style={[styles.toggleText, { color: colors.primary }]}>تحديد متعدد</Text>
@@ -309,10 +360,13 @@ export default function QuranHeartScreen() {
                 ref={colorsAnchor}
                 accessibilityRole="button"
                 accessibilityLabel="تخصيص ألوان القلب"
+                accessibilityState={{ disabled: appearanceLoadFailed }}
+                disabled={appearanceLoadFailed}
                 onPress={() => setAppearanceOpen(true)}
                 style={StyleSheet.flatten([
                   styles.iconButton,
                   { backgroundColor: colors.surface, borderColor: colors.border },
+                  appearanceLoadFailed && styles.disabled,
                 ])}>
                 <Ionicons name="color-palette-outline" size={19} color={colors.primary} />
               </Pressable>
@@ -320,13 +374,15 @@ export default function QuranHeartScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="إعادة ضبط كل التقدم"
-                accessibilityState={{ disabled: progress.memorizedCount === 0 }}
-                disabled={progress.memorizedCount === 0}
+                accessibilityState={{
+                  disabled: progress.memorizedCount === 0 || memorizationLoadFailed,
+                }}
+                disabled={progress.memorizedCount === 0 || memorizationLoadFailed}
                 onPress={handleReset}
                 style={StyleSheet.flatten([
                   styles.iconButton,
                   { backgroundColor: colors.surface, borderColor: colors.border },
-                  progress.memorizedCount === 0 && styles.disabled,
+                  (progress.memorizedCount === 0 || memorizationLoadFailed) && styles.disabled,
                 ])}>
                 <Ionicons name="refresh" size={19} color={colors.textSecondary} />
               </Pressable>
@@ -336,21 +392,21 @@ export default function QuranHeartScreen() {
 
         <GlassSurface variant="ivory" radius={Radius.lg} contentStyle={styles.statsCard}>
           <View style={styles.statsRow}>
-            <Stat label="تم حفظ" value={`${toArabicNumbers(progress.memorizedCount)} سورة`} color={colors.primary} />
+            <Stat label="تم حفظ" value={memorizationLoadFailed ? '—' : `${toArabicNumbers(progress.memorizedCount)} سورة`} color={colors.primary} />
             <View style={[styles.divider, { backgroundColor: colors.border }]} />
-            <Stat label="المتبقي" value={`${toArabicNumbers(progress.remainingCount)} سورة`} color={colors.textSecondary} />
+            <Stat label="المتبقي" value={memorizationLoadFailed ? '—' : `${toArabicNumbers(progress.remainingCount)} سورة`} color={colors.textSecondary} />
             <View style={[styles.divider, { backgroundColor: colors.border }]} />
-            <Stat label="النسبة" value={`${toArabicNumbers(progress.percentage)}٪`} color={colors.accent} />
+            <Stat label="النسبة" value={memorizationLoadFailed ? '—' : `${toArabicNumbers(progress.percentage)}٪`} color={colors.accent} />
           </View>
 
           <View
             accessibilityRole="progressbar"
-            accessibilityValue={{ min: 0, max: 100, now: progress.percentage }}
+            accessibilityValue={{ min: 0, max: 100, now: memorizationLoadFailed ? 0 : progress.percentage }}
             style={[styles.progressTrack, { backgroundColor: colors.backgroundSelected }]}>
             <View
               style={[
                 styles.progressFill,
-                { width: `${progress.percentage}%`, backgroundColor: colors.primary },
+                { width: `${memorizationLoadFailed ? 0 : progress.percentage}%`, backgroundColor: colors.primary },
               ]}
             />
           </View>
@@ -359,12 +415,14 @@ export default function QuranHeartScreen() {
             <Legend label="محفوظة" color={palette.memorizedFill} />
             <Legend label="قيد الحفظ" color={palette.cellFill} />
             <Text style={[styles.legendNote, { color: colors.textSecondary }]}>
-              {`${toArabicNumbers(progress.memorizedAyahs)} من ${toArabicNumbers(progress.totalAyahs)} آية`}
+              {memorizationLoadFailed
+                ? '—'
+                : `${toArabicNumbers(progress.memorizedAyahs)} من ${toArabicNumbers(progress.totalAyahs)} آية`}
             </Text>
           </View>
         </GlassSurface>
 
-        {due.length > 0 && (
+        {due.length > 0 && !reviewLoadFailed && !memorizationLoadFailed && (
           <Pressable
             accessibilityRole="button"
             onPress={() => setReviewOpen(true)}
@@ -380,6 +438,28 @@ export default function QuranHeartScreen() {
           <View style={[styles.notice, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Ionicons name="alert-circle-outline" size={16} color={colors.primary} />
             <Text style={[styles.noticeText, { color: colors.textSecondary }]}>{error}</Text>
+            {anyLoadFailed && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="إعادة محاولة التحميل"
+                accessibilityState={{ disabled: retryingLoad }}
+                disabled={retryingLoad}
+                onPress={handleRetryLoad}
+                style={StyleSheet.flatten([
+                  styles.noticeRetry,
+                  { backgroundColor: colors.primary, borderColor: colors.primary },
+                  retryingLoad && styles.disabled,
+                ])}>
+                {retryingLoad ? (
+                  <ActivityIndicator size="small" color={colors.onPrimary} />
+                ) : (
+                  <Ionicons name="refresh" size={15} color={colors.onPrimary} />
+                )}
+                <Text style={[styles.noticeRetryText, { color: colors.onPrimary }]}>
+                  {retryingLoad ? 'جارٍ…' : 'إعادة المحاولة'}
+                </Text>
+              </Pressable>
+            )}
           </View>
         )}
       </View>
@@ -413,6 +493,37 @@ export default function QuranHeartScreen() {
               تعذّر التنزيل داخل التطبيق، فتحنا لك صفحة التنزيل في المتصفح.
             </Text>
           )}
+        </View>
+      ) : memorizationLoadFailed ? (
+        <View style={styles.updateNotice}>
+          <View style={[styles.updateIconBadge, { backgroundColor: colors.backgroundSelected }]}>
+            <Ionicons name="alert-circle-outline" size={24} color={colors.primary} />
+          </View>
+          <Text style={[styles.updateTitle, { color: colors.text }]}>تعذر تحميل تقدم الحفظ</Text>
+          <Text style={[styles.updateBody, { color: colors.textSecondary }]}>
+            لم نتمكن من قراءة تقدمك المحفوظ على الجهاز، فأخفينا الخريطة حتى لا تُكتب أي لمسة فوق
+            بياناتك. تقدمك المحفوظ لم يتغير.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إعادة محاولة تحميل تقدم الحفظ"
+            accessibilityState={{ disabled: retryingLoad }}
+            disabled={retryingLoad}
+            onPress={handleRetryLoad}
+            style={({ pressed }) => [
+              styles.updateAction,
+              { backgroundColor: colors.primary, borderColor: colors.primary },
+              (pressed || retryingLoad) && styles.updateActionPressed,
+            ]}>
+            {retryingLoad ? (
+              <ActivityIndicator size="small" color={colors.onPrimary} />
+            ) : (
+              <Ionicons name="refresh" size={18} color={colors.onPrimary} />
+            )}
+            <Text style={[styles.updateActionText, { color: colors.onPrimary }]}>
+              {retryingLoad ? 'جارٍ إعادة المحاولة…' : 'إعادة المحاولة'}
+            </Text>
+          </Pressable>
         </View>
       ) : loaded ? (
         <View ref={mapAnchor}>
@@ -689,6 +800,19 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: TypeScale.caption,
     textAlign: 'right',
+  },
+  noticeRetry: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 36,
+    paddingHorizontal: Spacing.two,
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+  },
+  noticeRetryText: {
+    fontSize: TypeScale.micro,
+    fontWeight: '900',
   },
   loading: {
     flex: 1,

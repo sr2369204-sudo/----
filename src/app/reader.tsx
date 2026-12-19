@@ -1,7 +1,6 @@
 /* eslint-disable react-hooks/immutability -- expo-audio exposes `loop` and
    `playbackRate` on AudioPlayer/AudioPlaylist only as mutable properties. */
 import { Link, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useTour } from '@/features/onboarding/guideway';
 import { Ionicons } from '@expo/vector-icons';
 import { toDateKey } from '@/features/memorization/services/review-schedule';
 import { KhatmaPickSheet } from '@/features/khatma/components/khatma-pick-sheet';
@@ -362,9 +361,6 @@ export default function ReaderScreen() {
   // glance. Kept apart from the sheet, so the bands stay on after the list is
   // closed and the reader can study the page without any chrome.
   const [topicOverlayOn, setTopicOverlayOn] = useState(false);
-  // Once the colours have been turned on, the pill stays as a small button
-  // (the place they are shown and hidden from) even while they are hidden.
-  const [topicPillReady, setTopicPillReady] = useState(true);
   // The thematic section the reader chose: jumped to and highlighted once its
   // page is the one actually on screen. A ref, not state, so applying the jump
   // never adds a second render pass.
@@ -524,7 +520,7 @@ export default function ReaderScreen() {
     playerHiddenRef.current = true;
     setPlayerHidden(true);
     hideNavbar();
-  }, [hideNavbar, showNavbar]);
+  }, [hideNavbar, showNavbar, setPlayerHidden]);
 
   const startLocationQuery = useQuery({
     queryKey: [
@@ -755,7 +751,9 @@ export default function ReaderScreen() {
   });
 
   // Further pages are only read into memory (data and font, no view), so they
-  // are ready the moment the window reaches them.
+  // are ready the moment the window reaches them. The wait is long enough
+  // that the reads (database row, hash checks, font file) land after the turn
+  // animation and the outer page mount, never inside the next gesture.
   useEffect(() => {
     if (!neighbourBaseNumber) {
       return undefined;
@@ -772,7 +770,7 @@ export default function ReaderScreen() {
           queryFn: () => new MushafPageCache(database).getPage(target),
         });
       }
-    }, 600);
+    }, 1_500);
     return () => clearTimeout(handle);
   }, [database, neighbourBaseNumber, queryClient]);
 
@@ -1110,7 +1108,7 @@ export default function ReaderScreen() {
           friendlyError(error, 'تعذر حفظ موضع القراءة.'),
         );
       });
-  }, [database, queryClient]);
+  }, [database, queryClient, setNavigationError]);
 
   // A page counts as read once it has stayed open for a few seconds, so
   // flipping quickly through pages does not fill the khatma bar.
@@ -1169,7 +1167,7 @@ export default function ReaderScreen() {
       ? `تم تسجيل وصولك لآية ${stoppedAt.ayahNumber} في صفحة ${result.page}.`
       : `تم تسجيل وصولك لصفحة ${result.page}.`;
     },
-    [database, queryClient],
+    [database, queryClient, setKhatmaUndo, setKhatmaEvent],
   );
 
   const markKhatmaHere = useCallback(async (): Promise<string | void> => {
@@ -1205,31 +1203,39 @@ export default function ReaderScreen() {
       return;
     }
     return markKhatmaAt(eligible[0].id, pageToMark, stoppedAt);
-  }, [activePageNumber, database, markKhatmaAt, shownPageNumber]);
+  }, [activePageNumber, database, markKhatmaAt, shownPageNumber, setKhatmaPick]);
 
   useEffect(() => {
     if (!page || page.pageNumber !== activePageNumber) {
-      return;
+      return undefined;
     }
-    saveSetting(database, 'reader.lastPage', String(page.pageNumber)).catch((error: unknown) => {
-      setNavigationError(
-        friendlyError(error, 'تعذر حفظ موضع القراءة.'),
-      );
-    });
-    const firstAyah = page.ayahs[0];
-    const isRequestedAyahPage =
-      rawAyahNumber !== undefined &&
-      startLocationQuery.data === page.pageNumber &&
-      rawSurahNumber !== undefined;
-    if (isRequestedAyahPage) {
-      rememberReadingPosition(
-        parseArabicNumber(rawSurahNumber),
-        parseArabicNumber(rawAyahNumber),
-        page.pageNumber,
-      );
-    } else if (firstAyah) {
-      rememberReadingPosition(firstAyah.surahNumber, firstAyah.ayahNumber, page.pageNumber);
-    }
+    // The position writes wait until the strip has settled: a turn commits at
+    // the end of its animation, and two database writes plus the query-cache
+    // updates they trigger should not compete with the next swipe. Flipping
+    // quickly therefore writes once, for the page actually settled on; being
+    // killed inside the wait keeps the previous page, one turn behind.
+    const timer = setTimeout(() => {
+      saveSetting(database, 'reader.lastPage', String(page.pageNumber)).catch((error: unknown) => {
+        setNavigationError(
+          friendlyError(error, 'تعذر حفظ موضع القراءة.'),
+        );
+      });
+      const firstAyah = page.ayahs[0];
+      const isRequestedAyahPage =
+        rawAyahNumber !== undefined &&
+        startLocationQuery.data === page.pageNumber &&
+        rawSurahNumber !== undefined;
+      if (isRequestedAyahPage) {
+        rememberReadingPosition(
+          parseArabicNumber(rawSurahNumber),
+          parseArabicNumber(rawAyahNumber),
+          page.pageNumber,
+        );
+      } else if (firstAyah) {
+        rememberReadingPosition(firstAyah.surahNumber, firstAyah.ayahNumber, page.pageNumber);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
   }, [
     activePageNumber,
     database,
@@ -1486,7 +1492,7 @@ export default function ReaderScreen() {
     }
 
     selectAyah(surahNumber, ayah, 'compact');
-  }, [page, player, recitationQueue, rememberReadingPosition, selectAyah, toggleChrome, togglePlayerChrome]);
+  }, [page, player, recitationQueue, rememberReadingPosition, selectAyah, toggleChrome, togglePlayerChrome, setInteractionError, setSelectionAnchorPage, setSelectionAnchor]);
 
   const onWordPress = useCallback((
     surahNumber: number,
@@ -1547,6 +1553,7 @@ export default function ReaderScreen() {
     selectWord,
     toggleChrome,
     togglePlayerChrome,
+    setInteractionError, setSelectionAnchorPage, setSelectionAnchor,
   ]);
 
   /**
@@ -1600,7 +1607,7 @@ export default function ReaderScreen() {
     if (shouldPlay) {
       recitationPlaylist.play();
     }
-  }, [ayahRepeatCount, playbackRate, recitationPlaylist]);
+  }, [ayahRepeatCount, playbackRate, recitationPlaylist, setAyahRepeatCount, setRecitationQueue, setPlayerHidden]);
 
   const selectAyahRepeatCount = useCallback((nextRepeatCount: number) => {
     if (
@@ -1632,6 +1639,7 @@ export default function ReaderScreen() {
     recitationStatus.currentIndex,
     recitationStatus.isBuffering,
     recitationStatus.playing,
+    setAyahRepeatCount,
   ]);
 
   const skipRecitationAyah = useCallback((step: -1 | 1) => {
@@ -1722,7 +1730,7 @@ export default function ReaderScreen() {
       }
     }
     loadRecitationQueue(queue, null);
-  }, [loadRecitationQueue, pageVerseKeys, player, reciterId, stopCardWordAudio]);
+  }, [loadRecitationQueue, pageVerseKeys, player, reciterId, stopCardWordAudio, setRecitationLoad]);
 
   const startTasmi3 = useCallback((requestedScope: RecitationScope) => {
     const selectedScope =
@@ -1758,7 +1766,7 @@ export default function ReaderScreen() {
     useReaderSelectionStore.getState().clearSelection();
     // Memorisation mode hides its ayahs, so the chrome goes away with them.
     hideNavbar();
-  }, [hideNavbar, player, recitationPlaylist, selection]);
+  }, [hideNavbar, player, recitationPlaylist, selection, setTasmi3Session, setTasmi3Started, setTasmi3Revealed, setTasmi3Word, setTasmi3Feedback, setScopeDialogOpen]);
 
   /**
    * What memorisation listens to: the ayahs he selected, and nothing else. With
@@ -1896,7 +1904,7 @@ export default function ReaderScreen() {
     }
     player.replace({ uri: audioUrl });
     player.play();
-  }, [forgetCardWordSource, offlineRecitationMessage, player, recitationPlaylist, runRecitation, wordAudioUrl]);
+  }, [forgetCardWordSource, offlineRecitationMessage, player, recitationPlaylist, runRecitation, wordAudioUrl, setInteractionError, setAudioError]);
 
   const stopAudio = useCallback(() => {
     audioRequest.current += 1;
@@ -1915,7 +1923,7 @@ export default function ReaderScreen() {
     audioRequest.current += 1;
     stopCardWordAudio();
     player.pause();
-  }, [hideNavbar, player, stopCardWordAudio]);
+  }, [hideNavbar, player, stopCardWordAudio, setPageNumber]);
 
   const toggleBookmark = useCallback((surahNumber: number, ayahNumber: number) => {
     const repository = new SqliteAnnotationRepository(database);
@@ -1932,7 +1940,7 @@ export default function ReaderScreen() {
           friendlyError(error, 'تعذر تحديث العلامة المرجعية.'),
         );
       });
-  }, [bookmarks, database]);
+  }, [bookmarks, database, setBookmarkRevision, setInteractionError]);
 
   const openAyah = useCallback((surahNumber: number, ayahNumber: number) => {
     quranCache
@@ -1943,17 +1951,7 @@ export default function ReaderScreen() {
           friendlyError(error, 'تعذر الانتقال إلى الآية.'),
         );
       });
-  }, [navigateToPage, quranCache]);
-
-  // The layers button: opens the section list and turns the thematic overlay on
-  // at the same time, so the very ayahs on the page are tinted — one colour per
-  // section — the moment the button is pressed. The colours are turned off by
-  // the dismiss chip that floats over the page (see `styles.topicDismiss`).
-  const openTopics = useCallback(() => {
-    setTopicsOpen(true);
-    setTopicOverlayOn(true);
-    setTopicPillReady(true);
-  }, []);
+  }, [navigateToPage, quranCache, setInteractionError]);
 
   // Opens a documented thematic section: the reader is sent to the page that
   // holds the section's first ayah, and the run is highlighted — right away if
@@ -1979,7 +1977,7 @@ export default function ReaderScreen() {
           );
         });
     },
-    [highlightTopicSection, navigateToPage, page, quranCache],
+    [highlightTopicSection, navigateToPage, page, quranCache, setTopicsOpen, setInteractionError],
   );
 
   const toggleSaveWord = useCallback((
@@ -2010,7 +2008,7 @@ export default function ReaderScreen() {
           friendlyError(error, 'تعذر تحديث الكلمات المحفوظة.'),
         );
       });
-  }, [database, queryClient, savedWords]);
+  }, [database, queryClient, savedWords, setSavedWordRevision, setInteractionError]);
 
   // The riwaya is chosen inside the recitation dialog. Shubah carries no
   // reciter list yet, so the stored reciter is left alone and comes back with
@@ -2021,7 +2019,7 @@ export default function ReaderScreen() {
     saveSetting(database, 'recitation.riwaya', nextRewayah).catch((error: unknown) => {
       setRecitationError(friendlyError(error, 'تعذر حفظ الرواية المختارة.'));
     });
-  }, [database]);
+  }, [database, setRecitationError]);
 
   const selectReciter = useCallback((nextReciterId: number) => {
     const preferences = useReaderPreferencesStore.getState();
@@ -2061,6 +2059,7 @@ export default function ReaderScreen() {
     loadRecitationQueue,
     recitationQueue,
     recitationStatus.currentIndex,
+    setRecitationError, setRecitationBusy,
   ]);
 
   const startRecitation = useCallback(async (scope: RecitationScope) => {
@@ -2096,7 +2095,7 @@ export default function ReaderScreen() {
     } finally {
       setRecitationBusy(false);
     }
-  }, [offlineRecitationMessage, playMenuOpen, reciterId, rewayah, runRecitation, scopeDialogOpen]);
+  }, [offlineRecitationMessage, playMenuOpen, reciterId, runRecitation, scopeDialogOpen, setRecitationBusy, setRecitationError, setScopeDialogOpen, setInteractionError]);
 
   const closeRecitation = useCallback(() => {
     pendingSeekRef.current = null;
@@ -2105,7 +2104,7 @@ export default function ReaderScreen() {
     recitationPlaylist.clear();
     setRecitationQueue(null);
     setRecitationError(null);
-  }, [recitationPlaylist]);
+  }, [recitationPlaylist, setRecitationQueue, setRecitationError]);
 
   // The Haram reciter is offered only while the developer switch is on. A
   // reader left sitting on it would hold a reciter that no list carries any
@@ -2118,7 +2117,9 @@ export default function ReaderScreen() {
     preferences.setPreferences(preferences.themePreference, DEFAULT_RECITER_ID);
     saveSetting(database, 'reciterId', String(DEFAULT_RECITER_ID)).catch(() => undefined);
     if (recitationQueue) {
-      closeRecitation();
+      // Deferred a tick: this effect answers an external switch, and closing
+      // the queue synchronously here would cascade a second render.
+      setTimeout(closeRecitation, 0);
     }
   }, [closeRecitation, database, haramReciterEnabled, recitationQueue, reciterId]);
 
@@ -2205,7 +2206,9 @@ export default function ReaderScreen() {
       recitationPlaylist.play();
       return;
     }
-    closeRecitation();
+    // The finish signal comes from the native player; the queue is closed a
+    // tick later instead of cascading a render out of this effect.
+    setTimeout(closeRecitation, 0);
   }, [closeRecitation, recitationStatus.didJustFinish, repeatMode, recitationQueue, recitationPlaylist]);
 
   // A file that holds one ayah among many (the Haram prayers) is played as a
@@ -2315,7 +2318,9 @@ export default function ReaderScreen() {
       }
       return;
     }
-    closeRecitation();
+    // As above: the window's end is a native-player event, so the queue
+    // closes a tick later rather than synchronously inside the effect.
+    setTimeout(closeRecitation, 0);
   }, [
     closeRecitation,
     recitationPlaylist,
@@ -2550,7 +2555,7 @@ export default function ReaderScreen() {
   const openPlayMenu = useCallback(() => {
     setRecitationError(null);
     setPlayMenuOpen(true);
-  }, []);
+  }, [setRecitationError, setPlayMenuOpen]);
 
   /** Turns one of the long-press menu options into the recitation it starts. */
   const handlePlayScope = useCallback(
@@ -2580,7 +2585,7 @@ export default function ReaderScreen() {
         toAyah: lastAyah,
       });
     },
-    [directoryQuery.data, page, playMenuAyahNumber, playMenuSurahNumber, startRecitation],
+    [directoryQuery.data, page, playMenuAyahNumber, playMenuSurahNumber, startRecitation, setPlayMenuOpen],
   );
 
   const navigateTo = useCallback(async (mode: NavigationMode, rawValue: string) => {
@@ -2618,7 +2623,7 @@ export default function ReaderScreen() {
     } finally {
       setNavigationBusy(false);
     }
-  }, [navigateToPage, quranCache]);
+  }, [navigateToPage, quranCache, setNavigationError, setNavigationBusy, setNavigationOpen, setNavigationValue]);
 
   // Playback takes the page over: the chrome slides away when playback starts,
   // so the reciting ayah and the floating player stand alone. Only the start of
@@ -2893,7 +2898,7 @@ export default function ReaderScreen() {
       {/* Turns the thematic-section colours back off. It floats over the page —
           it is not tied to the navbar, which hides on a tap — so the reader can
           always clear the bands and get back to a plain page. */}
-      {topicPillReady && !recitationQueue && !tasmi3Session && (
+      {!recitationQueue && !tasmi3Session && (
         <PopPill
           // The eye (and the expanded pill) show and hide together with the navbar.
           visible={navVisible}
@@ -3344,11 +3349,15 @@ function PopPill({
   colors: ReturnType<typeof useTheme>;
   onPress: () => void;
 }) {
-  const vis = useRef(new Animated.Value(0)).current;
-  const grow = useRef(new Animated.Value(0)).current;
+  const [vis] = useState(() => new Animated.Value(0));
+  const [grow] = useState(() => new Animated.Value(0));
   const [fullWidth, setFullWidth] = useState(170);
   const expandedRef = useRef(expanded);
-  expandedRef.current = expanded;
+  // Synced in an effect (declared before the visibility effect below, so it
+  // runs first): the ref is read from that effect, never during render.
+  useEffect(() => {
+    expandedRef.current = expanded;
+  }, [expanded]);
   // The bar shows and hides with the rest of the reader chrome. On show, the
   // circle appears first and then opens into the pill if the colours are on.
   useEffect(() => {
@@ -3460,7 +3469,7 @@ function PopFab({
         useNativeDriver: true,
       }).start();
     }
-  }, [anim, delay, visible]);
+  }, [anim, delay, icon, ring, visible]);
   return (
     <Animated.View
       ref={tourAnchor}
