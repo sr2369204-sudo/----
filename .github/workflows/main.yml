@@ -8,8 +8,43 @@ on:
   workflow_dispatch:
 
 jobs:
+  # CI gate (SEC-02): runs on every push to main and on manual dispatch, and
+  # both jobs below need it, so nothing is published or built from code that
+  # fails the tests, the typecheck, or the lint; see docs/releasing.md.
+  # Do not bypass it with continue-on-error.
+  verify:
+    name: Verify (tests, typecheck, lint)
+    runs-on: ubuntu-latest
+    env:
+      # The prayer-times test asserts Cairo clock times and the engine reads
+      # the device timezone, so the runner must not default to UTC.
+      TZ: Africa/Cairo
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Tests
+        run: npm test
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
+
   build:
     name: Build Android APK
+    needs: verify
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
@@ -72,6 +107,7 @@ jobs:
 
   publish-update:
     name: Publish Android OTA update
+    needs: verify
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
