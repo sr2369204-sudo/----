@@ -10,12 +10,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Radius, Spacing, TypeScale } from '@/constants/theme';
+import { Spacing, TypeScale } from '@/constants/theme';
 import {
   getTajweedLesson,
   getTajweedSection,
 } from '@/features/tajweed/data/encyclopedia';
-import type { TajweedLessonContent } from '@/features/tajweed/types';
 import { useTheme } from '@/hooks/use-theme';
 
 export default function TajweedLessonScreen() {
