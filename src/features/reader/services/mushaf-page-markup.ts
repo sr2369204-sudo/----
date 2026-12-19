@@ -1,6 +1,135 @@
 import type { Highlight } from '../../annotations/types';
 import type { MushafPage } from '../../quran/types';
 
+/**
+ * Page metrics shared by the WebView document and its tests.
+ *
+ * The document interpolates these numbers into its CSS and its fit script, and
+ * `computeMushafPageLayout` below mirrors that script's arithmetic, so the
+ * no-overlap invariants can be proved in a unit test instead of only on a
+ * phone. Keep the two in step: a change here must land in the fit script too.
+ *
+ * Chrome is everything on the fitted page that is not a text row: the page
+ * padding (4px top and bottom), the header (17px plus its 1px margin) and the
+ * footer (18px plus its 1px margin). The scrolled page pads differently
+ * (10px top, 24px bottom) around the same header and footer.
+ */
+export const MUSHAF_PAGE_CHROME_HEIGHT = 45;
+export const MUSHAF_SCROLL_PAGE_CHROME_HEIGHT = 71;
+/** CSS line-height of a text row, as a multiple of the font size. */
+export const MUSHAF_LINE_HEIGHT_RATIO = 1.2;
+/**
+ * Smallest row the scrolled page may give a line, as a multiple of the font
+ * size. A row shorter than the line box lets one line's vowels paint over the
+ * next, so this never drops below the line-height ratio.
+ */
+export const MUSHAF_SAFE_ROW_FONT_RATIO = 1.2;
+/** Air kept above and below the tallest line's ink inside its row. */
+export const MUSHAF_LINE_AIR_RATIO = 1.06;
+/**
+ * Ink height assumed when the loaded font cannot be measured, as a multiple
+ * of the font size. Deliberately taller than the line box: an unmeasured page
+ * shrinks a little instead of overlapping.
+ */
+export const MUSHAF_FALLBACK_INK_RATIO = 1.05;
+/** Row height used when ink cannot be measured at all in scroll mode. */
+export const MUSHAF_FALLBACK_ROW_FONT_RATIO = 1.6;
+/** The fitted font never grows past this multiple of its row height. */
+export const MUSHAF_MAX_FONT_ROW_RATIO = 1.02;
+/** The font never grows past this share of the page width. */
+export const MUSHAF_MAX_FONT_WIDTH_RATIO = 0.17;
+
+export type MushafPageLayoutInput = {
+  /** Width of the page box the text column is laid out in, in CSS pixels. */
+  pageWidth: number;
+  /** Height of that box. In scroll mode this is the viewport, not the page. */
+  pageHeight: number;
+  /** Printed rows on the page (15 for a full page). */
+  lineCount: number;
+  /**
+   * Font size at which the widest printed line exactly fills the column,
+   * measured from the loaded font. This is the size the page wants; the caps
+   * below are what keep it from overlapping on a short screen.
+   */
+  widthFitFontSize: number;
+  /** Sideways: the page runs taller than the screen and scrolls. */
+  scrollMode: boolean;
+  /**
+   * Tallest line's ink height as a multiple of the font size, measured from
+   * the loaded page font, or null when it could not be measured.
+   */
+  inkRatio: number | null;
+};
+
+export type MushafPageLayout = {
+  fontSize: number;
+  /** Height of one printed row. */
+  rowHeight: number;
+  /** CSS line-height of a row: always the safe ratio times the font size. */
+  lineHeight: number;
+  /** Height of the text grid: every row, no chrome. */
+  contentHeight: number;
+  /** Height of the whole page including chrome. */
+  totalHeight: number;
+};
+
+/**
+ * The page metrics for one box size, recomputed from that box alone.
+ *
+ * Nothing is carried over from a previous size: after a rotation the caller
+ * passes the new width and height and gets metrics for the new shape, which is
+ * what keeps a landscape page from keeping portrait rows (or the reverse).
+ *
+ * Fitted (portrait) mode divides the height left after chrome between the
+ * rows and caps the font so the tallest line's ink, plus air, fits its row:
+ * on a short screen the font shrinks instead of the lines touching. Scroll
+ * (landscape) mode lets the width set the font and derives the row from it,
+ * never shorter than the safe ratio, so the page grows taller and scrolls
+ * rather than squeezing its lines together.
+ */
+export function computeMushafPageLayout(input: MushafPageLayoutInput): MushafPageLayout {
+  const lineCount = Math.max(1, Math.floor(input.lineCount) || 1);
+  const pageWidth = Math.max(0, input.pageWidth || 0);
+  const inkRatio =
+    input.inkRatio !== null && Number.isFinite(input.inkRatio) && input.inkRatio > 0
+      ? input.inkRatio
+      : null;
+  const widthCap = pageWidth * MUSHAF_MAX_FONT_WIDTH_RATIO;
+  const wanted = Math.max(0, input.widthFitFontSize || 0);
+
+  if (input.scrollMode) {
+    const fontSize = Math.min(wanted, widthCap);
+    const inkRow =
+      inkRatio === null
+        ? fontSize * MUSHAF_FALLBACK_ROW_FONT_RATIO
+        : fontSize * inkRatio * MUSHAF_LINE_AIR_RATIO;
+    const rowHeight = Math.max(fontSize * MUSHAF_SAFE_ROW_FONT_RATIO, inkRow);
+    const contentHeight = rowHeight * lineCount;
+    return {
+      fontSize,
+      rowHeight,
+      lineHeight: fontSize * MUSHAF_LINE_HEIGHT_RATIO,
+      contentHeight,
+      totalHeight: contentHeight + MUSHAF_SCROLL_PAGE_CHROME_HEIGHT,
+    };
+  }
+
+  const contentHeight = Math.max(0, (input.pageHeight || 0) - MUSHAF_PAGE_CHROME_HEIGHT);
+  const rowHeight = contentHeight / lineCount;
+  const heightCap = Math.min(
+    rowHeight * MUSHAF_MAX_FONT_ROW_RATIO,
+    rowHeight / ((inkRatio ?? MUSHAF_FALLBACK_INK_RATIO) * MUSHAF_LINE_AIR_RATIO),
+  );
+  const fontSize = Math.min(wanted, widthCap, heightCap);
+  return {
+    fontSize,
+    rowHeight,
+    lineHeight: fontSize * MUSHAF_LINE_HEIGHT_RATIO,
+    contentHeight,
+    totalHeight: contentHeight + MUSHAF_PAGE_CHROME_HEIGHT,
+  };
+}
+
 /** Returns both readings of a word whose letters differ, or null when they match. */
 export type ShubaDiffLookup = (
   surahNumber: number,
