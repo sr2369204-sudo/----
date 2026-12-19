@@ -20,6 +20,14 @@ import { shubaSubsetFontUri } from '@/features/reader/services/shuba-font-file';
 import {
   buildHighlightElements,
   getMushafPageCenteringOffset,
+  MUSHAF_FALLBACK_INK_RATIO,
+  MUSHAF_FALLBACK_ROW_FONT_RATIO,
+  MUSHAF_LINE_AIR_RATIO,
+  MUSHAF_LINE_HEIGHT_RATIO,
+  MUSHAF_MAX_FONT_ROW_RATIO,
+  MUSHAF_MAX_FONT_WIDTH_RATIO,
+  MUSHAF_PAGE_CHROME_HEIGHT,
+  MUSHAF_SAFE_ROW_FONT_RATIO,
   renderMushafLinesHtml,
   toArabicNumberString,
   type HighlightElementMap,
@@ -938,11 +946,16 @@ html:not(.page-ready) body::after {
 }
 @supports (width: 1cqi) {
   .page {
-    --line-row-height: calc((100cqb - 24px) / ${sourceLineCount});
+    /* The rows share what is left after the page chrome (padding, header,
+       footer). Subtracting less than the chrome overstates every row, and a
+       font capped by that row paints its vowels over the neighbouring lines
+       on a short screen. The fit script recomputes this from the measured
+       box; this is the size the page carries before it runs. */
+    --line-row-height: calc((100cqb - ${MUSHAF_PAGE_CHROME_HEIGHT}px) / ${sourceLineCount});
     --quran-font-size: min(
       ${baseFontSize}px,
-      calc(var(--line-row-height) * 1.02),
-      17cqi
+      calc(var(--line-row-height) / ${(MUSHAF_FALLBACK_INK_RATIO * MUSHAF_LINE_AIR_RATIO).toFixed(4)}),
+      ${MUSHAF_MAX_FONT_WIDTH_RATIO * 100}cqi
     );
   }
 }
@@ -969,11 +982,11 @@ html.scroll-mode .page {
 }
 html.scroll-mode .page .lines {
   flex: 0 0 auto;
-  grid-template-rows: repeat(${sourceLineCount}, var(--mushaf-row-height, calc(var(--quran-rendered-font-size, var(--quran-font-size)) * 1.6)));
+  grid-template-rows: repeat(${sourceLineCount}, var(--mushaf-row-height, calc(var(--quran-rendered-font-size, var(--quran-font-size)) * ${MUSHAF_FALLBACK_ROW_FONT_RATIO})));
 }
 @supports (width: 1cqi) {
   html.scroll-mode .page {
-    --quran-font-size: min(${baseFontSize}px, 17cqi);
+    --quran-font-size: min(${baseFontSize}px, ${MUSHAF_MAX_FONT_WIDTH_RATIO * 100}cqi);
   }
 }
 .page-header {
@@ -1036,7 +1049,7 @@ html.scroll-mode .page .lines {
   direction: rtl;
   font-size: var(--quran-rendered-font-size, var(--quran-font-size));
   text-align: center;
-  line-height: 1.12;
+  line-height: ${MUSHAF_LINE_HEIGHT_RATIO};
   min-width: 0;
   overflow: hidden;
   unicode-bidi: normal;
@@ -1078,15 +1091,26 @@ ${showTajweed ? '' : `/* Tajweed off: one grayscale filter per printed line (15)
   position: relative;
   z-index: 1;
   width: 100%;
-  margin: 6px 0;
+  /* The title owns exactly one printed row. A vertical margin, or artwork
+     taller than that row, paints over the lines above and below it — worst
+     sideways, where the full width makes the artwork far taller than a row. */
+  margin: 0;
   min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
 }
 .surah-title-container {
   display: block;
   width: 100%;
+  max-height: 100%;
   position: relative;
   aspect-ratio: 8.7267 / 1;
   container-type: inline-size;
+}
+/* Sideways the row height is known, so the artwork is sized to fit its row
+   instead of stretching across the whole width and over its neighbours. */
+html.scroll-mode .surah-title-container {
+  width: min(100%, calc(var(--mushaf-row-height, 999px) * 8.7267));
 }
 .st-art {
   position: absolute;
@@ -1144,7 +1168,12 @@ ${showTajweed ? '' : `/* Tajweed off: one grayscale filter per printed line (15)
   font-palette: ${isDark ? '--QcfDark' : '--QcfLight'};
   font-size: calc(var(--quran-rendered-font-size, var(--quran-font-size)) * 1.05);
   min-height: 0;
-  padding: 14px 0 10px;
+  max-height: 100%;
+  line-height: ${MUSHAF_LINE_HEIGHT_RATIO};
+  /* No vertical padding: 24px of it inside one printed row pushed the
+     basmala's ink into the rows around it on short and sideways screens.
+     The row centres it, which is where the padding used to leave it. */
+  padding: 0;
   white-space: nowrap;
   overflow: hidden;
   ${showTajweed ? '' : 'filter: grayscale(1);'}
@@ -1162,7 +1191,7 @@ ${showTajweed ? '' : `/* Tajweed off: one grayscale filter per printed line (15)
   font-family: "QcfTajweedPage";
   font-palette: ${isDark ? '--QcfDark' : '--QcfLight'};
   font-size: var(--quran-rendered-font-size, var(--quran-font-size));
-  line-height: 1.15;
+  line-height: ${MUSHAF_LINE_HEIGHT_RATIO};
   direction: rtl;
   white-space: nowrap;
   letter-spacing: 0;
@@ -2265,7 +2294,34 @@ function postPageMessage(message) {
 const LINE_JUSTIFY_MIN_RATIO = 0.6;
 
 /**
- * Fits the page text to the width it was laid out for.
+ * Ink height of the tallest line at a font size, measured from the page font
+ * itself, or null when it cannot be measured.
+ *
+ * The family is named outright: only the words carry it, while a line and its
+ * inner span inherit the document default, so measuring through them weighed
+ * the page's glyphs in a font that never draws them and came back far too
+ * short — rows sized from it let one line's vowels paint over the next.
+ */
+function measureTallestLineInk(rows, size) {
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.font = size + 'px "QcfTajweedPage"';
+  let tallest = 0;
+  for (const row of rows) {
+    const inner = row.querySelector(".line-inner");
+    const text = inner ? (inner.textContent || "").trim() : "";
+    if (!text) continue;
+    const metrics = context.measureText(text);
+    const ink =
+      (metrics.actualBoundingBoxAscent || 0) + (metrics.actualBoundingBoxDescent || 0);
+    if (ink > tallest) tallest = ink;
+  }
+  return tallest > 0 ? tallest : null;
+}
+
+/**
+ * Fits the page text to the box it was laid out in, from that box alone.
  *
  * The per-page QCF font is calibrated so that a Mushaf line fills the text
  * column at one specific size, so the page is scaled by the ratio between the
@@ -2273,10 +2329,25 @@ const LINE_JUSTIFY_MIN_RATIO = 0.6;
  * Only the text rows are measured: the surah title and the basmala are their
  * own rows with their own fonts, and letting one of them drive the ratio would
  * shrink every text line below the column for the whole page.
+ *
+ * Upright, the rows divide the height the screen leaves, so the font is also
+ * capped to what a row can hold: the tallest line's ink plus air. On a short
+ * screen that cap is what shrinks the text instead of letting the lines
+ * touch. Sideways there is no such cap — the row is derived from the font
+ * (fitRowHeight) and the page scrolls — because capping the font by a row
+ * height left over from the previous shape fed each fit into the next and
+ * squeezed the page a little more every time it was re-laid out.
+ *
+ * This mirrors computeMushafPageLayout in mushaf-page-markup.ts, whose
+ * constants are interpolated here; keep the two in step.
  */
 function fitMushafText() {
   if (!linesElement || !pageElement) return;
   linesElement.style.removeProperty("--quran-rendered-font-size");
+  // A row height fitted to a previous shape must not survive into this one:
+  // sideways it would size the new page's rows, and if the new measurement
+  // failed it would stay, squeezing a larger font into the old rows.
+  linesElement.style.removeProperty("--mushaf-row-height");
   const rows = [...linesElement.querySelectorAll(".line")];
   for (const row of rows) row.classList.remove("is-justified");
   const inners = rows.map((row) => row.querySelector(".line-inner")).filter(Boolean);
@@ -2302,16 +2373,27 @@ function fitMushafText() {
   if (widest <= 0 || available <= 0) return;
 
   const pageWidth = pageElement.clientWidth;
-  const target = Math.min(
+  const caps = [
     baseFontSize * ((available - 1) / widest),
-    firstRow.clientHeight * 1.02,
-    pageWidth > 0 ? pageWidth * 0.17 : Number.POSITIVE_INFINITY,
-  );
-  if (Number.isFinite(target) && target > 0 && Math.abs(target - baseFontSize) >= baseFontSize * 0.01) {
-    linesElement.style.setProperty(
-      "--quran-rendered-font-size",
-      Math.max(12, target) + "px",
-    );
+    pageWidth > 0 ? pageWidth * ${MUSHAF_MAX_FONT_WIDTH_RATIO} : Number.POSITIVE_INFINITY,
+  ];
+  if (!SCROLL_MODE) {
+    const rowHeight = firstRow.clientHeight;
+    if (rowHeight > 0) {
+      const ink = measureTallestLineInk(rows, baseFontSize);
+      const inkRatio = ink === null ? ${MUSHAF_FALLBACK_INK_RATIO} : ink / baseFontSize;
+      caps.push(
+        rowHeight * ${MUSHAF_MAX_FONT_ROW_RATIO},
+        rowHeight / (inkRatio * ${MUSHAF_LINE_AIR_RATIO}),
+      );
+    }
+  }
+  const target = Math.min(...caps);
+  if (Number.isFinite(target) && target > 0) {
+    // Always written, with no floor under it: a size left to the stylesheet
+    // is a size computed from the box the page had before the turn, and a
+    // floor would push the font back over its row on the shortest screens.
+    linesElement.style.setProperty("--quran-rendered-font-size", target + "px");
   }
 
   // Runs last: the line widths are read back at the size the page finally uses.
@@ -2326,10 +2408,10 @@ function fitMushafText() {
  * font draws its vowels above and below the letters, so its own line box is
  * shorter than what the reader sees and lines laid out on it touch. The ink
  * height of the tallest line is measured from the loaded font, and the row is
- * given a little air above and below it.
+ * given a little air above and below it. The row also never drops below the
+ * safe multiple of the font size, and when the ink cannot be measured it
+ * falls back to a generous multiple instead of keeping a previous shape's row.
  */
-const ROW_AIR_RATIO = 1.06;
-
 function fitRowHeight() {
   if (!SCROLL_MODE || !linesElement) return;
   const rows = [...linesElement.querySelectorAll(".line")];
@@ -2337,25 +2419,12 @@ function fitRowHeight() {
   if (!firstInner) return;
   const size = Number.parseFloat(getComputedStyle(firstInner).fontSize);
   if (!Number.isFinite(size) || size <= 0) return;
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
-  if (!context) return;
-  context.font = size + "px " + getComputedStyle(firstInner).fontFamily;
-  let tallest = 0;
-  for (const row of rows) {
-    const inner = row.querySelector(".line-inner");
-    const text = inner ? (inner.textContent || "").trim() : "";
-    if (!text) continue;
-    const metrics = context.measureText(text);
-    const ink =
-      (metrics.actualBoundingBoxAscent || 0) + (metrics.actualBoundingBoxDescent || 0);
-    if (ink > tallest) tallest = ink;
-  }
-  if (tallest <= 0) return;
-  linesElement.style.setProperty(
-    "--mushaf-row-height",
-    Math.ceil(tallest * ROW_AIR_RATIO) + "px",
-  );
+  const ink = measureTallestLineInk(rows, size);
+  const rowHeight =
+    ink === null
+      ? size * ${MUSHAF_FALLBACK_ROW_FONT_RATIO}
+      : Math.max(size * ${MUSHAF_SAFE_ROW_FONT_RATIO}, ink * ${MUSHAF_LINE_AIR_RATIO});
+  linesElement.style.setProperty("--mushaf-row-height", Math.ceil(rowHeight) + "px");
 }
 
 /**
@@ -2380,7 +2449,7 @@ function justifyMushafLines(rows) {
 }
 
 /**
- * Keeps the opening basmala inside the column on its own.
+ * Keeps the opening basmala inside its column and its row on its own.
  *
  * It is drawn with a different font than the page text and is not a Mushaf
  * line, so it is fitted separately instead of being allowed to shrink the whole
@@ -2395,12 +2464,22 @@ function fitOpeningBasmala() {
   const columnWidth = basmala.clientWidth;
   const naturalWidth = inner.scrollWidth;
   const size = Number.parseFloat(getComputedStyle(basmala).fontSize);
-  if (columnWidth <= 0 || naturalWidth <= columnWidth) return;
   if (!Number.isFinite(size) || size <= 0) return;
-  basmala.style.setProperty(
-    "font-size",
-    Math.max(12, size * ((columnWidth - 1) / naturalWidth)) + "px",
-  );
+  let target = size;
+  if (columnWidth > 0 && naturalWidth > columnWidth) {
+    target = Math.min(target, size * ((columnWidth - 1) / naturalWidth));
+  }
+  // Its row is one printed row tall, and the basmala is set larger than the
+  // text, so on a short screen it is capped to the row instead of spilling
+  // its ink over the title above and the first line below. No floor: a floor
+  // would undo the cap exactly where the screen is shortest.
+  const rowHeight = basmala.clientHeight;
+  if (rowHeight > 0) {
+    target = Math.min(target, rowHeight * 0.98);
+  }
+  if (target < size) {
+    basmala.style.setProperty("font-size", target + "px");
+  }
 }
 
 let pageReadySignalled = false;
@@ -2434,10 +2513,15 @@ let fittedHeight = 0;
  */
 function layOutPage() {
   if (!boxIsMeasured()) return false;
-  fittedWidth = pageElement.clientWidth;
-  fittedHeight = pageElement.clientHeight;
   fitMushafText();
   fitRowHeight();
+  // Recorded after the fit, not before: sideways the page is as tall as its
+  // rows make it, so the fit itself changes the height. A size recorded
+  // before it never matches the box afterwards, and the resize observer then
+  // re-fits a page that was already laid out for this shape — each pass
+  // feeding the next pass's row height back into the font size.
+  fittedWidth = pageElement.clientWidth;
+  fittedHeight = pageElement.clientHeight;
   // The frames are measured against the final metrics of the page, so they are
   // redrawn once the fit has settled instead of tracking the intermediate ones.
   selectMushafElements(selectedIds);

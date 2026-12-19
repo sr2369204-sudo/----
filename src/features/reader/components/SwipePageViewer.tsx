@@ -1,22 +1,29 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, LayoutChangeEvent, StyleSheet, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, {
-  cancelAnimation,
-  Easing,
-  runOnJS,
-  runOnUI,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-  type SharedValue,
-} from 'react-native-reanimated';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
+import {
+  ActivityIndicator,
+  LayoutChangeEvent,
+  Platform,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from 'react-native';
+import PagerView, {
+  type PageScrollStateChangedNativeEvent,
+  type PagerViewOnPageSelectedEvent,
+} from 'react-native-pager-view';
 
 import type { Highlight } from '@/features/annotations/types';
 import { useTourAnchor } from '@/features/onboarding';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import type { RefitOrigin } from '@/features/reader/components/rotationTurn';
-import { resolvePagePull, resolvePageTurnIntent } from '@/features/reader/services/page-turn';
 import { perfEnd, perfStart } from '@/features/reader/services/reader-perf';
 import {
   MUSHAF_FRAME_INSET_X,
@@ -26,10 +33,22 @@ import {
 import {
   MushafPageViewer,
   type ElementRect,
-  type PageTurnDirection,
   type Tasmi3Reveal,
   type TopicBand,
 } from './MushafPageViewer';
+import {
+  MOUNT_RADIUS,
+  indexForPage,
+  needsRecenter,
+  pageForIndex,
+  planHostSync,
+  reduceSettle,
+  shouldMountPage,
+  windowForAnchor,
+  type PagerWindow,
+  type SettleEvent,
+  type SettleState,
+} from './pager-math';
 import type {
   CardWordAudioState,
   CardWordAudioTarget,
@@ -88,9 +107,9 @@ export type SwipePageViewerProps = {
   /** Fired when a tap on the page misses every word and ayah. */
   onBackgroundPress: () => void;
   /**
-   * Fired once the strip has finished turning. The page number is the prepared
-   * page it turned to, so the host commits exactly what is already on screen
-   * instead of guessing from its own still-loading data.
+   * Fired once the pager has come to rest on a new page. The page number is
+   * the prepared page it turned to, so the host commits exactly what is
+   * already on screen instead of guessing from its own still-loading data.
    */
   onPageTurn: (targetPageNumber: number) => void;
   onInteractionError: (message: string) => void;
@@ -105,24 +124,14 @@ export type SwipePageViewerProps = {
   listenForRelayout?: boolean;
 };
 
-const SWIPE_DISTANCE_RATIO = 0.18;
-const ANIMATION_DURATION_MS = 300;
-const CANCEL_DURATION_MS = 180;
 /**
- * The mounted window is the current page, its two direct neighbours and, once
- * those are painted, one more page on each side. A turn lands on an already
- * painted page, and after it the next page is usually painted too, so flipping
- * several pages quickly does not wait for a new page to be built each time.
- */
-const WINDOW_RADIUS = 2;
-/**
- * How long the strip must rest on a page before the outer pair (±2) is
+ * How long the pager must rest on a page before the outer pair (±2) is
  * mounted. Building a page means building its whole document on the JS thread
  * and parsing, laying out, and painting it in a new WebView; starting that the
  * moment a turn lands puts the work inside the next gesture. The direct
  * neighbours are always mounted at once, so a turn is never blocked by this:
  * after one turn the page beyond is a direct neighbour and mounts immediately,
- * and the outer page behind it only starts once the strip has settled.
+ * and the outer page behind it only starts once the pager has settled.
  */
 const OUTER_MOUNT_DELAY_MS = 400;
 
@@ -148,6 +157,23 @@ function pageFrameSize(slotWidth: number, slotHeight: number, scrollPage: boolea
   };
 }
 
+/**
+ * The mushaf pager: a native paged view (Jetpack Compose `HorizontalPager`
+ * on Android, a paged SwiftUI view on iOS) instead of a hand-rolled gesture
+ * and animation, so the turn has the operating system's own paging physics,
+ * snap, and touch coordination with the page WebViews.
+ *
+ * Children are page numbers in ascending order under an RTL layout, so the
+ * next page sits to the left and a rightward swipe turns to it, exactly as
+ * the previous strip behaved. The child list is a fixed window of slots (see
+ * pager-math): only the resting page and its neighbours mount a WebView —
+ * three while the pager moves, the outer pair joining once it has rested —
+ * and the remaining slots are empty placeholders, so the native index of a
+ * page never shifts under the reader's finger. Programmatic movement is the
+ * host changing `currentPage`: an adopted turn is a no-op here, anything
+ * else jumps without animation. Rotation needs no offset maths: the pager
+ * keeps its index while its pages resize and re-fit.
+ */
 export const SwipePageViewer = memo(function SwipePageViewer({
   currentPage,
   prevPage,
@@ -179,59 +205,136 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   onInteractionError,
   loadingColor,
   onCurrentPageRefit,
-  listenForRelayout,
+  listenForRelayout = true,
 }: SwipePageViewerProps) {
-  const [containerWidth, setContainerWidth] = useState(0);
-  const containerWidthRef = useRef(0);
-  const [readyPages, setReadyPages] = useState<ReadonlySet<number>>(() => new Set<number>());
-
   const currentPageNumber = currentPage.page.pageNumber;
-  const hasPrevNeighbour = prevPage !== null && prevPage.page.pageNumber === currentPageNumber - 1;
-  const hasNextNeighbour = nextPage !== null && nextPage.page.pageNumber === currentPageNumber + 1;
-  const canGoPrev = hasPrevNeighbour && readyPages.has(currentPageNumber - 1);
-  const canGoNext = hasNextNeighbour && readyPages.has(currentPageNumber + 1);
 
-  // Horizontal offset of the whole strip, in pixels. Zero at rest.
-  const pull = useSharedValue(0);
-  // Page number currently centred in the strip, kept on the UI thread so a
-  // committed turn can re-centre the strip in the same frame (no visible jump).
-  const rowIndex = useSharedValue(currentPageNumber);
-  const isTransitioning = useSharedValue(false);
-  const canGoPrevOnUi = useSharedValue(false);
-  const canGoNextOnUi = useSharedValue(false);
+  // The page the pager rests on. It moves only when a turn settles (or the
+  // host jumps), so the centred page's highlights, selection, and touch
+  // handling stay put while a neighbouring page is sliding in.
+  const [selectedPage, setSelectedPage] = useState(currentPageNumber);
+  const [isIdle, setIsIdle] = useState(true);
+  const [readyPages, setReadyPages] = useState<ReadonlySet<number>>(() => new Set<number>());
+  const [outerArmedFor, setOuterArmedFor] = useState<number | null>(null);
 
-  useEffect(() => {
-    canGoPrevOnUi.value = canGoPrev;
-  }, [canGoPrev, canGoPrevOnUi]);
-  useEffect(() => {
-    canGoNextOnUi.value = canGoNext;
-  }, [canGoNext, canGoNextOnUi]);
+  // The fixed child window and the index the pager starts on. `initialPage`
+  // is captured once: the native view treats a changed value as a reset.
+  const [pagerWindow, setPagerWindow] = useState<PagerWindow>(() =>
+    windowForAnchor(currentPageNumber),
+  );
+  const [initialPage] = useState(() =>
+    indexForPage(currentPageNumber, windowForAnchor(currentPageNumber)),
+  );
+  const pagerRef = useRef<PagerView>(null);
+  const windowRef = useRef(pagerWindow);
+  windowRef.current = pagerWindow;
+  // Index to jump to once a re-anchored window has rendered, so the resting
+  // page stays centred across the rebuild.
+  const pendingCorrectionRef = useRef<number | null>(null);
 
-  const committedPageRef = useRef(currentPageNumber);
-  // The page the strip rests on right now, updated the moment a turn is
-  // committed and whenever the host moves the reader somewhere else.
-  const restingPageRef = useRef(currentPageNumber);
+  const settleRef = useRef<SettleState>({
+    restingPage: currentPageNumber,
+    pendingPage: null,
+    idle: true,
+  });
   const onPageTurnRef = useRef(onPageTurn);
   onPageTurnRef.current = onPageTurn;
 
-  const commitTurn = useCallback((pageNumber: number) => {
-    perfEnd('page-turn', 'page-turn animation', `to page ${pageNumber}`);
-    restingPageRef.current = pageNumber;
-    onPageTurnRef.current(pageNumber);
+  const dispatchSettle = useCallback((event: SettleEvent) => {
+    const { state, notifyPage } = reduceSettle(settleRef.current, event);
+    settleRef.current = state;
+    if (notifyPage !== null) {
+      perfEnd('page-turn', 'page-turn settle', `to page ${notifyPage}`);
+      setSelectedPage(notifyPage);
+      onPageTurnRef.current(notifyPage);
+    }
   }, []);
 
-  const onLayout = useCallback((event: LayoutChangeEvent) => {
-    const width = event.nativeEvent.layout.width;
-    if (width <= 0 || Math.abs(width - containerWidthRef.current) <= 1) {
+  const handlePageSelected = useCallback(
+    (event: PagerViewOnPageSelectedEvent) => {
+      const pageNumber = pageForIndex(event.nativeEvent.position, windowRef.current);
+      dispatchSettle({ type: 'selected', pageNumber });
+    },
+    [dispatchSettle],
+  );
+
+  const handleScrollStateChanged = useCallback(
+    (event: PageScrollStateChangedNativeEvent) => {
+      const { pageScrollState } = event.nativeEvent;
+      if (pageScrollState === 'dragging') {
+        perfStart('page-turn');
+      }
+      setIsIdle(pageScrollState === 'idle');
+      dispatchSettle({ type: 'scroll-state', idle: pageScrollState === 'idle' });
+    },
+    [dispatchSettle],
+  );
+
+  // Page data the host has handed over, kept by page number. The host only
+  // ever passes the current page and its ±2 neighbours; caching them here is
+  // what lets a page stay mounted as the window of props slides past it, so
+  // flipping back and forth never rebuilds a WebView that was just painted.
+  const entriesRef = useRef(new Map<number, CachedMushafPage>());
+  for (const entry of [prev2Page, prevPage, currentPage, nextPage, next2Page]) {
+    if (entry && entriesRef.current.get(entry.page.pageNumber) !== entry) {
+      entriesRef.current.set(entry.page.pageNumber, entry);
+    }
+  }
+  useEffect(() => {
+    for (const pageNumber of [...entriesRef.current.keys()]) {
+      if (Math.abs(pageNumber - selectedPage) > MOUNT_RADIUS + 4) {
+        entriesRef.current.delete(pageNumber);
+      }
+    }
+  }, [selectedPage]);
+
+  // A page the pager did not turn to itself (opening the reader, the page
+  // index, a bookmark, recitation advancing) is adopted with an instant
+  // jump. A page it did turn to is already resting, so the host adopting
+  // the reported turn plans no movement at all.
+  useLayoutEffect(() => {
+    const plan = planHostSync(currentPageNumber, settleRef.current.restingPage, windowRef.current);
+    if (plan.action === 'none') {
       return;
     }
-    containerWidthRef.current = width;
-    setContainerWidth(width);
-  }, []);
+    settleRef.current = { restingPage: currentPageNumber, pendingPage: null, idle: true };
+    setSelectedPage(currentPageNumber);
+    if (plan.action === 'recenter-jump') {
+      pendingCorrectionRef.current = plan.targetIndex;
+      setPagerWindow(plan.window);
+    } else {
+      pagerRef.current?.setPageWithoutAnimation(plan.targetIndex);
+    }
+  }, [currentPageNumber]);
 
+  // Once a re-anchored window has rendered, put the resting page back in the
+  // centre in the same commit, before the rebuilt list can paint shifted.
+  useLayoutEffect(() => {
+    if (pendingCorrectionRef.current !== null) {
+      pagerRef.current?.setPageWithoutAnimation(pendingCorrectionRef.current);
+      pendingCorrectionRef.current = null;
+    }
+  }, [pagerWindow]);
+
+  // Re-anchor the window at rest when the reader nears its edge, long before
+  // there is no slot left to turn into. This is the only rebuild during
+  // ordinary reading, and it happens while nothing is moving.
+  useEffect(() => {
+    if (!isIdle || currentPageNumber !== selectedPage) {
+      return;
+    }
+    if (needsRecenter(selectedPage, pagerWindow)) {
+      const nextWindow = windowForAnchor(selectedPage);
+      pendingCorrectionRef.current = indexForPage(selectedPage, nextWindow);
+      setPagerWindow(nextWindow);
+    }
+  }, [currentPageNumber, isIdle, pagerWindow, selectedPage]);
+
+  const hostPageRef = useRef(currentPageNumber);
+  hostPageRef.current = currentPageNumber;
   const markPageReady = useCallback((pageNumber: number) => {
     perfEnd(`page-${pageNumber}`, 'page ready (mount to painted)', `page ${pageNumber}`);
-    if (pageNumber === committedPageRef.current) {
+    if (pageNumber === hostPageRef.current) {
       perfEnd('reader-open', 'reader open to first page painted', `page ${pageNumber}`);
     }
     setReadyPages((previous) => {
@@ -244,240 +347,37 @@ export const SwipePageViewer = memo(function SwipePageViewer({
     });
   }, []);
 
-  const resetPosition = useCallback(() => {
-    pull.value = withTiming(0, {
-      duration: CANCEL_DURATION_MS,
-      easing: Easing.out(Easing.quad),
-    });
-  }, [pull]);
-
-  const completeSwipe = useCallback(
-    (dx: number, vx: number) => {
-      if (isTransitioning.value) {
-        return;
-      }
-      const width = containerWidthRef.current;
-      if (width <= 0) {
-        return;
-      }
-      if (!Number.isFinite(dx) || !Number.isFinite(vx)) {
-        resetPosition();
-        return;
-      }
-      const distanceThreshold = Math.max(50, width * SWIPE_DISTANCE_RATIO);
-      const intent = resolvePageTurnIntent(dx, vx, distanceThreshold);
-
-      // The destination is the neighbour that is currently mounted and painted,
-      // never a page number computed from data that may still be loading. A
-      // swipe can therefore only ever land on a page that is already there.
-      const target: { direction: PageTurnDirection; pageNumber: number } | null =
-        intent === 'next' && canGoNextOnUi.value && nextPage !== null
-          ? { direction: 'next', pageNumber: nextPage.page.pageNumber }
-          : intent === 'previous' && canGoPrevOnUi.value && prevPage !== null
-            ? { direction: 'previous', pageNumber: prevPage.page.pageNumber }
-            : null;
-
-      if (!target) {
-        resetPosition();
-        return;
-      }
-      // A repeat of a turn the host has not adopted yet would slide the strip
-      // against itself, so the page it already rests on is a hard edge.
-      if (target.pageNumber === restingPageRef.current) {
-        resetPosition();
-        return;
-      }
-
-      perfStart('page-turn');
-      isTransitioning.value = true;
-      pull.value = withTiming(
-        target.direction === 'next' ? width : -width,
-        { duration: ANIMATION_DURATION_MS, easing: Easing.out(Easing.cubic) },
-        (finished) => {
-          'worklet';
-          if (!finished) {
-            isTransitioning.value = false;
-            return;
-          }
-          // The turn belongs to the strip from the moment the gesture is
-          // accepted, so it re-centres on the destination in the same frame the
-          // animation ends. The destination is already laid out, and every slot
-          // moves by exactly one width, so this is invisible: it only stops the
-          // strip from depending on the host confirming the turn in time.
-          rowIndex.value = target.pageNumber;
-          pull.value = 0;
-          isTransitioning.value = false;
-          runOnJS(commitTurn)(target.pageNumber);
-        },
-      );
-    },
-    [
-      canGoNextOnUi,
-      canGoPrevOnUi,
-      commitTurn,
-      isTransitioning,
-      nextPage,
-      prevPage,
-      pull,
-      resetPosition,
-      rowIndex,
-    ],
-  );
-
-  // A page the strip did not turn to itself (opening the reader, the page index,
-  // a bookmark) is adopted here. Its layout is pinned on the UI thread so the
-  // incoming page is already in place on the first visible frame.
+  // Keep the readiness window bounded to the mounted neighbours.
   useEffect(() => {
-    if (committedPageRef.current === currentPageNumber) {
-      return;
-    }
-    committedPageRef.current = currentPageNumber;
-    restingPageRef.current = currentPageNumber;
-    runOnUI((target: number) => {
-      'worklet';
-      cancelAnimation(pull);
-      rowIndex.value = target;
-      pull.value = 0;
-      isTransitioning.value = false;
-    })(currentPageNumber);
-    // Keep the readiness window bounded to the mounted neighbours.
     setReadyPages((previous) => {
-      const window = new Set<number>();
-      for (let offset = -WINDOW_RADIUS; offset <= WINDOW_RADIUS; offset += 1) {
-        window.add(currentPageNumber + offset);
-      }
       const next = new Set<number>();
       for (const pageNumber of previous) {
-        if (window.has(pageNumber)) {
+        if (Math.abs(pageNumber - selectedPage) <= MOUNT_RADIUS) {
           next.add(pageNumber);
         }
       }
       return next.size === previous.size ? previous : next;
     });
-  }, [currentPageNumber, isTransitioning, pull, rowIndex]);
+  }, [selectedPage]);
 
-  // Pages that have been allowed to mount. The outer pair is only started once
-  // the current page and its neighbours are painted and the strip has rested
-  // for a beat (see OUTER_MOUNT_DELAY_MS), so neither opening the reader nor
-  // landing a turn is slowed by building extra pages; after that a page stays
-  // mounted while it is inside the window, so fast flipping never tears one
-  // down mid-load.
+  // Pages that have been allowed to mount. The outer pair is only started
+  // once the current page and its neighbours are painted and the pager has
+  // rested for a beat (see OUTER_MOUNT_DELAY_MS), so neither opening the
+  // reader nor landing a turn is slowed by building extra pages; after that
+  // a page stays mounted while it is inside the radius, so fast flipping
+  // never tears one down mid-load.
   const startedRef = useRef<Set<number>>(new Set());
   const nearReady =
-    readyPages.has(currentPageNumber) &&
-    (!hasPrevNeighbour || readyPages.has(currentPageNumber - 1)) &&
-    (!hasNextNeighbour || readyPages.has(currentPageNumber + 1));
-  const [outerArmedFor, setOuterArmedFor] = useState<number | null>(null);
+    readyPages.has(selectedPage) &&
+    (!entriesRef.current.has(selectedPage - 1) || readyPages.has(selectedPage - 1)) &&
+    (!entriesRef.current.has(selectedPage + 1) || readyPages.has(selectedPage + 1));
   useEffect(() => {
-    if (!nearReady || outerArmedFor === currentPageNumber) {
+    if (!isIdle || !nearReady || outerArmedFor === selectedPage) {
       return undefined;
     }
-    const timer = setTimeout(() => setOuterArmedFor(currentPageNumber), OUTER_MOUNT_DELAY_MS);
+    const timer = setTimeout(() => setOuterArmedFor(selectedPage), OUTER_MOUNT_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [currentPageNumber, nearReady, outerArmedFor]);
-  const pages = useMemo(() => {
-    const started = startedRef.current;
-    const candidates: [CachedMushafPage | null, number][] = [
-      [prev2Page, currentPageNumber - 2],
-      [hasPrevNeighbour ? prevPage : null, currentPageNumber - 1],
-      [currentPage, currentPageNumber],
-      [hasNextNeighbour ? nextPage : null, currentPageNumber + 1],
-      [next2Page, currentPageNumber + 2],
-    ];
-    const window: CachedMushafPage[] = [];
-    for (const [entry, pageNumber] of candidates) {
-      if (!entry || entry.page.pageNumber !== pageNumber) {
-        continue;
-      }
-      const near = Math.abs(pageNumber - currentPageNumber) <= 1;
-      if (
-        near ||
-        outerArmedFor === currentPageNumber ||
-        started.has(pageNumber) ||
-        readyPages.has(pageNumber)
-      ) {
-        started.add(pageNumber);
-        window.push(entry);
-      }
-    }
-    for (const pageNumber of [...started]) {
-      if (Math.abs(pageNumber - currentPageNumber) > WINDOW_RADIUS) {
-        started.delete(pageNumber);
-      }
-    }
-    return window;
-  }, [
-    currentPage,
-    currentPageNumber,
-    hasNextNeighbour,
-    hasPrevNeighbour,
-    next2Page,
-    nextPage,
-    outerArmedFor,
-    prev2Page,
-    prevPage,
-    readyPages,
-  ]);
-
-  // Memoised: a fresh gesture object on every render makes the detector
-  // re-register the native handler, and this screen re-renders on every audio
-  // status tick while a recitation runs.
-  const panGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetX([-10, 10])
-        .failOffsetY([-25, 25])
-        .onStart(() => {
-          'worklet';
-          if (isTransitioning.value) return;
-        })
-        .onUpdate((event) => {
-          'worklet';
-          if (isTransitioning.value) return;
-
-          pull.value = resolvePagePull(
-            event.translationX,
-            canGoNextOnUi.value,
-            canGoPrevOnUi.value,
-          );
-        })
-        .onEnd((event) => {
-          'worklet';
-          if (isTransitioning.value) return;
-          runOnJS(completeSwipe)(event.translationX, event.velocityX);
-        }),
-    [canGoNextOnUi, canGoPrevOnUi, completeSwipe, isTransitioning, pull],
-  );
-
-  const handleWebPanStart = useCallback(() => {
-    // Reserved for parity with the native gesture; state is handled in onEnd.
-  }, []);
-
-  const handleWebPanUpdate = useCallback(
-    (dx: number) => {
-      if (isTransitioning.value) {
-        return;
-      }
-      pull.value = resolvePagePull(dx, canGoNextOnUi.value, canGoPrevOnUi.value);
-    },
-    [canGoNextOnUi, canGoPrevOnUi, isTransitioning, pull],
-  );
-
-  const handleWebPanEnd = useCallback(
-    (dx: number, vx: number) => {
-      completeSwipe(dx, vx);
-    },
-    [completeSwipe],
-  );
-
-  const handleWebPanCancel = useCallback(() => {
-    if (isTransitioning.value) {
-      return;
-    }
-    resetPosition();
-  }, [isTransitioning, resetPosition]);
-
-  const currentPageReady = readyPages.has(currentPageNumber);
+  }, [isIdle, nearReady, outerArmedFor, selectedPage]);
 
   const pageAnchor = useTourAnchor('reader-page');
   // The شعبة difference card is drawn inside the page's own WebView, so the tour
@@ -485,68 +385,127 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   // on instead, which is where the reader's eye already is.
   const shubaWordAnchor = useTourAnchor('shuba-word');
 
+  const selectedReady = readyPages.has(selectedPage);
+
+  const renderSlot = (entry: CachedMushafPage): ReactElement => {
+  const pageNumber = entry.page.pageNumber;
+  const isCurrent = pageNumber === selectedPage;
   return (
-    <View ref={pageAnchor} collapsable={false} style={styles.container} onLayout={onLayout}>
+    <PageSlot
+      key={pageNumber}
+      data={entry}
+      fontSize={fontSize}
+      scrollPage={scrollPage}
+      markerScale={markerScale}
+      showTajweed={showTajweed}
+      showShubaDiff={showShubaDiff}
+      cardWordAudio={isCurrent ? cardWordAudio : null}
+      onCardWordAudioPress={onCardWordAudioPress}
+      onCardWordAudioStop={onCardWordAudioStop}
+      isDark={isDark}
+      highlights={isCurrent ? highlights : NO_HIGHLIGHTS}
+      selectedElementIds={isCurrent ? selectedElementIds : null}
+      topicBands={isCurrent ? topicBands : NO_TOPIC_BANDS}
+      // Keep the memorisation mask on preloaded neighbours too,
+      // so a page is blurred before it becomes visible after a swipe.
+      hiddenAyahIds={hiddenAyahIds}
+      tasmi3Active={tasmi3Active}
+      activeAyahId={isCurrent ? activeAyahId : null}
+      activeWordId={isCurrent ? activeWordId : null}
+      recitationFocus={isCurrent ? recitationFocus : false}
+      tasmi3Reveal={isCurrent ? tasmi3Reveal : null}
+      isInteractive={isCurrent}
+      onWordPress={onWordPress}
+      onAyahPress={onAyahPress}
+      onBackgroundPress={isCurrent ? onBackgroundPress : undefined}
+      onInteractionError={onInteractionError}
+      onReady={markPageReady}
+      onRefitChange={isCurrent ? onCurrentPageRefit : undefined}
+      listenForRelayout={isCurrent && listenForRelayout}
+    />
+  );
+  };
+
+  const children = (() => {
+    const started = startedRef.current;
+    for (const pageNumber of [...started]) {
+      if (Math.abs(pageNumber - selectedPage) > MOUNT_RADIUS) {
+        started.delete(pageNumber);
+      }
+    }
+    const slots: ReactElement[] = [];
+    for (let index = 0; index < pagerWindow.length; index += 1) {
+      const pageNumber = pageForIndex(index, pagerWindow);
+      const entry = entriesRef.current.get(pageNumber);
+      const mount =
+        entry !== undefined &&
+        shouldMountPage(
+          pageNumber,
+          selectedPage,
+          outerArmedFor === selectedPage,
+          started.has(pageNumber) || readyPages.has(pageNumber),
+        );
+      if (mount && entry) {
+        started.add(pageNumber);
+        slots.push(renderSlot(entry));
+      } else {
+        slots.push(
+          <View
+            key={pageNumber}
+            style={[styles.placeholder, isDark ? styles.placeholderDark : styles.placeholderLight]}
+          />,
+        );
+      }
+    }
+    return slots;
+  })();
+
+  if (Platform.OS === 'web') {
+    // The native pager has no web implementation; the web reader shows the
+    // current page alone (its own in-page scrolling still applies sideways).
+    return (
+      <View ref={pageAnchor} collapsable={false} style={styles.container}>
+        <View
+          ref={shubaWordAnchor}
+          collapsable={false}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+        {renderSlot(currentPage)}
+        {!selectedReady ? (
+          <View style={styles.pending} pointerEvents="none">
+            <ActivityIndicator color={loadingColor} />
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  return (
+    <View ref={pageAnchor} collapsable={false} style={styles.container}>
       <View
         ref={shubaWordAnchor}
         collapsable={false}
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
-      <GestureDetector gesture={panGesture}>
-        <Animated.View style={styles.strip}>
-          {containerWidth > 0
-            ? pages.map((entry) => {
-                const pageNumber = entry.page.pageNumber;
-                const isCurrent = pageNumber === currentPageNumber;
-                return (
-                  <PageSlot
-                    key={pageNumber}
-                    data={entry}
-                    width={containerWidth}
-                    rowIndex={rowIndex}
-                    pull={pull}
-                    fontSize={fontSize}
-                    scrollPage={scrollPage}
-                    markerScale={markerScale}
-                    showTajweed={showTajweed}
-                    showShubaDiff={showShubaDiff}
-                    cardWordAudio={isCurrent ? cardWordAudio : null}
-                    onCardWordAudioPress={onCardWordAudioPress}
-                    onCardWordAudioStop={onCardWordAudioStop}
-                    isDark={isDark}
-                    highlights={isCurrent ? highlights : NO_HIGHLIGHTS}
-                    selectedElementIds={isCurrent ? selectedElementIds : null}
-                    topicBands={isCurrent ? topicBands : NO_TOPIC_BANDS}
-                    // Keep the memorisation mask on preloaded neighbours too,
-                    // so a page is blurred before it becomes visible after a swipe.
-                    hiddenAyahIds={hiddenAyahIds}
-                    tasmi3Active={tasmi3Active}
-                    activeAyahId={isCurrent ? activeAyahId : null}
-                    activeWordId={isCurrent ? activeWordId : null}
-                    recitationFocus={isCurrent ? recitationFocus : false}
-                    tasmi3Reveal={isCurrent ? tasmi3Reveal : null}
-                    isInteractive={isCurrent}
-                    onWordPress={onWordPress}
-                    onAyahPress={onAyahPress}
-                    onBackgroundPress={isCurrent ? onBackgroundPress : undefined}
-                    onInteractionError={onInteractionError}
-                    onReady={markPageReady}
-                    onRefitChange={isCurrent ? onCurrentPageRefit : undefined}
-                    listenForRelayout={isCurrent}
-                    onPanStart={isCurrent ? handleWebPanStart : undefined}
-                    onPanUpdate={isCurrent ? handleWebPanUpdate : undefined}
-                    onPanEnd={isCurrent ? handleWebPanEnd : undefined}
-                    onPanCancel={isCurrent ? handleWebPanCancel : undefined}
-                  />
-                );
-              })
-            : null}
-        </Animated.View>
-      </GestureDetector>
-      {containerWidth > 0 && !currentPageReady ? (
-        // The strip keeps loading underneath, so the page is already laid out by
-        // the time this disappears. Without it an external jump to an unprepared
+      <PagerView
+        ref={pagerRef}
+        style={styles.pager}
+        initialPage={initialPage}
+        layoutDirection="rtl"
+        orientation="horizontal"
+        pageMargin={0}
+        offscreenPageLimit={1}
+        overScrollMode="never"
+        overdrag={false}
+        onPageSelected={handlePageSelected}
+        onPageScrollStateChanged={handleScrollStateChanged}>
+        {children}
+      </PagerView>
+      {!selectedReady ? (
+        // The pager keeps loading underneath, so the page is already laid out
+        // by the time this disappears. Without it a jump to an unprepared
         // page would leave an empty box on screen.
         <View style={styles.pending} pointerEvents="none">
           <ActivityIndicator color={loadingColor} />
@@ -558,9 +517,8 @@ export const SwipePageViewer = memo(function SwipePageViewer({
 
 type PageSlotProps = {
   data: CachedMushafPage;
-  width: number;
-  rowIndex: SharedValue<number>;
-  pull: SharedValue<number>;
+  /** Style injected by the pager so the slot fills its page. */
+  style?: ViewStyle;
   scrollPage: boolean;
   fontSize: number;
   markerScale: number;
@@ -606,21 +564,15 @@ type PageSlotProps = {
   onReady: (pageNumber: number) => void;
   onRefitChange?: (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => void;
   listenForRelayout?: boolean;
-  onPanStart?: (x: number, y: number) => void;
-  onPanUpdate?: (dx: number, dy: number) => void;
-  onPanEnd?: (dx: number, vx: number) => void;
-  onPanCancel?: () => void;
 };
 
 /**
- * A single pre-rendered mushaf page. The component is keyed by page number for
- * its whole lifetime, so sliding the strip never reloads a WebView.
+ * A single pre-rendered mushaf page. The component is keyed by page number
+ * for its whole lifetime, so turning the pager never reloads a WebView.
  */
 const PageSlot = memo(function PageSlot({
   data,
-  width,
-  rowIndex,
-  pull,
+  style,
   fontSize,
   scrollPage,
   markerScale,
@@ -647,32 +599,8 @@ const PageSlot = memo(function PageSlot({
   onReady,
   onRefitChange,
   listenForRelayout,
-  onPanStart,
-  onPanUpdate,
-  onPanEnd,
-  onPanCancel,
 }: PageSlotProps) {
   const pageNumber = data.page.pageNumber;
-  // Page turn: the page slides as before, and also tilts around its vertical
-  // axis and shrinks a little while it moves, with a shadow that deepens as it
-  // leaves, so the turn reads as a page and not a flat slide.
-  const slotStyle = useAnimatedStyle(() => {
-    const offset = (rowIndex.value - pageNumber) * width + pull.value;
-    const progress = Math.max(-1, Math.min(1, offset / Math.max(1, width)));
-    const distance = Math.abs(progress);
-    return {
-      transform: [
-        { perspective: 1400 },
-        { translateX: offset },
-        { rotateY: `${progress * -24}deg` },
-        { scale: 1 - distance * 0.05 },
-      ],
-    };
-  });
-  const shadowStyle = useAnimatedStyle(() => {
-    const offset = (rowIndex.value - pageNumber) * width + pull.value;
-    return { opacity: Math.min(1, Math.abs(offset) / Math.max(1, width)) * 0.32 };
-  });
   const handleReady = useCallback(() => {
     onReady(pageNumber);
   }, [onReady, pageNumber]);
@@ -687,53 +615,48 @@ const PageSlot = memo(function PageSlot({
       previous.width === next.width && previous.height === next.height ? previous : next,
     );
   }, []);
-  const frame = pageFrameSize(slotSize.width || width, slotSize.height, scrollPage);
+  const frame = pageFrameSize(slotSize.width, slotSize.height, scrollPage);
 
   return (
-    <Animated.View
-      style={[styles.slot, { width }, slotStyle]}
+    <View
+      style={[styles.slot, style]}
       onLayout={onSlotLayout}
       pointerEvents={isInteractive ? 'auto' : 'none'}>
       <View style={[styles.frame, frame]}>
-      <MushafFrame width={frame.width} height={frame.height} isDark={isDark} />
-      <View style={styles.pageArea}>
-      <MushafPageViewer
-        page={data.page}
-        fonts={data}
-        fontSize={fontSize}
-        scrollPage={scrollPage}
-        markerScale={markerScale}
-        showTajweed={showTajweed}
-        showShubaDiff={showShubaDiff}
-        cardWordAudio={cardWordAudio}
-        onCardWordAudioPress={onCardWordAudioPress}
-        onCardWordAudioStop={onCardWordAudioStop}
-        isDark={isDark}
-        highlights={highlights}
-        selectedElementIds={selectedElementIds}
-        topicBands={topicBands}
-        hiddenAyahIds={hiddenAyahIds}
-        tasmi3Active={tasmi3Active}
-        activeAyahId={activeAyahId}
-        activeWordId={activeWordId}
-        recitationFocus={recitationFocus}
-        tasmi3Reveal={tasmi3Reveal}
-        onWordPress={onWordPress}
-        onAyahPress={onAyahPress}
-        onBackgroundPress={onBackgroundPress}
-        onInteractionError={onInteractionError}
-        onReady={handleReady}
-        onRefitChange={onRefitChange}
-        listenForRelayout={listenForRelayout}
-        onPanStart={onPanStart}
-        onPanUpdate={onPanUpdate}
-        onPanEnd={onPanEnd}
-        onPanCancel={onPanCancel}
-      />
+        <MushafFrame width={frame.width} height={frame.height} isDark={isDark} />
+        <View style={styles.pageArea}>
+          <MushafPageViewer
+            page={data.page}
+            fonts={data}
+            fontSize={fontSize}
+            scrollPage={scrollPage}
+            markerScale={markerScale}
+            showTajweed={showTajweed}
+            showShubaDiff={showShubaDiff}
+            cardWordAudio={cardWordAudio}
+            onCardWordAudioPress={onCardWordAudioPress}
+            onCardWordAudioStop={onCardWordAudioStop}
+            isDark={isDark}
+            highlights={highlights}
+            selectedElementIds={selectedElementIds}
+            topicBands={topicBands}
+            hiddenAyahIds={hiddenAyahIds}
+            tasmi3Active={tasmi3Active}
+            activeAyahId={activeAyahId}
+            activeWordId={activeWordId}
+            recitationFocus={recitationFocus}
+            tasmi3Reveal={tasmi3Reveal}
+            onWordPress={onWordPress}
+            onAyahPress={onAyahPress}
+            onBackgroundPress={onBackgroundPress}
+            onInteractionError={onInteractionError}
+            onReady={handleReady}
+            onRefitChange={onRefitChange}
+            listenForRelayout={listenForRelayout}
+          />
+        </View>
       </View>
-      <Animated.View pointerEvents="none" style={[styles.shadow, shadowStyle]} />
-      </View>
-    </Animated.View>
+    </View>
   );
 });
 
@@ -749,18 +672,22 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     position: 'relative',
   },
-  strip: {
+  pager: {
     flex: 1,
-    position: 'relative',
-    overflow: 'hidden',
   },
   slot: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    height: '100%',
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  placeholder: {
+    flex: 1,
+  },
+  placeholderLight: {
+    backgroundColor: '#fffdf7',
+  },
+  placeholderDark: {
+    backgroundColor: '#191309',
   },
   frame: {
     position: 'relative',
@@ -770,10 +697,6 @@ const styles = StyleSheet.create({
     marginHorizontal: MUSHAF_FRAME_INSET_X,
     marginVertical: MUSHAF_FRAME_INSET_Y,
     overflow: 'hidden',
-  },
-  shadow: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: '#000',
   },
   pending: {
     position: 'absolute',
