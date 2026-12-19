@@ -28,6 +28,15 @@ phones whose installed APK has the same version. Phones check for the update whe
 the app opens and ask the reader to install it.
 
 ## Change that needs a new APK (new native library, new permission, icon, Expo upgrade)
+
+> Pending native change (branch `feat/native-pager`): the reader pager now uses
+> `react-native-pager-view`, a native library the 1.3.0 APK does not contain.
+> `version` is already bumped to 1.4.0 in `app.json` and `package.json`, and
+> with the `appVersion` runtime policy that keeps any OTA published from this
+> code away from 1.3.0 phones. Merge, build the 1.4.0 APK, and publish the
+> release (steps below) as one sequence: never merge this code with the
+> version set back to 1.3.0, or the OTA would reach phones whose APK lacks
+> the native pager and the reader would crash on open.
 1. Bump `version` in `app.json` and `package.json` (for example 1.0.2 to 1.0.3). Merge to `main`.
 2. Actions > "Build Mushaf APK" > Run workflow, branch `main`.
 3. The workflow builds the APK, attaches it to a GitHub Release named `v<version>`, and
