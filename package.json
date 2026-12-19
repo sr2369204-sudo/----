@@ -1,6 +1,6 @@
 {
   "name": "mushaf",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/ui": "~58.1.0",
@@ -36,6 +36,7 @@
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
     "react-native-gesture-handler": "~3.3.0",
+    "react-native-pager-view": "9.0.7",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.30.1",
