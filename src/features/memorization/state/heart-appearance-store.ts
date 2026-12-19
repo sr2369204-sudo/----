@@ -9,10 +9,18 @@ import {
 } from '@/features/memorization/services/heart-appearance';
 
 import { friendlyError } from '@/features/errors/friendly-error';
+import {
+  afterLoadFailure,
+  afterLoadSuccess,
+  canWriteAfterLoad,
+} from '@/features/memorization/state/load-failure-guard';
 type HeartAppearanceState = {
   /** Colours the reader changed; empty means “follow the theme”. */
   overrides: HeartColorOverrides;
   loaded: boolean;
+  /** Last load failed: `overrides` is not trustworthy and writes are blocked. */
+  loadFailed: boolean;
+  loading: boolean;
   error: string | null;
   /** Reads the stored colours; safe to call from any screen. */
   load: (database: SQLiteDatabase) => Promise<void>;
@@ -29,21 +37,36 @@ type HeartAppearanceState = {
 export const useHeartAppearanceStore = create<HeartAppearanceState>((set, get) => ({
   overrides: {},
   loaded: false,
+  loadFailed: false,
+  loading: false,
   error: null,
 
   load: async (database) => {
+    if (get().loading) {
+      return;
+    }
+    set({ loading: true });
     try {
       const overrides = await loadHeartColorOverrides(database);
-      set({ overrides, loaded: true, error: null });
+      set({ overrides, ...afterLoadSuccess(), loading: false, error: null });
     } catch (error) {
+      // Calling `load` again is the retry; only its success re-opens writes,
+      // so a colour tap can never persist fallback overrides over the saved ones.
       set({
-        loaded: true,
-        error: friendlyError(error, 'تعذر تحميل ألوان القلب.'),
+        ...afterLoadFailure(),
+        loading: false,
+        error: friendlyError(
+          error,
+          'تعذر تحميل ألوان القلب. ألوانك المحفوظة لم تتغير؛ حاول مرة أخرى.',
+        ),
       });
     }
   },
 
   setColor: async (database, key, color) => {
+    if (!canWriteAfterLoad(get())) {
+      return;
+    }
     const previous = get().overrides;
     const next: HeartColorOverrides = { ...previous, [key]: color };
     // Optimistic so the map repaints as soon as a swatch is tapped.
@@ -59,6 +82,9 @@ export const useHeartAppearanceStore = create<HeartAppearanceState>((set, get) =
   },
 
   reset: async (database) => {
+    if (!canWriteAfterLoad(get())) {
+      return;
+    }
     const previous = get().overrides;
     set({ overrides: {}, error: null });
     try {

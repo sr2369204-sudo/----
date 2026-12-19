@@ -7,10 +7,17 @@ import {
 } from '@/features/memorization/services/memorization-progress';
 
 import { friendlyError } from '@/features/errors/friendly-error';
+import {
+  afterLoadFailure,
+  afterLoadSuccess,
+  canWriteAfterLoad,
+} from '@/features/memorization/state/load-failure-guard';
 type MemorizationState = {
   /** Surah numbers the reader has marked as memorized. */
   memorized: Set<number>;
   loaded: boolean;
+  /** Last load failed: `memorized` is not trustworthy and writes are blocked. */
+  loadFailed: boolean;
   loading: boolean;
   error: string | null;
   /** Reads the stored progress; safe to call from any screen. */
@@ -35,6 +42,7 @@ type MemorizationState = {
 export const useMemorizationStore = create<MemorizationState>((set, get) => ({
   memorized: new Set<number>(),
   loaded: false,
+  loadFailed: false,
   loading: false,
   error: null,
 
@@ -45,17 +53,26 @@ export const useMemorizationStore = create<MemorizationState>((set, get) => ({
     set({ loading: true });
     try {
       const surahs = await loadMemorizedSurahs(database);
-      set({ memorized: new Set(surahs), loaded: true, loading: false, error: null });
+      set({ memorized: new Set(surahs), ...afterLoadSuccess(), loading: false, error: null });
     } catch (error) {
+      // Keep whatever was in memory, but mark the load failed so no write
+      // can persist a fallback value over the stored progress. Calling
+      // `load` again is the retry; only its success re-opens writes.
       set({
-        loaded: true,
+        ...afterLoadFailure(),
         loading: false,
-        error: friendlyError(error, 'تعذر تحميل تقدم الحفظ.'),
+        error: friendlyError(
+          error,
+          'تعذر تحميل تقدم الحفظ. بياناتك المحفوظة لم تتغير؛ حاول مرة أخرى.',
+        ),
       });
     }
   },
 
   toggle: async (database, surahNumber) => {
+    if (!canWriteAfterLoad(get())) {
+      return;
+    }
     const previous = get().memorized;
     const next = new Set(previous);
     if (next.has(surahNumber)) {
@@ -76,6 +93,9 @@ export const useMemorizationStore = create<MemorizationState>((set, get) => ({
   },
 
   setMemorized: async (database, surahNumbers, value) => {
+    if (!canWriteAfterLoad(get())) {
+      return;
+    }
     const previous = get().memorized;
     const next = new Set(previous);
     let changed = false;
@@ -103,6 +123,9 @@ export const useMemorizationStore = create<MemorizationState>((set, get) => ({
   },
 
   reset: async (database) => {
+    if (!canWriteAfterLoad(get())) {
+      return;
+    }
     const previous = get().memorized;
     set({ memorized: new Set<number>(), error: null });
     try {
