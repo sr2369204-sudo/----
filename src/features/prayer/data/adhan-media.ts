@@ -3,6 +3,11 @@
  * them. Everything here is a real recording or a real photo; nothing is drawn.
  */
 
+import adhanAlafasy from '../../../../assets/adhan/adhan_alafasy.ogg';
+import adhanCalm from '../../../../assets/adhan/adhan_calm.ogg';
+import adhanFajrAlafasy from '../../../../assets/adhan/adhan_fajr_alafasy.ogg';
+import adhanMadinah from '../../../../assets/adhan/adhan_madinah.ogg';
+import adhanMakkah from '../../../../assets/adhan/adhan_makkah.ogg';
 import { DOWNLOADABLE_VOICES } from '@/features/prayer/data/adhan-voices';
 import { downloadedVoicePath } from '@/features/prayer/services/adhan-voice-files';
 
@@ -42,7 +47,7 @@ export const MUEZZINS: Muezzin[] = [
     id: 'calm',
     name: 'الأذان الهادئ',
     note: 'تسجيل مجاني الاستخدام',
-    audio: require('../../../../assets/adhan/adhan_calm.ogg'),
+    audio: adhanCalm,
     rawSound: 'adhan_calm.ogg',
     phraseStarts: [0.9, 18.0, 32.2, 43.7, 58.6, 70.0, 82.8, 92.0, 102.4, 112.6, 123.4, 138.4],
     credit: '',
@@ -51,7 +56,7 @@ export const MUEZZINS: Muezzin[] = [
     id: 'madinah',
     name: 'المسجد النبوي، المدينة المنورة',
     note: 'تسجيل من المسجد النبوي',
-    audio: require('../../../../assets/adhan/adhan_madinah.ogg'),
+    audio: adhanMadinah,
     rawSound: 'adhan_madinah.ogg',
     phraseStarts: [1.0, 20.4, 38.4, 53.1, 72.3, 86.6, 107.7, 119.1, 134.3, 145.9, 161.4, 177.1],
     credit: 'تسجيل ejaz215 على Freesound (CC BY 3.0)',
@@ -60,7 +65,7 @@ export const MUEZZINS: Muezzin[] = [
     id: 'makkah',
     name: 'المسجد الحرام، مكة المكرمة',
     note: 'تسجيل ٢٠١٣ من المسجد الحرام',
-    audio: require('../../../../assets/adhan/adhan_makkah.ogg'),
+    audio: adhanMakkah,
     rawSound: 'adhan_makkah.ogg',
     phraseStarts: [0, 8.1, 18.0, 35.2, 55.8, 77.9, 99.5, 118.6, 134.0, 156.8, 177.1, 188.0],
     credit: 'تسجيل Seyfula Islam على Wikimedia Commons (CC BY 3.0)',
@@ -69,7 +74,7 @@ export const MUEZZINS: Muezzin[] = [
     id: 'alafasy',
     name: 'مشاري راشد العفاسي',
     note: 'تسجيل من أرشيف الإنترنت، على مسؤولية المستخدم',
-    audio: require('../../../../assets/adhan/adhan_alafasy.ogg'),
+    audio: adhanAlafasy,
     rawSound: 'adhan_alafasy.ogg',
     phraseStarts: [5.4, 27.6, 52.5, 76.0, 98.0, 118.5, 139.5, 158.8, 179.6, 197.7, 217.9, 233.7],
     credit: '',
@@ -107,7 +112,7 @@ export type AdhanVariant = {
 /** Used for the Fajr prayer whatever muezzin is chosen: the other recordings have no Fajr version. */
 export const FAJR_ADHAN: AdhanVariant = {
   name: 'أذان الفجر، مشاري راشد العفاسي',
-  audio: require('../../../../assets/adhan/adhan_fajr_alafasy.ogg'),
+  audio: adhanFajrAlafasy,
   rawSound: 'adhan_fajr_alafasy.ogg',
   soundPath: '',
   phraseStarts: [1.3, 6.9, 24.9, 40.7, 60.1, 70.8, 94.6, 104.9, 130.3, 141.8, 165.9, 181.8, 202.6, 207.8],
