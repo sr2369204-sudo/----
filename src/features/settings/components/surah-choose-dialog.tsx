@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
@@ -28,12 +28,19 @@ export function SurahChooseDialog({
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<number[]>(chosen);
 
-  useEffect(() => {
+  // Each opening starts fresh from the chosen list; adjusting during render
+  // (React's pattern for state that follows a prop) instead of an effect, so
+  // the first painted frame already shows the reset dialog. Only the
+  // closed-to-open turn resets: a parent re-render while it is open, with a
+  // fresh `chosen` array, must not wipe the search or the selection.
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) {
       setQuery('');
       setSelected(chosen);
     }
-  }, [chosen, visible]);
+  }
 
   const surahs = BUNDLED_SURAH_DIRECTORY.surahs;
   const normalizedQuery = normalizeSurahSearch(query);
