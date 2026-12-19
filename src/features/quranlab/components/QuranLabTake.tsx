@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -30,7 +31,6 @@ import {
   heardPath,
   wordLetters,
   heardWords,
-  wordReviewsFor,
   type Aligner,
   type LiveToken,
 } from '../feedback/live-compare';
@@ -48,6 +48,7 @@ import {
   reportQuranLabRecited,
   startQuranLabTake,
 } from '../services/quranlab-native';
+import { createTakeGate, startWithGenerationGuard } from '../services/take-gate';
 
 type Props = {
   scope: RecitationScope;
@@ -113,21 +114,12 @@ const WRONG_BUZZ_MS = 35;
  */
 const BUZZ_GAP_MS = 700;
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-  return new Promise<T | null>((resolve) => {
-    const timer = setTimeout(() => resolve(null), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      () => {
-        clearTimeout(timer);
-        resolve(null);
-      },
-    );
-  });
-}
+/**
+ * Where the one-time Quran Lab disclosure acceptance is remembered, in the
+ * app's own settings table (the same pattern as the tasmi3 developer switch).
+ * The version suffix lets a changed disclosure be shown again.
+ */
+const DISCLOSURE_CONSENT_KEY = 'quranlab.disclosureConsent.v1';
 
 /**
  * The diagnostic block stays in the build but off the screen: he will not copy
@@ -203,10 +195,18 @@ export function QuranLabTake({
   // is not a failure, so the take cannot start and no error is shown for it.
   const [modelState, setModelState] = useState<'checking' | 'ready' | 'failed'>('checking');
   const [diag, setDiag] = useState('');
+  // SEC-04/AUDIO-09: nothing contacts Quran Lab — no model download, no
+  // reference fetch, no recording — until the reader has read the disclosure
+  // below and accepted it once. 'checking' until the saved answer is read.
+  const [consent, setConsent] = useState<'checking' | 'needed' | 'granted'>('checking');
+  const database = useSQLiteContext();
 
   const phaseRef = useRef<Phase>('idle');
   const gateRef = useRef(createSessionGate());
-  const runIdRef = useRef(0);
+  // AUDIO-04: generation guard for the start chain. Checked after every
+  // await; cancelling, timing out or unmounting invalidates the attempt, and
+  // a native start that still lands afterwards is cancelled immediately.
+  const takeGateRef = useRef(createTakeGate());
   const onProgressRef = useRef(onProgress);
   const onRunningChangeRef = useRef(onRunningChange);
   const onAyahFeedbackRef = useRef(onAyahFeedback);
@@ -257,9 +257,47 @@ export function QuranLabTake({
 
   const canAnalyze = !!range && wordCount > 0 && !!slices;
 
-  // The model is fetched while he is choosing the scope, so the first start
-  // does not wait for it.
+  // The saved disclosure answer. A read failure asks again rather than
+  // assuming consent: the disclosure is shown and nothing is fetched.
   useEffect(() => {
+    let live = true;
+    void database
+      .getFirstAsync<{ value: string }>(
+        'SELECT value FROM app_settings WHERE key = ?',
+        DISCLOSURE_CONSENT_KEY,
+      )
+      .then((row) => {
+        if (live) setConsent(row?.value === 'accepted' ? 'granted' : 'needed');
+      })
+      .catch(() => {
+        if (live) setConsent('needed');
+      });
+    return () => {
+      live = false;
+    };
+  }, [database]);
+
+  /** Records the one-time disclosure acceptance, then the model may download. */
+  function acceptDisclosure(): void {
+    setConsent('granted');
+    void database
+      .runAsync(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        DISCLOSURE_CONSENT_KEY,
+        'accepted',
+        new Date().toISOString(),
+      )
+      .catch(() => undefined);
+  }
+
+  // The model is fetched while he is choosing the scope, so the first start
+  // does not wait for it — but only after the disclosure is accepted, never
+  // on panel open alone and never at app launch (SEC-04/AUDIO-09).
+  useEffect(() => {
+    if (consent !== 'granted') {
+      return;
+    }
     let live = true;
     void prefetchQuranLabModel((done, total) => {
       if (!live || !Number.isFinite(done) || !Number.isFinite(total) || total <= 0) {
@@ -276,21 +314,33 @@ export function QuranLabTake({
     return () => {
       live = false;
     };
-  }, []);
+  }, [consent]);
 
   // The reference words of the whole scope, fetched in the background: every
   // ayah of the range, in order, joined into one flat list. The load belongs to
-  // the scope, not to a take: starting a take must not cancel it.
+  // the scope, not to a take: starting a take must not cancel it. It reaches
+  // the vendor's model, so it also waits for the disclosure acceptance.
   const refGenRef = useRef(0);
+  // scopeRange builds a fresh object on every render, so the effect keys on
+  // the range's numbers: depending on the object itself would reload the
+  // reference and drop the aligner on every render of a running take.
+  const rangeSurah = range?.surah;
+  const rangeFrom = range?.from;
+  const rangeTo = range?.to;
   useEffect(() => {
     refUnitsRef.current = null;
     alignerRef.current = null;
-    if (!range) {
+    if (
+      rangeSurah === undefined ||
+      rangeFrom === undefined ||
+      rangeTo === undefined ||
+      consent !== 'granted'
+    ) {
       return;
     }
-    const surah = range.surah;
-    const from = range.from;
-    const to = range.to;
+    const surah = rangeSurah;
+    const from = rangeFrom;
+    const to = rangeTo;
     refGenRef.current += 1;
     const gen = refGenRef.current;
     const load = async () => {
@@ -329,7 +379,7 @@ export function QuranLabTake({
     return () => {
       refGenRef.current += 1;
     };
-  }, [range?.surah, range?.from, range?.to]);
+  }, [rangeSurah, rangeFrom, rangeTo, consent]);
 
   // The page's words and the reference's words are not always the same list: a
   // pause mark or a sajdah sign counts as a word on the page. Every reference
@@ -462,6 +512,33 @@ export function QuranLabTake({
     setMarkedCount(flagged);
   }
 
+  // The native chunk/event subscription below is opened once for the life of
+  // the panel and never torn down by a re-render: the handlers it calls are
+  // read through this ref, refreshed after every render (the same pattern as
+  // onProgressRef above), so they always see the newest slices and words
+  // without the listeners being removed and re-added mid-take, where a chunk
+  // landing in the gap would be lost.
+  const takeLiveRef = useRef({
+    advance,
+    armSettle,
+    ayahWordCounts,
+    ayahWords,
+    onReveal,
+    publish,
+    settle,
+  });
+  useEffect(() => {
+    takeLiveRef.current = {
+      advance,
+      armSettle,
+      ayahWordCounts,
+      ayahWords,
+      onReveal,
+      publish,
+      settle,
+    };
+  });
+
   useEffect(() => {
     const offChunks = observeQuranLabChunks((chunk) => {
       if (phaseRef.current !== 'listening' || !gateRef.current.isLive()) {
@@ -524,7 +601,7 @@ export function QuranLabTake({
       } else {
         stallRef.current += 1;
       }
-      publish(aligner);
+      takeLiveRef.current.publish(aligner);
       // The diagnostic readout: what the two word lists are, where the model
       // put its word boundaries, and where each verdict landed. Nothing here
       // leaves the phone by itself.
@@ -540,25 +617,27 @@ export function QuranLabTake({
         });
       }
       const firstRef = refAyahsRef.current?.[0] ?? null;
-      const firstPageCount = ayahWordCounts?.[0] ?? 0;
+      const firstPageCount = takeLiveRef.current.ayahWordCounts?.[0] ?? 0;
       setDiag(
         diagnosticLines({
-          pageCounts: ayahWordCounts ?? null,
+          pageCounts: takeLiveRef.current.ayahWordCounts ?? null,
           refCounts: refCountsRef.current,
           map: pageMap,
           heard: heardWordList,
           expected: firstRef ? expectedWords(firstRef).map(lettersOfUnits) : null,
-          pageLetters: ayahWords ? ayahWords.slice(0, firstPageCount).map(lettersOfText) : null,
+          pageLetters: takeLiveRef.current.ayahWords
+            ? takeLiveRef.current.ayahWords.slice(0, firstPageCount).map(lettersOfText)
+            : null,
           judged,
           settled: settledRef.current,
           tokens: tokens.length,
         }),
       );
-      advance(aligner);
+      takeLiveRef.current.advance(aligner);
       // The newest sound is waiting for the one after it. If he stops talking,
       // there is no next sound, so the wait is ended by a silence instead: the
       // last word he said must appear without him having to say another one.
-      armSettle();
+      takeLiveRef.current.armSettle();
     });
     const offEvents = observeQuranLabEvents((event) => {
       if (event.type === 'error') {
@@ -575,12 +654,18 @@ export function QuranLabTake({
           clearTimeout(settleTimerRef.current);
           settleTimerRef.current = null;
         }
-        settle();
+        takeLiveRef.current.settle();
         gateRef.current.close();
+        takeGateRef.current.invalidate();
         phaseRef.current = 'idle';
         setPhase('idle');
+        setBusy(false);
         onRunningChangeRef.current?.(false);
-        onReveal();
+        takeLiveRef.current.onReveal();
+        // Capture is over, so the audio session goes back to playback.
+        void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
+          () => undefined,
+        );
         setNote('انتهى الاستماع من جانب النموذج. اضغط للبدء من جديد.');
       }
     });
@@ -588,7 +673,7 @@ export function QuranLabTake({
       offChunks();
       offEvents();
     };
-  }, [wordCount]);
+  }, []);
 
   // The diagnostic box is for a developer, not for a reader: it is off until it
   // is turned on in the settings screen.
@@ -633,7 +718,21 @@ export function QuranLabTake({
     }
   }
 
+  /**
+   * Opens one take under the generation guard (AUDIO-04): the attempt's id is
+   * checked after every await, so a timeout, a cancel or leaving the screen
+   * mid-start abandons the attempt at once, and a native start that still
+   * lands afterwards is cancelled immediately by the guard. Every path that
+   * does not reach listening restores the audio mode and the UI in `finally`.
+   */
   async function start(): Promise<void> {
+    if (phaseRef.current !== 'idle') {
+      return;
+    }
+    if (consent !== 'granted') {
+      setNote('اقرأ الإفصاح اللي فوق ووافق عليه الأول عشان نبدأ التسميع.');
+      return;
+    }
     if (modelState === 'checking') {
       return;
     }
@@ -645,11 +744,13 @@ export function QuranLabTake({
       );
       return;
     }
+    const takeGate = takeGateRef.current;
+    const attemptId = takeGate.begin();
+    phaseRef.current = 'starting';
+    setPhase('starting');
     setBusy(true);
     setNote(null);
     setDiag('');
-    runIdRef.current += 1;
-    const runId = runIdRef.current;
     heardWordsRef.current = 0;
     buzzedRef.current.clear();
     lastBuzzRef.current = 0;
@@ -674,69 +775,119 @@ export function QuranLabTake({
     } else {
       alignerRef.current = null;
     }
-    let granted = false;
+    let audioModeSet = false;
+    let listening = false;
     try {
-      const permission = await requestRecordingPermissionsAsync();
-      granted = permission.granted;
-    } catch {
-      granted = false;
+      let granted = false;
+      try {
+        const permission = await requestRecordingPermissionsAsync();
+        granted = permission.granted;
+      } catch {
+        granted = false;
+      }
+      if (!takeGate.isCurrent(attemptId)) {
+        return;
+      }
+      if (!granted) {
+        setNote('لم يتم منح إذن الميكروفون. اسمح به من إعدادات التطبيق ثم أعد المحاولة.');
+        return;
+      }
+      // The start tone goes first and is waited out, and only then is the session
+      // handed back to recording and the microphone opened. A tone that is still
+      // playing when capture starts takes the session from the recorder.
+      if (!mutedRef.current) {
+        playTone(startTone);
+        await new Promise<void>((resolve) => setTimeout(resolve, START_TONE_MS));
+        if (!takeGate.isCurrent(attemptId)) {
+          return;
+        }
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(
+        () => undefined,
+      );
+      audioModeSet = true;
+      if (!takeGate.isCurrent(attemptId)) {
+        return;
+      }
+      const sessionId = gateRef.current.begin();
+      const outcome = await startWithGenerationGuard({
+        gate: takeGate,
+        id: attemptId,
+        start: startQuranLabTake,
+        cancel: cancelQuranLabTake,
+        timeoutMs: START_TIMEOUT_MS,
+      });
+      if (outcome !== 'started') {
+        gateRef.current.close();
+        if (outcome === 'timeout' || outcome === 'failed') {
+          setNote(
+            'تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.',
+          );
+        }
+        return;
+      }
+      if (!gateRef.current.open(sessionId)) {
+        // The chunk gate was closed under us (stop/unmount) after the native
+        // start landed: close the microphone rather than listen unheard.
+        takeGate.invalidate();
+        cancelQuranLabTake();
+        return;
+      }
+      // A tasmi3 take hides the page only once the take has really started:
+      // a word appears only once the place has passed it, then it is tinted
+      // green or red.
+      listening = true;
+      onHide();
+      phaseRef.current = 'listening';
+      setPhase('listening');
+      onRunningChangeRef.current?.(true, stop);
+    } finally {
+      if (listening) {
+        setBusy(false);
+      } else if (takeGate.isCurrent(attemptId) || takeGate.current() === null) {
+        // This attempt still owns the screen (or nobody does): restore the
+        // audio session and the idle UI on every non-listening path. When a
+        // newer attempt owns the screen, it owns the restore too.
+        if (audioModeSet) {
+          void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
+            () => undefined,
+          );
+        }
+        gateRef.current.close();
+        phaseRef.current = 'idle';
+        setPhase('idle');
+        setBusy(false);
+        onRunningChangeRef.current?.(false);
+        // A failed or cancelled start must leave the page readable.
+        onReveal();
+      }
     }
-    if (!granted) {
-      setBusy(false);
-      onReveal();
-      setNote('لم يتم منح إذن الميكروفون. اسمح به من إعدادات التطبيق ثم أعد المحاولة.');
-      return;
-    }
-    if (runId !== runIdRef.current) {
-      return;
-    }
-    // The start tone goes first and is waited out, and only then is the session
-    // handed back to recording and the microphone opened. A tone that is still
-    // playing when capture starts takes the session from the recorder.
-    if (!mutedRef.current) {
-      playTone(startTone);
-      await new Promise<void>((resolve) => setTimeout(resolve, START_TONE_MS));
-    }
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(
-      () => undefined,
-    );
-    if (runId !== runIdRef.current) {
-      return;
-    }
-    // A tasmi3 take hides the page: a word appears only once the place has
-    // passed it, then it is tinted green or red.
-    phaseRef.current = 'starting';
-    setPhase('starting');
-    const sessionId = gateRef.current.begin();
-    const started = await withTimeout(startQuranLabTake(), START_TIMEOUT_MS);
-    if (runId !== runIdRef.current) {
-      return;
-    }
-    setBusy(false);
-    if (started === null) {
-      cancelQuranLabTake();
-    }
-    if (!started || !gateRef.current.open(sessionId)) {
-      gateRef.current.close();
-      phaseRef.current = 'idle';
-      setPhase('idle');
-      onRunningChangeRef.current?.(false);
-      // A failed start must leave the page readable.
-      onReveal();
-      setNote('تعذّر بدء الاستماع. تحقق من إذن الميكروفون واتصال الإنترنت أو جاهزية النموذج.');
-      return;
-    }
-    // A tasmi3 take hides the page only once the take has really started.
-    onHide();
-    phaseRef.current = 'listening';
-    setPhase('listening');
-    onRunningChangeRef.current?.(true, stop);
   }
 
   function stop(): void {
     if (phaseRef.current === 'idle') {
       return;
     }
+    if (phaseRef.current === 'starting') {
+      // Cancelling mid-start (AUDIO-04): invalidate the attempt and cancel
+      // the native side at once. If the native start still lands afterwards,
+      // the generation guard cancels it the moment it opens, and start()'s
+      // finally restores the audio mode and the UI.
+      takeGateRef.current.invalidate();
+      gateRef.current.close();
+      cancelQuranLabTake();
+      phaseRef.current = 'idle';
+      setPhase('idle');
+      setBusy(false);
+      onRunningChangeRef.current?.(false);
+      onReveal();
+      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
+        () => undefined,
+      );
+      setNote('أُلغي بدء التسميع.');
+      return;
+    }
+    takeGateRef.current.invalidate();
     gateRef.current.close();
     phaseRef.current = 'idle';
     setPhase('idle');
@@ -769,42 +920,80 @@ export function QuranLabTake({
     void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
       () => undefined,
     );
-
   }
 
-  // Leaving the screen closes the take.
+  // Leaving the screen closes the take, including one still starting: the
+  // attempt is invalidated and the native side cancelled at once, and a
+  // native start that lands afterwards is cancelled by the guard (AUDIO-04).
   useEffect(() => {
     const gate = gateRef.current;
+    const takeGate = takeGateRef.current;
     return () => {
       if (settleTimerRef.current) {
         clearTimeout(settleTimerRef.current);
         settleTimerRef.current = null;
       }
+      takeGate.invalidate();
       gate.close();
-      runIdRef.current += 1;
       cancelQuranLabTake();
+      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
+        () => undefined,
+      );
     };
   }, []);
 
   const running = phase === 'listening';
-  const modelLoading = modelState === 'checking';
-  const phaseLabel = modelLoading
-    ? 'بيتنزّل النموذج، استنى شوية'
-    : busy
-    ? 'جارٍ تجهيز التسميع…'
-    : phase === 'starting'
-      ? modelPct !== null && modelPct < 100
-        ? `جارٍ تنزيل النموذج ${toArabicNumberString(modelPct)}٪…`
-        : 'جارٍ تجهيز الاستماع…'
-      : running
-        ? heardCount >= 1
-          ? `جارٍ الاستماع… سمع ${toArabicNumberString(heardCount)} من ${toArabicNumberString(wordCount)} كلمة`
-          : `جارٍ الاستماع… لم يبلغ كلمة بعد (رموز ${toArabicNumberString(settledCount)}، حروف ${toArabicNumberString(soundCount)}، نص ${refReady ? '✓' : '✗'})`
-        : 'اضغط لبدء التسميع';
+  const starting = phase === 'starting';
+  const modelLoading = consent === 'granted' && modelState === 'checking';
+  const phaseLabel =
+    consent !== 'granted'
+      ? 'اقرأ الإفصاح ووافق عليه عشان نبدأ'
+      : modelLoading
+        ? 'بيتنزّل النموذج، استنى شوية'
+        : starting
+          ? 'جارٍ تجهيز التسميع… اضغط للإلغاء'
+          : busy
+            ? 'جارٍ تجهيز التسميع…'
+            : running
+              ? heardCount >= 1
+                ? `جارٍ الاستماع… سمع ${toArabicNumberString(heardCount)} من ${toArabicNumberString(wordCount)} كلمة`
+                : `جارٍ الاستماع… لم يبلغ كلمة بعد (رموز ${toArabicNumberString(settledCount)}، حروف ${toArabicNumberString(soundCount)}، نص ${refReady ? '✓' : '✗'})`
+              : 'اضغط لبدء التسميع';
 
   return (
     <View style={[styles.section, { borderColor: colors.border }]}>
       <Text style={[styles.title, { color: colors.text }]}>الاستماع والتحليل (Quran Lab)</Text>
+      {consent === 'needed' && (
+        <View
+          style={[
+            styles.disclosureBox,
+            { borderColor: colors.border, backgroundColor: colors.backgroundSelected },
+          ]}>
+          <Text style={[styles.disclosureTitle, { color: colors.text }]}>
+            قبل ما نبدأ التسميع
+          </Text>
+          <Text style={[styles.disclosureText, { color: colors.textSecondary }]}>
+            التسميع بيستخدم نموذج Quran Lab. أول مرة بس بيتنزّل النموذج على جهازك (حوالي ٥٥
+            ميجابايت)، فالأفضل تكون على واي فاي عشان ما يستهلكش من باقة النت.
+          </Text>
+          <Text style={[styles.disclosureText, { color: colors.textSecondary }]}>
+            صوتك بيتلقط بالميكروفون وبيتعالج عشان التسميع يتعرّف على قراءتك ويقارنها بالنص.
+            وحسب وثيقة Quran Lab، الـSDK ممكن يرسل إحصاءات استخدام، وممكن يطلب منك مشاركة
+            تسجيلاتك مع Quran Lab — فمش بنقول إن مفيش أي حاجة بتتبعت خالص.
+          </Text>
+          <Text style={[styles.disclosureText, { color: colors.textSecondary }]}>
+            مش هيتنزّل النموذج ولا هيتفتح الميكروفون غير لما توافق هنا. الموافقة دي مرة واحدة
+            وبتتحفظ على جهازك.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="موافق، نزّل النموذج"
+            onPress={acceptDisclosure}
+            style={({ pressed }) => [styles.disclosureButton, pressed && styles.pressed]}>
+            <Text style={styles.disclosureButtonText}>موافق — نزّل النموذج</Text>
+          </Pressable>
+        </View>
+      )}
       <View style={styles.ring}>
         {running && (
           <Animated.View
@@ -827,14 +1016,25 @@ export function QuranLabTake({
           ]}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={running ? 'إيقاف التسميع' : 'بدء التسميع'}
-            disabled={modelLoading || busy || (!running && !canAnalyze)}
-            onPress={() => void (running ? stop() : start())}
+            accessibilityLabel={
+              running ? 'إيقاف التسميع' : starting ? 'إلغاء بدء التسميع' : 'بدء التسميع'
+            }
+            disabled={
+              consent !== 'granted' ||
+              modelLoading ||
+              (busy && !starting) ||
+              (!running && !starting && !canAnalyze)
+            }
+            onPress={() => void (running || starting ? stop() : start())}
             style={({ pressed }) => [
               styles.button,
               running ? styles.buttonRecording : styles.buttonIdle,
               pressed && styles.pressed,
-              (modelLoading || busy || (!running && !canAnalyze)) && styles.disabled,
+              (consent !== 'granted' ||
+                modelLoading ||
+                (busy && !starting) ||
+                (!running && !starting && !canAnalyze)) &&
+                styles.disabled,
             ]}>
             {busy ? (
               <ActivityIndicator color="#FFFFFF" />
@@ -978,6 +1178,17 @@ const styles = StyleSheet.create({
   modelPct: { fontSize: 18, fontWeight: '800' },
   modelTrack: { alignSelf: 'stretch', height: 6, borderRadius: 3, backgroundColor: 'rgba(201,162,39,0.25)', overflow: 'hidden' },
   modelFill: { height: 6, backgroundColor: '#C9A227' },
+  disclosureBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 12, gap: 8 },
+  disclosureTitle: { fontSize: 13, fontWeight: '800', textAlign: 'right' },
+  disclosureText: { fontSize: 12, lineHeight: 20, textAlign: 'right' },
+  disclosureButton: {
+    alignSelf: 'stretch',
+    backgroundColor: '#C9A227',
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  disclosureButtonText: { fontSize: 13, fontWeight: '800', color: '#0B231A' },
   note: { fontSize: 12, lineHeight: 20, textAlign: 'center' },
   disclaimer: { fontSize: 10, lineHeight: 16, textAlign: 'center' },
 });
