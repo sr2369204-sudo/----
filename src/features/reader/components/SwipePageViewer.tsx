@@ -1,4 +1,3 @@
-/* eslint-disable react-hooks/immutability, react-hooks/refs */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -116,6 +115,16 @@ const CANCEL_DURATION_MS = 180;
  * several pages quickly does not wait for a new page to be built each time.
  */
 const WINDOW_RADIUS = 2;
+/**
+ * How long the strip must rest on a page before the outer pair (±2) is
+ * mounted. Building a page means building its whole document on the JS thread
+ * and parsing, laying out, and painting it in a new WebView; starting that the
+ * moment a turn lands puts the work inside the next gesture. The direct
+ * neighbours are always mounted at once, so a turn is never blocked by this:
+ * after one turn the page beyond is a direct neighbour and mounts immediately,
+ * and the outer page behind it only starts once the strip has settled.
+ */
+const OUTER_MOUNT_DELAY_MS = 400;
 
 /**
  * Width of a printed mushaf page relative to its height. Upright the page
@@ -139,7 +148,7 @@ function pageFrameSize(slotWidth: number, slotHeight: number, scrollPage: boolea
   };
 }
 
-export function SwipePageViewer({
+export const SwipePageViewer = memo(function SwipePageViewer({
   currentPage,
   prevPage,
   nextPage,
@@ -348,16 +357,26 @@ export function SwipePageViewer({
   }, [currentPageNumber, isTransitioning, pull, rowIndex]);
 
   // Pages that have been allowed to mount. The outer pair is only started once
-  // the current page and its neighbours are painted, so opening the reader is
-  // not slowed by building five pages at once; after that a page stays mounted
-  // while it is inside the window, so fast flipping never tears one down mid-load.
+  // the current page and its neighbours are painted and the strip has rested
+  // for a beat (see OUTER_MOUNT_DELAY_MS), so neither opening the reader nor
+  // landing a turn is slowed by building extra pages; after that a page stays
+  // mounted while it is inside the window, so fast flipping never tears one
+  // down mid-load.
   const startedRef = useRef<Set<number>>(new Set());
+  const nearReady =
+    readyPages.has(currentPageNumber) &&
+    (!hasPrevNeighbour || readyPages.has(currentPageNumber - 1)) &&
+    (!hasNextNeighbour || readyPages.has(currentPageNumber + 1));
+  const [outerArmedFor, setOuterArmedFor] = useState<number | null>(null);
+  useEffect(() => {
+    if (!nearReady || outerArmedFor === currentPageNumber) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setOuterArmedFor(currentPageNumber), OUTER_MOUNT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [currentPageNumber, nearReady, outerArmedFor]);
   const pages = useMemo(() => {
     const started = startedRef.current;
-    const nearReady =
-      readyPages.has(currentPageNumber) &&
-      (!hasPrevNeighbour || readyPages.has(currentPageNumber - 1)) &&
-      (!hasNextNeighbour || readyPages.has(currentPageNumber + 1));
     const candidates: [CachedMushafPage | null, number][] = [
       [prev2Page, currentPageNumber - 2],
       [hasPrevNeighbour ? prevPage : null, currentPageNumber - 1],
@@ -371,7 +390,12 @@ export function SwipePageViewer({
         continue;
       }
       const near = Math.abs(pageNumber - currentPageNumber) <= 1;
-      if (near || nearReady || started.has(pageNumber) || readyPages.has(pageNumber)) {
+      if (
+        near ||
+        outerArmedFor === currentPageNumber ||
+        started.has(pageNumber) ||
+        readyPages.has(pageNumber)
+      ) {
         started.add(pageNumber);
         window.push(entry);
       }
@@ -389,33 +413,41 @@ export function SwipePageViewer({
     hasPrevNeighbour,
     next2Page,
     nextPage,
+    outerArmedFor,
     prev2Page,
     prevPage,
     readyPages,
   ]);
 
-  const panGesture = Gesture.Pan()
-    .activeOffsetX([-10, 10])
-    .failOffsetY([-25, 25])
-    .onStart(() => {
-      'worklet';
-      if (isTransitioning.value) return;
-    })
-    .onUpdate((event) => {
-      'worklet';
-      if (isTransitioning.value) return;
+  // Memoised: a fresh gesture object on every render makes the detector
+  // re-register the native handler, and this screen re-renders on every audio
+  // status tick while a recitation runs.
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-10, 10])
+        .failOffsetY([-25, 25])
+        .onStart(() => {
+          'worklet';
+          if (isTransitioning.value) return;
+        })
+        .onUpdate((event) => {
+          'worklet';
+          if (isTransitioning.value) return;
 
-      pull.value = resolvePagePull(
-        event.translationX,
-        canGoNextOnUi.value,
-        canGoPrevOnUi.value,
-      );
-    })
-    .onEnd((event) => {
-      'worklet';
-      if (isTransitioning.value) return;
-      runOnJS(completeSwipe)(event.translationX, event.velocityX);
-    });
+          pull.value = resolvePagePull(
+            event.translationX,
+            canGoNextOnUi.value,
+            canGoPrevOnUi.value,
+          );
+        })
+        .onEnd((event) => {
+          'worklet';
+          if (isTransitioning.value) return;
+          runOnJS(completeSwipe)(event.translationX, event.velocityX);
+        }),
+    [canGoNextOnUi, canGoPrevOnUi, completeSwipe, isTransitioning, pull],
+  );
 
   const handleWebPanStart = useCallback(() => {
     // Reserved for parity with the native gesture; state is handled in onEnd.
@@ -522,7 +554,7 @@ export function SwipePageViewer({
       ) : null}
     </View>
   );
-}
+});
 
 type PageSlotProps = {
   data: CachedMushafPage;

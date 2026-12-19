@@ -25,6 +25,7 @@ import {
   type HighlightElementMap,
 } from '@/features/reader/services/mushaf-page-markup';
 
+import { perfRecord } from '@/features/reader/services/reader-perf';
 import { onPageRelayoutRequest, type RefitOrigin } from '@/features/reader/components/rotationTurn';
 import { onPageCommand } from '@/features/onboarding/tour-page-press';
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -207,7 +208,9 @@ type PageMessage =
   | { type: 'pan-start'; x: number; y: number }
   | { type: 'pan-update'; dx: number; dy: number }
   | { type: 'pan-end'; dx: number; vx: number }
-  | { type: 'pan-cancel' };
+  | { type: 'pan-cancel' }
+  /** Development only: one report when a scroll settles, never per frame. */
+  | { type: 'perf-scroll'; ms: number; distance: number };
 
 /**
  * Set once a WebView on this phone fails to load a font from a file. From then
@@ -393,6 +396,14 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         onPanCancel?.();
         return;
       }
+      if (message.type === 'perf-scroll') {
+        perfRecord(
+          'page scroll (start to settle)',
+          message.ms,
+          `page ${page.pageNumber}, ${Math.round(message.distance)}px`,
+        );
+        return;
+      }
       if (message.type === 'background') {
         onBackgroundPress?.();
         return;
@@ -457,6 +468,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       onCardWordAudioStop,
       onWordPress,
       page.ayahs,
+      page.pageNumber,
     ],
   );
 
@@ -587,7 +599,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncShubaDiff();
   }, [
     highlightEntries,
-    showShubaDiff,
     syncHighlights,
     syncRecitationAyah,
     syncRecitationFocus,
@@ -795,6 +806,34 @@ function createMushafHtml(
   const linesHtml = renderMushafLinesHtml(page, rowOffset, nameArtSurahs, shubaDiffWord);
   const baseFontSize = Math.min(Math.round(fontSize * 1.5), 120);
 
+  // Development only, and absent from production documents entirely: report
+  // one timing when a scroll settles, so scroll smoothness can be measured on
+  // a real phone without a message per frame. The listener is passive and
+  // reads nothing that forces layout.
+  const scrollPerfScript =
+    process.env.NODE_ENV !== 'production'
+      ? [
+          'let scrollPerfStart = null;',
+          'let scrollPerfFrom = 0;',
+          'let scrollPerfTimer = null;',
+          'window.addEventListener("scroll", () => {',
+          '  if (scrollPerfStart === null) {',
+          '    scrollPerfStart = performance.now();',
+          '    scrollPerfFrom = window.scrollY;',
+          '  }',
+          '  if (scrollPerfTimer !== null) clearTimeout(scrollPerfTimer);',
+          '  scrollPerfTimer = setTimeout(() => {',
+          '    postPageMessage({',
+          '      type: "perf-scroll",',
+          '      ms: performance.now() - scrollPerfStart,',
+          '      distance: Math.abs(window.scrollY - scrollPerfFrom),',
+          '    });',
+          '    scrollPerfStart = null;',
+          '    scrollPerfTimer = null;',
+          '  }, 150);',
+          '}, { passive: true });',
+        ].join('\n')
+      : '';
   const surahName = page.surahs && page.surahs.length > 0 ? page.surahs[0].nameArabic : '';
   const surahHeaderLabel = surahName ? `سورة ${surahName}` : '';
   const juzHeaderLabel = `الجزء ${toArabicNumberString(page.juzNumber)} · الحزب ${toArabicNumberString(page.hizbNumber)}`;
@@ -1020,6 +1059,10 @@ html.scroll-mode .page .lines {
   width: 100%;
   justify-content: space-between;
 }
+${showTajweed ? '' : `/* Tajweed off: one grayscale filter per printed line (15) instead of one
+   per word (~150), so scrolling and turning repaint far fewer filtered
+   layers. The ayah markers on the line are greyed with the words. */
+.line { filter: grayscale(1); }`}
 .surah-title, .opening-basmala {
   display: flex;
   align-items: center;
@@ -1048,7 +1091,9 @@ html.scroll-mode .page .lines {
 .st-art {
   position: absolute;
   inset: 0;
-  background: url("${SURAH_HEADER_ART_URI}") center / 100% 100% no-repeat;
+  /* The header artwork is a ~42 KB data URI; it is only carried by documents
+     that actually print a surah title, not by every page in the strip. */
+  background: ${page.ayahs.some((ayah) => ayah.ayahNumber === 1) ? `url("${SURAH_HEADER_ART_URI}") center / 100% 100% no-repeat` : 'none'};
 }
 .st-name {
   position: absolute;
@@ -1125,7 +1170,6 @@ html.scroll-mode .page .lines {
   font-variant-ligatures: contextual;
   text-rendering: geometricPrecision;
   unicode-bidi: isolate;
-  ${showTajweed ? '' : 'filter: grayscale(1);'}
 }
 .ayah-marker {
   min-width: 1em;
@@ -1670,8 +1714,8 @@ function selectRecitationAyah(id) {
   // Only part of the page is on screen when it is scrolled, so the verse being
   // recited is brought into view instead of being followed off the screen.
   if (SCROLL_MODE && rects.length > 0) {
-    const top = Math.min(...rects.map((rect) => rect.y));
-    const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
+    const top = Math.min(...rects.map((rect) => rect.top));
+    const bottom = Math.max(...rects.map((rect) => rect.top + rect.height));
     const margin = 24;
     if (top < margin || bottom > window.innerHeight - margin) {
       window.scrollTo({
@@ -2135,7 +2179,11 @@ function showTasmi3WordPop(element) {
  * them into the HTML forced a WebView reload on every transition and on every
  * highlight change, which is what caused the visible flash.
  */
+/** Last entries applied, so a re-fit can redraw the boxes at the new metrics. */
+let lastHighlightEntries = null;
+
 function applyMushafHighlights(entries) {
+  lastHighlightEntries = entries && typeof entries === "object" ? entries : null;
   document.querySelectorAll(".hl-bg, .hl-marker").forEach((element) => {
     element.classList.remove("hl-bg", "hl-marker");
     element.style.removeProperty("--hl-bg");
@@ -2397,6 +2445,7 @@ function layOutPage() {
   selectRecitationWord(recitationWordId);
   setTasmi3Reveal(tasmi3Reveal);
   renderTopicBandBoxes(topicBands);
+  if (lastHighlightEntries) applyMushafHighlights(lastHighlightEntries);
   return true;
 }
 
@@ -2611,8 +2660,31 @@ let gestureTravel = 0;
 let swallowClick = false;
 
 // Every message crosses the native bridge, so sub-pixel pointer noise is
-// dropped: only a meaningful horizontal change is relayed to the host.
+// dropped: only a meaningful horizontal change is relayed to the host, and
+// at most one update per animation frame — a fast drag used to post a
+// message for nearly every pointermove, each one waking the host's JS thread
+// in the middle of the gesture it was driving.
 const PAN_UPDATE_THRESHOLD_PX = 2;
+let panUpdateFrame = null;
+let pendingPanUpdate = null;
+
+function postPanUpdate(dx, dy) {
+  pendingPanUpdate = { dx: dx, dy: dy };
+  if (panUpdateFrame !== null) return;
+  panUpdateFrame = requestAnimationFrame(() => {
+    panUpdateFrame = null;
+    if (pendingPanUpdate) {
+      postPageMessage({ type: "pan-update", dx: pendingPanUpdate.dx, dy: pendingPanUpdate.dy });
+      pendingPanUpdate = null;
+    }
+  });
+}
+
+function dropPendingPanUpdate() {
+  if (panUpdateFrame !== null) cancelAnimationFrame(panUpdateFrame);
+  panUpdateFrame = null;
+  pendingPanUpdate = null;
+}
 
 document.body.addEventListener("pointerdown", (event) => {
   swallowClick = false;
@@ -2661,7 +2733,7 @@ document.body.addEventListener("pointermove", (event) => {
   }
   if (isPanning && Math.abs(dx - lastPostedDx) >= PAN_UPDATE_THRESHOLD_PX) {
     lastPostedDx = dx;
-    postPageMessage({ type: "pan-update", dx: dx, dy: dy });
+    postPanUpdate(dx, dy);
   }
 });
 
@@ -2679,6 +2751,9 @@ document.body.addEventListener("pointerup", (event) => {
   pointerStart = null;
   isPanning = false;
   swallowClick = gestureTravel > TAP_SLOP_PX || longPressTriggered;
+  // The end message carries the final dx, so a coalesced update still queued
+  // for the next frame would only move the strip backwards after the turn.
+  dropPendingPanUpdate();
   if (wasPanning) {
     postPageMessage({ type: "pan-end", dx: dx, vx: vx });
   }
@@ -2689,6 +2764,7 @@ document.body.addEventListener("pointercancel", () => {
     window.clearTimeout(longPressTimer);
     longPressTimer = null;
   }
+  dropPendingPanUpdate();
   if (isPanning) {
     postPageMessage({ type: "pan-cancel" });
   }
@@ -2872,6 +2948,7 @@ window.addEventListener("message", (event) => {
     }
   }
 });
+${scrollPerfScript}
 </script>
 </body>
 </html>`;
@@ -2892,6 +2969,15 @@ function isPageMessage(value: unknown): value is PageMessage {
   }
   if (value.type === 'pan-cancel') {
     return true;
+  }
+  if (value.type === 'perf-scroll') {
+    return (
+      typeof value.ms === 'number' &&
+      Number.isFinite(value.ms) &&
+      value.ms >= 0 &&
+      typeof value.distance === 'number' &&
+      Number.isFinite(value.distance)
+    );
   }
   if (
     value.type === 'ready' ||
