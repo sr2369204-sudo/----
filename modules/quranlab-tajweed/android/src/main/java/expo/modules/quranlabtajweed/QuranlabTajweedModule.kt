@@ -44,9 +44,90 @@ private val FEEDBACK_HEADS = listOf(
  */
 class QuranlabTajweedModule : Module() {
   private var client: TajweedClient? = null
+
+  /**
+   * The single native session (AUDIO-04): a microphone take or a sample-clip
+   * run, never both, and never an orphan. Every access goes through
+   * [sessionLock]; [sessionGeneration] is bumped whenever a session is
+   * claimed, cancelled or destroyed, so a start that was still opening when
+   * it was abandoned recognises itself as stale and cancels the session it
+   * just opened instead of installing it behind an idle UI.
+   */
+  private val sessionLock = Any()
   private var session: TajweedSession? = null
+  private var sessionGeneration = 0
   private var chunksPump: Job? = null
   private var eventsPump: Job? = null
+
+  /**
+   * Claims the single session slot for a new start: cancels whatever session
+   * and pumps came before, and returns the generation the caller must still
+   * hold when its session opens. The previous session is cancelled outside
+   * the lock so SDK teardown never runs under it.
+   */
+  private fun claimSession(): Int {
+    val previous: TajweedSession?
+    val generation: Int
+    synchronized(sessionLock) {
+      sessionGeneration += 1
+      generation = sessionGeneration
+      previous = session
+      session = null
+      chunksPump?.cancel()
+      chunksPump = null
+      eventsPump?.cancel()
+      eventsPump = null
+    }
+    try {
+      previous?.cancel()
+    } catch (error: Throwable) {
+      // The slot is already claimed; a failing teardown must not block it.
+    }
+    return generation
+  }
+
+  /** True while [generation] still owns the session slot. */
+  private fun ownsSession(generation: Int): Boolean =
+    synchronized(sessionLock) { generation == sessionGeneration }
+
+  /**
+   * Installs [started] as the session if [generation] still owns the slot.
+   * When the start was abandoned while it was opening (cancel, timeout on
+   * the JS side, a newer start, destroy), the just-opened session is
+   * cancelled at once and false is returned: no microphone is left open
+   * behind an idle UI.
+   */
+  private fun installSession(generation: Int, started: TajweedSession): Boolean {
+    val installed = synchronized(sessionLock) {
+      if (generation == sessionGeneration) {
+        session = started
+        true
+      } else {
+        false
+      }
+    }
+    if (!installed) {
+      try {
+        started.cancel()
+      } catch (error: Throwable) {
+        // Already abandoned; nothing more can be done from here.
+      }
+    }
+    return installed
+  }
+
+  /** Clears [started] from the slot, but only if it is still the session. */
+  private fun clearSession(started: TajweedSession?) {
+    synchronized(sessionLock) {
+      if (session === started) {
+        session = null
+        chunksPump?.cancel()
+        chunksPump = null
+        eventsPump?.cancel()
+        eventsPump = null
+      }
+    }
+  }
 
   private fun clientOrNull(): TajweedClient? {
     client?.let { return it }
@@ -62,9 +143,9 @@ class QuranlabTajweedModule : Module() {
   }
 
   /**
-   * Downloads and verifies the model (about 55 MB the first time). Called once
-   * at first launch, not at the first recitation, so a learner never waits for
-   * it mid-take.
+   * Downloads and verifies the model (about 55 MB the first time). Called
+   * only after the reader opens tasmi3 himself and accepts the disclosure
+   * shown there (SEC-04/AUDIO-09), never automatically at launch.
    */
   private suspend fun prefetch(): Boolean {
     val active = clientOrNull() ?: return false
@@ -117,16 +198,30 @@ class QuranlabTajweedModule : Module() {
     heads = FEEDBACK_HEADS,
   )
 
-  /** Opens one take from the microphone; chunks and events follow as they come. */
+  /**
+   * Opens one take from the microphone; chunks and events follow as they come.
+   * Claims the single session slot first, so a previous take or sample run is
+   * cancelled before it is replaced, and a cancel that lands while the model
+   * loads or the microphone opens makes this start cancel itself instead of
+   * installing a session nobody is waiting for (AUDIO-04).
+   */
   private suspend fun startTake(): Boolean {
     val active = clientOrNull() ?: return false
+    val generation = claimSession()
+    var started: TajweedSession? = null
     return try {
       val model = active.model()
-      val started = model.listen(feedbackOptions(model))
-      session = started
-      chunksPump = appContext.backgroundCoroutineScope.launch {
+      if (!ownsSession(generation)) {
+        return false
+      }
+      val opened = model.listen(feedbackOptions(model))
+      started = opened
+      if (!installSession(generation, opened)) {
+        return false
+      }
+      val chunks = appContext.backgroundCoroutineScope.launch {
         var reported = false
-        started.chunks.collect { chunk ->
+        opened.chunks.collect { chunk ->
           // One chunk that cannot cross the bridge must never stop the stream:
           // the take goes on and the learner keeps hearing it.
           try {
@@ -139,11 +234,41 @@ class QuranlabTajweedModule : Module() {
           }
         }
       }
-      appContext.backgroundCoroutineScope.launch {
-        started.events.collect { event -> sendEvent("onEvent", eventPayload(event)) }
-      }.also { eventsPump = it }
+      val events = appContext.backgroundCoroutineScope.launch {
+        opened.events.collect { event -> sendEvent("onEvent", eventPayload(event)) }
+      }
+      // A cancel or newer start may have landed while the pumps launched:
+      // keep them only while this take still owns the slot.
+      val kept = synchronized(sessionLock) {
+        if (generation == sessionGeneration && session === opened) {
+          chunksPump = chunks
+          eventsPump = events
+          true
+        } else {
+          false
+        }
+      }
+      if (!kept) {
+        chunks.cancel()
+        events.cancel()
+        clearSession(opened)
+        try {
+          opened.cancel()
+        } catch (error: Throwable) {
+          // Already abandoned; nothing more can be done from here.
+        }
+        return false
+      }
       true
     } catch (error: Throwable) {
+      // No orphan: whatever opened before the failure is cancelled and the
+      // slot cleared, but only if it is still this take's.
+      clearSession(started)
+      try {
+        started?.cancel()
+      } catch (ignored: Throwable) {
+        // The original error is the one reported below.
+      }
       sendEvent("onEvent", mapOf("type" to "error", "message" to (error.message ?: "")))
       false
     }
@@ -155,7 +280,10 @@ class QuranlabTajweedModule : Module() {
    * ended, as the engine requires.
    */
   private suspend fun finishTake(): String {
-    val current = session ?: return ""
+    // Grabbed under the lock, but the generation is left alone: a newer
+    // start already claimed the slot by cancelling this session, and
+    // finishing must never invalidate that newer start.
+    val current = synchronized(sessionLock) { session } ?: return ""
     return try {
       val heads = current.finish()
       val encoded = JSONObject()
@@ -173,21 +301,25 @@ class QuranlabTajweedModule : Module() {
     } catch (error: Throwable) {
       ""
     } finally {
+      // Clears the slot only if this take is still the session: a newer
+      // start that already replaced it keeps its session and pumps.
+      clearSession(current)
+    }
+  }
+
+  private fun cancelTake(): Boolean {
+    // Bumping the generation also abandons a start that is still opening:
+    // when it lands it sees itself stale and cancels its own session.
+    val current: TajweedSession?
+    synchronized(sessionLock) {
+      sessionGeneration += 1
+      current = session
       session = null
       chunksPump?.cancel()
       chunksPump = null
       eventsPump?.cancel()
       eventsPump = null
     }
-  }
-
-  private fun cancelTake(): Boolean {
-    chunksPump?.cancel()
-    chunksPump = null
-    eventsPump?.cancel()
-    eventsPump = null
-    val current = session
-    session = null
     return try {
       current?.cancel()
       true
@@ -205,18 +337,31 @@ class QuranlabTajweedModule : Module() {
    */
   private suspend fun playFirstSample(): String {
     val active = clientOrNull() ?: return ""
+    // Same single-session rule as a microphone take: a previous take or
+    // sample run is cancelled before this one replaces it (AUDIO-04).
+    val generation = claimSession()
+    var started: TajweedSession? = null
+    var finished = false
     return try {
       val model = active.model()
       val clip = model.sampleClips.firstOrNull() ?: return ""
-      val started = model.listen(clip, feedbackOptions(model))
-      session = started
+      if (!ownsSession(generation)) {
+        return ""
+      }
+      val opened = model.listen(clip, feedbackOptions(model))
+      started = opened
+      if (!installSession(generation, opened)) {
+        // installSession already cancelled the abandoned session.
+        started = null
+        return ""
+      }
       var text = ""
-      started.chunks.collect { chunk ->
+      opened.chunks.collect { chunk ->
         text = chunk.decoded.text
         sendEvent("onChunk", chunkPayload(chunk))
       }
-      val heads = started.finish()
-      session = null
+      val heads = opened.finish()
+      finished = true
       val encoded = JSONObject()
       for (name in heads.names) {
         val head = heads[name] ?: continue
@@ -230,6 +375,18 @@ class QuranlabTajweedModule : Module() {
       }.toString()
     } catch (error: Throwable) {
       ""
+    } finally {
+      // Every path leaves no orphan: the slot is cleared if this run still
+      // holds it, and an unfinished session is cancelled. A finished one is
+      // left alone, and a newer session that replaced this one is untouched.
+      clearSession(started)
+      if (!finished) {
+        try {
+          started?.cancel()
+        } catch (error: Throwable) {
+          // Already abandoned; nothing more can be done from here.
+        }
+      }
     }
   }
 
@@ -303,7 +460,7 @@ class QuranlabTajweedModule : Module() {
   }
 
   private fun reportRecited(surah: Int, ayahFrom: Int, ayahTo: Int): Boolean {
-    val current = session ?: return false
+    val current = synchronized(sessionLock) { session } ?: return false
     return try {
       current.reportRecited(surah, ayahFrom, ayahTo)
       true
