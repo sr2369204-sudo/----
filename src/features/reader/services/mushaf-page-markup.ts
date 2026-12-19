@@ -24,19 +24,23 @@ export function renderMushafLinesHtml(
   shubaDiff?: ShubaDiffLookup,
 ): string {
   const sourceLineNumbers = new Set(page.lines.map((line) => line.lineNumber));
+  const lineByNumber = new Map(page.lines.map((line) => [line.lineNumber, line]));
+  // First printed word of each surah that starts on this page, found in one
+  // pass instead of flattening every line again per surah start.
+  const firstWordBySurah = new Map<number, (typeof page.lines)[number]['words'][number]>();
+  for (const line of page.lines) {
+    for (const word of line.words) {
+      if (word.ayahNumber === 1 && word.charType === 'word' && !firstWordBySurah.has(word.surahNumber)) {
+        firstWordBySurah.set(word.surahNumber, word);
+      }
+    }
+  }
   const surahTitles: Record<number, string> = {};
   const basmalas: Record<number, string> = {};
 
   for (const ayah of page.ayahs) {
     if (ayah.ayahNumber !== 1) continue;
-    const firstWord = page.lines
-      .flatMap((line) => line.words)
-      .find(
-        (word) =>
-          word.surahNumber === ayah.surahNumber &&
-          word.ayahNumber === 1 &&
-          word.charType === 'word',
-      );
+    const firstWord = firstWordBySurah.get(ayah.surahNumber);
     if (!firstWord) continue;
     const surah = page.surahs.find((item) => item.surahNumber === ayah.surahNumber);
     const surahName = surah ? surah.nameArabic : '';
@@ -100,7 +104,7 @@ export function renderMushafLinesHtml(
       renderedRows.push(basmalas[r]);
     }
 
-    const line = page.lines.find((l) => l.lineNumber === r);
+    const line = lineByNumber.get(r);
     if (!line) continue;
 
     const wordsHtml = line.words
@@ -204,30 +208,36 @@ export function buildHighlightElements(
   highlights: Highlight[],
 ): HighlightElementMap {
   const elements: HighlightElementMap = {};
+  // Indexed once by ayah (order preserved, so first-match wins exactly as a
+  // scan of the whole list did): a page dense with saved highlights used to
+  // rescan every highlight for every word on it.
+  const highlightsByAyah = new Map<string, Highlight[]>();
+  for (const highlight of highlights) {
+    const key = `${highlight.target.surahNumber}:${highlight.target.ayahNumber}`;
+    const bucket = highlightsByAyah.get(key);
+    if (bucket) {
+      bucket.push(highlight);
+    } else {
+      highlightsByAyah.set(key, [highlight]);
+    }
+  }
   for (const ayah of page.ayahs) {
-    const ayahHighlight = highlights.find(
-      (highlight) =>
-        highlight.target.type === 'ayah' &&
-        highlight.target.surahNumber === ayah.surahNumber &&
-        highlight.target.ayahNumber === ayah.ayahNumber,
+    const ayahHighlights =
+      highlightsByAyah.get(`${ayah.surahNumber}:${ayah.ayahNumber}`) ?? [];
+    const ayahHighlight = ayahHighlights.find(
+      (highlight) => highlight.target.type === 'ayah',
     );
+    const wordIndexById = new Map(ayah.words.map((word, index) => [word.id, index]));
 
-    for (const word of ayah.words) {
-      const wordIndex = ayah.words.findIndex((item) => item.id === word.id);
-      const wordHighlight = highlights.find((item) => {
+    for (const [wordIndex, word] of ayah.words.entries()) {
+      const wordHighlight = ayahHighlights.find((item) => {
         const target = item.target;
-        if (
-          target.surahNumber !== ayah.surahNumber ||
-          target.ayahNumber !== ayah.ayahNumber
-        ) {
-          return false;
-        }
         if (target.type === 'word') {
           return target.wordId === word.id;
         }
         if (target.type === 'range') {
-          const start = ayah.words.findIndex((item) => item.id === target.startWordId);
-          const end = ayah.words.findIndex((item) => item.id === target.endWordId);
+          const start = wordIndexById.get(target.startWordId) ?? -1;
+          const end = wordIndexById.get(target.endWordId) ?? -1;
           return start >= 0 && end >= start && wordIndex >= start && wordIndex <= end;
         }
         return false;

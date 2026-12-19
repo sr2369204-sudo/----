@@ -7,8 +7,7 @@ import {
   type AyahTimeSpan,
   type RecitationTrack,
 } from '@/features/quran/services/content-provider';
-import { loadHaramSurah } from '@/features/quran/services/haram-word-timings';
-import { HARAM_COVERED_SURAHS } from '@/features/quran/services/haram-word-timings';
+import { HARAM_COVERED_SURAHS, loadHaramSurah } from '@/features/quran/services/haram-word-timings';
 import { BUNDLED_SURAH_DIRECTORY } from '@/features/quran/data/bundled-surah-directory';
 import {
   getOfflineTrackFile,
