@@ -230,3 +230,41 @@ test('moves a short page that the source places at the bottom up to the middle',
   // Rows 8 (surah title) to 15 are occupied; centred in 15 rows they sit on rows 4 to 11.
   assert.equal(getMushafPageCenteringOffset(page, 15), -4);
 });
+
+test('range highlights mark only the words between their endpoints, first match wins', () => {
+  const page = buildSyntheticPage();
+  page.lines = [page.lines[0]];
+  page.ayahs = [page.ayahs[0]];
+  const [word, marker] = page.lines[0].words;
+
+  const elements = buildHighlightElements(page, [
+    {
+      target: {
+        type: 'range',
+        surahNumber: 1,
+        ayahNumber: 1,
+        startWordId: word.id,
+        endWordId: word.id,
+      },
+      color: '#112233',
+      opacity: 0.5,
+    },
+    // A later word highlight for the same word must not replace the range.
+    { target: { type: 'word', surahNumber: 1, ayahNumber: 1, wordId: word.id }, color: '#445566', opacity: 0.5 },
+    // A range whose endpoints are reversed marks nothing.
+    {
+      target: {
+        type: 'range',
+        surahNumber: 1,
+        ayahNumber: 1,
+        startWordId: marker.id,
+        endWordId: word.id,
+      },
+      color: '#778899',
+      opacity: 0.5,
+    },
+  ]);
+
+  assert.deepEqual(Object.keys(elements), [`word-${word.id}`]);
+  assert.equal(elements[`word-${word.id}`].marker, 'rgba(17, 34, 51, 0.5)');
+});

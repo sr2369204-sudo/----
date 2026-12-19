@@ -86,15 +86,17 @@ test('the sliced engine returns exactly what the one-go engine returns, on every
   let yields = 0;
   for (const c of cases) {
     // The one-go result: the steps run to the end, timing the stretches
-    // between two yields (this is what analyzeTake does).
+    // between two yields (this is what analyzeTake does). CPU time, not wall
+    // clock: the suite runs test files in parallel, and wall clock would
+    // charge this process for time other processes held the CPU.
     const steps = analyzeTakeSteps(inputFor(c));
-    let last = performance.now();
+    let last = process.cpuUsage();
     let whole;
     for (;;) {
       const next = steps.next();
-      const now = performance.now();
-      worst = Math.max(worst, now - last);
-      last = now;
+      const cpu = process.cpuUsage(last);
+      worst = Math.max(worst, (cpu.user + cpu.system) / 1000);
+      last = process.cpuUsage();
       if (next.done) {
         whole = next.value;
         break;
@@ -107,7 +109,7 @@ test('the sliced engine returns exactly what the one-go engine returns, on every
   assert.ok(yields > cases.length * 10, `too few yields: ${yields}`);
   // A phone is several times slower than the machine that runs this test, so
   // the bound here is a fraction of the 50 ms the app must stay under.
-  assert.ok(worst < 15, `longest stretch between yields was ${worst.toFixed(1)} ms`);
+  assert.ok(worst < 15, `longest CPU stretch between yields was ${worst.toFixed(1)} ms`);
 });
 
 test('a cancelled analysis stops at the next slice and gives null', async () => {

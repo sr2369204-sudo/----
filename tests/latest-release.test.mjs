@@ -29,25 +29,141 @@ test('any older build is told about the newest release directly', () => {
   assert.equal(isNewerRelease(null, latest), false);
 });
 
+const MEDIAFIRE_PAGE = 'https://www.mediafire.com/file/yzoh3katv3avd2r/mushaf.apk/file';
+const GITHUB_APK =
+  'https://github.com/sr2369204-sudo/----/releases/latest/download/mushaf.apk';
+
 test('rejects a malformed or unsafe release file', () => {
   assert.equal(parseLatestRelease(null), null);
-  assert.equal(parseLatestRelease({ version: 'x', apkUrl: 'https://a.b/c' }), null);
-  assert.equal(parseLatestRelease({ version: '1.0.1', apkUrl: 'http://a.b/c' }), null);
+  assert.equal(parseLatestRelease({ version: 'x', apkUrl: MEDIAFIRE_PAGE }), null);
+  assert.equal(
+    parseLatestRelease({ version: '1.0.1', apkUrl: 'http://www.mediafire.com/file/x/mushaf.apk/file' }),
+    null,
+  );
   assert.equal(parseLatestRelease({ version: '1.0.1', apkUrl: 'javascript:alert(1)' }), null);
-  assert.deepEqual(parseLatestRelease({ version: '1.0.1', apkUrl: 'https://a.b/c' }), {
+  // No fallback in the file: the main link doubles as the fallback.
+  assert.deepEqual(parseLatestRelease({ version: '1.0.1', apkUrl: MEDIAFIRE_PAGE }), {
     version: '1.0.1',
-    apkUrl: 'https://a.b/c',
-    fallbackUrl: 'https://a.b/c',
+    apkUrl: MEDIAFIRE_PAGE,
+    fallbackUrl: MEDIAFIRE_PAGE,
   });
   assert.deepEqual(
-    parseLatestRelease({ version: '1.0.1', apkUrl: 'https://a.b/c', fallbackUrl: 'https://m.f/p' }),
-    { version: '1.0.1', apkUrl: 'https://a.b/c', fallbackUrl: 'https://m.f/p' },
+    parseLatestRelease({ version: '1.0.1', apkUrl: MEDIAFIRE_PAGE, fallbackUrl: GITHUB_APK }),
+    { version: '1.0.1', apkUrl: MEDIAFIRE_PAGE, fallbackUrl: GITHUB_APK },
+  );
+  // A fallback that is present but unsafe rejects the whole file; it is not
+  // silently dropped in favour of the main link.
+  assert.equal(
+    parseLatestRelease({
+      version: '1.0.1',
+      apkUrl: MEDIAFIRE_PAGE,
+      fallbackUrl: 'http://github.com/o/r/releases/latest/download/mushaf.apk',
+    }),
+    null,
+  );
+});
+
+test('accepts only the real MediaFire and GitHub release hosts', () => {
+  const accepted = [
+    MEDIAFIRE_PAGE,
+    'https://mediafire.com/file/abc/mushaf.apk/file',
+    // MediaFire direct-download servers.
+    'https://download.mediafire.com/abc/mushaf.apk',
+    'https://download1234.mediafire.com/abc/mushaf.apk',
+    GITHUB_APK,
+    'https://www.github.com/sr2369204-sudo/----/releases/latest/download/mushaf.apk',
+    // The standard https port written out is still the standard port.
+    'https://github.com:443/sr2369204-sudo/----/releases/latest/download/mushaf.apk',
+  ];
+  for (const apkUrl of accepted) {
+    assert.ok(parseLatestRelease({ version: '1.0.1', apkUrl }), `should accept ${apkUrl}`);
+    assert.ok(
+      parseLatestRelease({ version: '1.0.1', apkUrl: MEDIAFIRE_PAGE, fallbackUrl: apkUrl }),
+      `should accept fallback ${apkUrl}`,
+    );
+  }
+});
+
+test('rejects look-alike, untrusted, or credentialed release hosts', () => {
+  const rejected = [
+    'https://evil.example/mushaf.apk',
+    'https://mediafire.com.evil.example/file/abc/mushaf.apk/file',
+    'https://evilmediafire.com/file/abc/mushaf.apk/file',
+    'https://www.mediafire.com.evil.example/file/abc/mushaf.apk/file',
+    'https://github.com.evil.example/o/r/releases/latest/download/mushaf.apk',
+    'https://evilgithub.com/o/r/releases/latest/download/mushaf.apk',
+    // Real GitHub/MediaFire subdomains the release file never needs.
+    'https://api.github.com/repos/o/r/releases/latest',
+    'https://raw.githubusercontent.com/o/r/main/mushaf.apk',
+    'https://objects.githubusercontent.com/github-production-release-asset/mushaf.apk',
+    'https://files.mediafire.com/abc/mushaf.apk',
+    // Userinfo, in both directions, and a non-standard port.
+    'https://user:pass@github.com/o/r/releases/latest/download/mushaf.apk',
+    'https://github.com@evil.example/mushaf.apk',
+    'https://@github.com/o/r/releases/latest/download/mushaf.apk',
+    'https://github.com:8443/o/r/releases/latest/download/mushaf.apk',
+    'https://www.mediafire.com:8080/file/abc/mushaf.apk/file',
+    // Trailing dot, embedded whitespace, and a backslash authority trick.
+    'https://github.com./o/r/releases/latest/download/mushaf.apk',
+    'https://github.com/o/r/releases/latest/download/mushaf .apk',
+    'https://github.com\\@evil.example/mushaf.apk',
+    'not a url',
+    '',
+    42,
+    null,
+  ];
+  for (const apkUrl of rejected) {
+    assert.equal(
+      parseLatestRelease({ version: '1.0.1', apkUrl }),
+      null,
+      `should reject apkUrl ${String(apkUrl)}`,
+    );
+    assert.equal(
+      parseLatestRelease({ version: '1.0.1', apkUrl: MEDIAFIRE_PAGE, fallbackUrl: apkUrl }),
+      null,
+      `should reject fallbackUrl ${String(apkUrl)}`,
+    );
+  }
+});
+
+test('validates the optional sha256 fingerprint format', () => {
+  const lower = 'a'.repeat(64);
+  // Absent: accepted, and no fingerprint is invented.
+  const without = parseLatestRelease({ version: '1.0.1', apkUrl: GITHUB_APK });
+  assert.deepEqual(without, { version: '1.0.1', apkUrl: GITHUB_APK, fallbackUrl: GITHUB_APK });
+  assert.equal('sha256' in without, false);
+  // Present and well-formed: kept, with uppercase normalised to lowercase.
+  assert.equal(
+    parseLatestRelease({ version: '1.0.1', apkUrl: GITHUB_APK, sha256: lower }).sha256,
+    lower,
   );
   assert.equal(
-    parseLatestRelease({ version: '1.0.1', apkUrl: 'https://a.b/c', fallbackUrl: 'http://m.f/p' })
-      .fallbackUrl,
-    'https://a.b/c',
+    parseLatestRelease({
+      version: '1.0.1',
+      apkUrl: GITHUB_APK,
+      sha256: '0123456789ABCDEF'.repeat(4),
+    }).sha256,
+    '0123456789abcdef'.repeat(4),
   );
+  // Present but malformed: the whole file is rejected.
+  const malformed = [
+    'a'.repeat(63),
+    'a'.repeat(65),
+    'g'.repeat(64),
+    `${'a'.repeat(63)} `,
+    '',
+    'sha256:' + lower,
+    42,
+    null,
+    true,
+  ];
+  for (const sha256 of malformed) {
+    assert.equal(
+      parseLatestRelease({ version: '1.0.1', apkUrl: GITHUB_APK, sha256 }),
+      null,
+      `should reject sha256 ${String(sha256)}`,
+    );
+  }
 });
 
 test('the committed latest-release.json is valid and not ahead of app.json', () => {
