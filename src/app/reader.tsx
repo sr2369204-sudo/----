@@ -2913,7 +2913,6 @@ export default function ReaderScreen() {
           onPageTurn={handlePageTurn}
           onInteractionError={setInteractionError}
           onCurrentPageRefit={handleCurrentPageRefit}
-          listenForRelayout
           loadingColor={colors.primary}
         />
         {/* The page itself lives in a WebView, so the tour gets a transparent
