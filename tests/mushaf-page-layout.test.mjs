@@ -164,10 +164,9 @@ test('the WebView fit script measures ink in the page font and drops stale rows'
   assert.match(source, /if \(!SCROLL_MODE\) \{/);
   // No font floor may push the text back over its row on a short screen.
   assert.equal(source.includes('Math.max(12,'), false);
-  // The fitted size is recorded after the fit, so the resize observer does
-  // not re-fit the page for the height its own rows just gave it.
-  const layOut = source.slice(source.indexOf('function layOutPage()'));
-  assert.ok(layOut.indexOf('fitRowHeight();') < layOut.indexOf('fittedWidth ='));
-  // The stylesheet subtracts the real chrome, not part of it.
-  assert.match(source, /100cqb - \$\{MUSHAF_PAGE_CHROME_HEIGHT\}px/);
+  // The fit runs once, on the fixed sheet, before the first paint. There is
+  // no resize observer and no second fit for a painted page to flash through.
+  assert.equal(source.includes('ResizeObserver'), false);
+  assert.equal(source.includes('fittedWidth'), false);
+  assert.match(source, /width: \$\{canvas\.width\}px;\n  height: \$\{canvas\.height\}px;/);
 });

@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+import {
+  PORTRAIT_PAGE_CANVAS,
+  SCROLL_PAGE_CANVAS,
+  canvasRectToSlot,
+  fitPageCanvas,
+  isSlotSizeWobble,
+  pageCanvasForMode,
+} from '../src/features/reader/components/page-canvas.ts';
+
+const INSET_X = 11;
+const INSET_Y = 9;
+
+test('the sheet is one fixed size per mode, swapped only by turning', () => {
+  assert.equal(pageCanvasForMode(false), PORTRAIT_PAGE_CANVAS);
+  assert.equal(pageCanvasForMode(true), SCROLL_PAGE_CANVAS);
+  // Same object every call: a page built on it can never be handed a new size.
+  assert.equal(pageCanvasForMode(false), pageCanvasForMode(false));
+});
+
+test('fitting a sheet to a slot is only a scale and a centred offset', () => {
+  // A tall phone slot: the sheet fits by width and centres vertically.
+  const fit = fitPageCanvas(PORTRAIT_PAGE_CANVAS, 393, 840, INSET_X, INSET_Y);
+  assert.equal(fit.frameWidth, 402);
+  assert.equal(fit.frameHeight, 848);
+  assert.ok(Math.abs(fit.scale - 393 / 402) < 1e-9);
+  assert.ok(Math.abs(fit.offsetX) < 1e-9);
+  assert.ok(fit.offsetY > 0);
+  // The scaled frame never exceeds the slot in either dimension.
+  assert.ok(fit.frameWidth * fit.scale <= 393 + 1e-9);
+  assert.ok(fit.frameHeight * fit.scale <= 840 + 1e-9);
+});
+
+test('a short or wide slot fits by height instead, never cropping', () => {
+  const fit = fitPageCanvas(PORTRAIT_PAGE_CANVAS, 800, 600, INSET_X, INSET_Y);
+  assert.ok(Math.abs(fit.scale - 600 / 848) < 1e-9);
+  assert.ok(fit.offsetX > 0);
+  assert.ok(Math.abs(fit.offsetY) < 1e-9);
+});
+
+test('the sideways sheet fits a landscape slot by width', () => {
+  const fit = fitPageCanvas(SCROLL_PAGE_CANVAS, 840, 393, INSET_X, INSET_Y);
+  assert.ok(fit.frameWidth * fit.scale <= 840 + 1e-9);
+  assert.ok(fit.frameHeight * fit.scale <= 393 + 1e-9);
+  assert.ok(fit.scale > 0.9);
+});
+
+test('tap rects convert from sheet pixels to slot pixels', () => {
+  const fit = fitPageCanvas(PORTRAIT_PAGE_CANVAS, 402, 848, INSET_X, INSET_Y);
+  assert.equal(fit.scale, 1);
+  assert.deepEqual(canvasRectToSlot({ x: 10, y: 20, width: 30, height: 40 }, fit, INSET_X, INSET_Y), {
+    x: 21,
+    y: 29,
+    width: 30,
+    height: 40,
+  });
+  const half = { ...fit, scale: 0.5, offsetX: 100, offsetY: 50 };
+  assert.deepEqual(canvasRectToSlot({ x: 10, y: 20, width: 30, height: 40 }, half, INSET_X, INSET_Y), {
+    x: 100 + 21 * 0.5,
+    y: 50 + 29 * 0.5,
+    width: 15,
+    height: 20,
+  });
+});
+
+test('a pixel wobble is ignored; a real resize is not', () => {
+  assert.equal(isSlotSizeWobble({ width: 393, height: 840 }, { width: 394, height: 839 }), true);
+  assert.equal(isSlotSizeWobble({ width: 393, height: 840 }, { width: 393, height: 840 }), true);
+  assert.equal(isSlotSizeWobble({ width: 393, height: 840 }, { width: 840, height: 393 }), false);
+  assert.equal(isSlotSizeWobble({ width: 0, height: 0 }, { width: 393, height: 840 }), false);
+});
+
+test('no path hides or re-lays-out a painted page', () => {
+  const viewer = readFileSync(
+    new URL('../src/features/reader/components/MushafPageViewer.tsx', import.meta.url),
+    'utf8',
+  );
+  // The flash lived in these mechanisms. They are gone, not gated: a painted
+  // page cannot be blanked, re-fitted, or resized by anything.
+  for (const banned of [
+    'ResizeObserver',
+    'scheduleRefit',
+    'relayoutMushafPage',
+    'classList.remove("is-ready")',
+    'classList.remove("page-ready")',
+    'addEventListener("resize"',
+    'container-type: size',
+    'width: 100%;\n  height: 100%;',
+  ]) {
+    assert.equal(viewer.includes(banned), false, `viewer must not contain ${banned}`);
+  }
+  // The document is built at the fixed canvas size.
+  assert.match(viewer, /width: \$\{canvas\.width\}px;\n  height: \$\{canvas\.height\}px;/);
+});
+
+test('the pager scales sheets visually and never measures a page', () => {
+  const swipe = readFileSync(
+    new URL('../src/features/reader/components/SwipePageViewer.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(swipe, /transform: \[\{ scale: fit\.scale \}\]/);
+  assert.match(swipe, /isSlotSizeWobble\(previous, next\)/);
+  // No per-page layout measurement: pages cannot re-render from a size change.
+  assert.equal(swipe.includes('onSlotLayout'), false);
+  assert.equal(swipe.includes('setSlotSize'), false);
+  // Highlights are painted on neighbours before they are reached.
+  assert.match(swipe, /highlights=\{highlights\}/);
+});

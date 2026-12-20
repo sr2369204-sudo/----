@@ -55,16 +55,16 @@ test('recitation auto-scroll reads rect.top, the field unionRect returns', () =>
   assert.match(source, /rects\.map\(\(rect\) => rect\.top\)/);
 });
 
-test('a same-mode refit never blanks an already-painted page', () => {
+test('a painted page can never be blanked or re-fitted', () => {
   const source = readFileSync(
     new URL('../src/features/reader/components/MushafPageViewer.tsx', import.meta.url),
     'utf8',
   );
-  // The flash on every turn was the refit hiding the page (opacity 0) for a
-  // few frames when the pager resized it on settle. Hiding is now gated on
-  // an actual mode change (rotation) in both refit paths.
-  const hides = source.match(/classList\.remove\("is-ready"\)/g) ?? [];
-  const gated = source.match(/if \(modeChanged\) \{\s*\n\s*document\.documentElement\.classList\.remove\("page-ready"\);/g) ?? [];
-  assert.equal(hides.length, 2);
-  assert.equal(gated.length, 2);
+  // The flash on every turn was the fluid document re-fitting (and hiding)
+  // when the pager resized it on settle. Gating the hide was not enough —
+  // the re-fit itself repainted the text. The page is now a fixed sheet:
+  // there is no refit path and no hide path left to gate.
+  assert.equal(source.includes('classList.remove("is-ready")'), false);
+  assert.equal(source.includes('ResizeObserver'), false);
+  assert.equal(source.includes('scheduleRefit'), false);
 });
