@@ -33,7 +33,12 @@ jobs:
         run: |
           ls -la
           sha256sum mushaf.apk
-          gh release create "${{ inputs.tag }}" mushaf.apk \
-            --repo "${{ github.repository }}" \
-            --title "المصحف الشريف ${{ inputs.tag }}" \
-            --notes "APK ${{ inputs.tag }} — native pager, rotation layout fix."
+          if gh release view "${{ inputs.tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "${{ inputs.tag }}" mushaf.apk \
+              --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "${{ inputs.tag }}" mushaf.apk \
+              --repo "${{ github.repository }}" \
+              --title "المصحف الشريف ${{ inputs.tag }}" \
+              --notes "APK ${{ inputs.tag }} — native pager, rotation layout fix."
+          fi
