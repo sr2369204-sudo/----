@@ -611,16 +611,16 @@ function UpdateModal({
             <View style={updateStyles.updateBadge}>
               <View style={[updateStyles.badgeDot, { backgroundColor: colors.accent }]} />
               <Text style={updateStyles.badgeText}>
-                {downloading ? 'تحديث قيد التحميل' : 'تحديث جديد'}
+                {downloading ? 'جارٍ تنزيل التحديث' : 'تحديث جديد متاح'}
               </Text>
             </View>
             <Text style={updateStyles.title}>
-              {downloading ? 'نجهّز لك نسخة أجمل' : 'تجربة جديدة للمصحف'}
+              {downloading ? 'لحظات ونكمل' : 'نسخة أخف… وقراءة أيسر'}
             </Text>
             <Text style={updateStyles.subtitle}>
               {downloading
-                ? 'يتم تنزيل التحسينات بأمان، وسيُعاد تشغيل التطبيق بعد اكتمالها.'
-                : 'وصلت إضافات وتحسينات جديدة لتجعل قراءتك أيسر.'}
+                ? 'بننزّل التحديث الآن، وبعد ما يخلص هيعيد التطبيق تشغيل نفسه تلقائيًا.'
+                : 'حدّث التطبيق لتحصل على تقليب أسرع للصفحات وتجربة قراءة أكثر سلاسة.'}
             </Text>
           </View>
 
@@ -628,7 +628,7 @@ function UpdateModal({
             style={updateStyles.notesScroll}
             contentContainerStyle={updateStyles.notesContent}
             showsVerticalScrollIndicator={false}>
-            <Text style={[updateStyles.notesTitle, { color: colors.text }]}>أبرز الإضافات</Text>
+            <Text style={[updateStyles.notesTitle, { color: colors.text }]}>ما الجديد في هذا التحديث؟</Text>
             {notes.length > 0 ? notes.map((note, index) => (
               <View
                 key={`${index}-${note}`}
@@ -643,7 +643,7 @@ function UpdateModal({
               </View>
             )) : (
               <Text style={[updateStyles.noteText, { color: colors.textSecondary }]}>
-                تحسينات عامة وإصلاحات لتجربة أكثر سلاسة.
+                تحسينات في السرعة والثبات لتجربة قراءة أكثر سلاسة.
               </Text>
             )}
           </ScrollView>
@@ -652,7 +652,7 @@ function UpdateModal({
             <View style={updateStyles.progressSection}>
               <View style={updateStyles.progressLabels}>
                 <Text style={[updateStyles.progressCaption, { color: colors.textSecondary }]}>
-                  جارٍ تحميل التحديث
+                  جارٍ تنزيل التحديث
                 </Text>
                 <Text style={[updateStyles.progressPercent, { color: colors.accent }]}>
                   {toArabicDigits(progressPercent)}٪
@@ -674,7 +674,7 @@ function UpdateModal({
                 />
               </View>
               <Text style={[updateStyles.progressHint, { color: colors.textSecondary }]}>
-                لا تغلق التطبيق أثناء التحميل
+                من فضلك لا تغلق التطبيق حتى يكتمل التنزيل
               </Text>
             </View>
           )}
@@ -683,7 +683,7 @@ function UpdateModal({
             <View style={[updateStyles.errorBox, { backgroundColor: colors.backgroundSelected }]}>
               <Ionicons name="cloud-offline-outline" size={18} color={colors.primary} />
               <Text style={[updateStyles.errorText, { color: colors.text }]}>
-                تعذر تنزيل التحديث. تحقق من اتصالك وحاول مرة أخرى.
+                تعذّر تنزيل التحديث. تأكد من اتصالك بالإنترنت ثم حاول مرة أخرى.
               </Text>
             </View>
           )}
@@ -712,7 +712,7 @@ function UpdateModal({
                 color={colors.onPrimary}
               />
               <Text style={[updateStyles.updateButtonText, { color: colors.onPrimary }]}>
-                {downloading ? 'جاري التحميل' : failed ? 'إعادة المحاولة' : 'حدّث الآن'}
+                {downloading ? 'جارٍ التنزيل…' : failed ? 'حاول مرة أخرى' : 'تحديث التطبيق'}
               </Text>
             </Pressable>
           </View>
@@ -752,7 +752,7 @@ const updateStyles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 24,
     paddingTop: 16,
-    paddingBottom: 24,
+    paddingBottom: 22,
     borderBottomWidth: 1,
     overflow: 'hidden',
     /** Stands in for the photograph until it has decoded. */
@@ -774,13 +774,13 @@ const updateStyles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.26)',
   },
   iconBadge: {
-    width: 62,
-    height: 62,
+    width: 56,
+    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 22,
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.42)',
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: 'rgba(227,183,94,0.75)',
     marginTop: 2,
     marginBottom: 13,
     shadowOpacity: 0.4,
@@ -810,16 +810,18 @@ const updateStyles = StyleSheet.create({
     color: '#FFFFFF',
   },
   title: {
-    marginTop: 12,
-    fontSize: 21,
+    marginTop: 14,
+    fontSize: 22,
+    lineHeight: 30,
     fontWeight: '900',
     textAlign: 'center',
     color: '#FFFFFF',
   },
   subtitle: {
-    marginTop: 7,
-    fontSize: 13,
-    lineHeight: 21,
+    marginTop: 6,
+    fontSize: 13.5,
+    lineHeight: 22,
+    paddingHorizontal: 6,
     textAlign: 'center',
     color: 'rgba(255,255,255,0.86)',
   },
@@ -827,24 +829,24 @@ const updateStyles = StyleSheet.create({
     flexShrink: 1,
   },
   notesContent: {
-    gap: 10,
-    paddingHorizontal: 22,
-    paddingTop: 18,
+    gap: 9,
+    paddingHorizontal: 20,
+    paddingTop: 16,
     paddingBottom: 14,
   },
   notesTitle: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '900',
     textAlign: 'right',
-    marginBottom: 2,
+    marginBottom: 4,
   },
   noteRow: {
     flexDirection: 'row-reverse',
     alignItems: 'flex-start',
     gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderRadius: 14,
+    paddingHorizontal: 13,
+    paddingVertical: 12,
+    borderRadius: 16,
     borderWidth: 1,
   },
   noteIcon: {
@@ -856,8 +858,8 @@ const updateStyles = StyleSheet.create({
   },
   noteText: {
     flex: 1,
-    fontSize: 13,
-    lineHeight: 21,
+    fontSize: 13.5,
+    lineHeight: 22,
     textAlign: 'right',
   },
   progressSection: {
@@ -918,11 +920,11 @@ const updateStyles = StyleSheet.create({
     paddingTop: 14,
   },
   laterButton: {
-    minHeight: 48,
+    minHeight: 52,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderRadius: 15,
+    borderRadius: 17,
     paddingHorizontal: 17,
   },
   laterText: {
@@ -931,12 +933,12 @@ const updateStyles = StyleSheet.create({
   },
   updateButton: {
     flex: 1,
-    minHeight: 48,
+    minHeight: 52,
     flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 9,
-    borderRadius: 15,
+    borderRadius: 17,
     paddingHorizontal: 16,
     shadowOpacity: 0.35,
     shadowRadius: 14,
@@ -944,7 +946,7 @@ const updateStyles = StyleSheet.create({
     elevation: 6,
   },
   updateButtonText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '900',
   },
   pressed: {
