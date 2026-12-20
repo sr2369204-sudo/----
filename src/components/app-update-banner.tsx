@@ -22,14 +22,14 @@ export function AppUpdateBanner() {
   }
 
   const downloading = state.status === 'downloading';
-  let caption = `نزّل النسخة ${release.version} وثبّتها فوق النسخة الحالية.`;
+  let caption = `الإصدار ${release.version} متاح الآن — نزّله وثبّته فوق النسخة الحالية من غير ما تخسر بياناتك.`;
   if (downloading) {
     caption =
       state.progress === null
         ? 'جاري التنزيل...'
         : `جاري التنزيل ${Math.round(state.progress * 100)}٪`;
   } else if (state.status === 'opened-page') {
-    caption = 'تعذّر التنزيل داخل التطبيق، فتحنا لك صفحة التنزيل في المتصفح.';
+    caption = 'تعذّر التنزيل داخل التطبيق، ففتحنا لك صفحة التنزيل في المتصفح.';
   }
 
   return (
@@ -39,7 +39,7 @@ export function AppUpdateBanner() {
       </View>
 
       <View style={styles.textColumn}>
-        <Text style={[styles.title, { color: colors.text }]}>يوجد إصدار جديد من التطبيق</Text>
+        <Text style={[styles.title, { color: colors.text }]}>تحديث جديد للمصحف</Text>
         <Text style={[styles.caption, { color: colors.textSecondary }]}>
           {caption}
         </Text>
