@@ -31,6 +31,20 @@ export const PAGER_RECENTER_MARGIN = 5;
 /** Pages either side of the resting page that may mount a WebView at rest. */
 export const MOUNT_RADIUS = 2;
 
+/**
+ * How far ahead of the resting page a WebView may mount in the direction the
+ * reader is turning. Fast consecutive turns outrun the outer pair: the page
+ * two ahead only started building after a rest, so the second quick turn
+ * landed on a page still painting and showed a loading spinner. Mounting
+ * three ahead in the turn direction (and two ahead immediately, without
+ * waiting for rest) keeps the next landing page painted; behind the reader
+ * the radius stays at MOUNT_RADIUS, so at most one extra WebView is live.
+ */
+export const FORWARD_MOUNT_RADIUS = 3;
+
+/** Direction of travel through the mushaf: +1 forward, -1 back, 0 unknown. */
+export type TurnDirection = -1 | 0 | 1;
+
 export type PagerWindow = {
   /** First page number in the child list. */
   startPage: number;
@@ -133,12 +147,24 @@ export function shouldMountPage(
   restingPage: number,
   outerArmed: boolean,
   alreadyStarted: boolean,
+  direction: TurnDirection = 0,
 ): boolean {
-  const distance = Math.abs(pageNumber - restingPage);
+  const offset = pageNumber - restingPage;
+  const distance = Math.abs(offset);
+  if (distance <= 1) {
+    return true;
+  }
+  const ahead = direction !== 0 && Math.sign(offset) === direction;
+  if (ahead && distance <= FORWARD_MOUNT_RADIUS) {
+    // In the turn direction the outer pages mount at once, rest or not, so a
+    // run of quick turns always lands on a page that started building at
+    // least two turns earlier.
+    return true;
+  }
   if (distance > MOUNT_RADIUS) {
     return false;
   }
-  return distance <= 1 || outerArmed || alreadyStarted;
+  return outerArmed || alreadyStarted;
 }
 
 export type SettleState = {

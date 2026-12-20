@@ -37,7 +37,7 @@ import {
   type TopicBand,
 } from './MushafPageViewer';
 import {
-  MOUNT_RADIUS,
+  FORWARD_MOUNT_RADIUS,
   indexForPage,
   needsRecenter,
   pageForIndex,
@@ -46,6 +46,7 @@ import {
   shouldMountPage,
   windowForAnchor,
   type PagerWindow,
+  type TurnDirection,
   type SettleEvent,
   type SettleState,
 } from './pager-math';
@@ -61,6 +62,10 @@ export type SwipePageViewerProps = {
   /** Two pages back and two ahead, mounted quietly once the nearer pages are painted. */
   prev2Page?: CachedMushafPage | null;
   next2Page?: CachedMushafPage | null;
+  /** Three pages each way: mounted ahead in the turn direction so a run of
+   * quick turns never lands on a page that is still painting. */
+  prev3Page?: CachedMushafPage | null;
+  next3Page?: CachedMushafPage | null;
   /** Sideways: the page fills the slot and scrolls instead of fitting whole. */
   scrollPage?: boolean;
   fontSize: number;
@@ -136,6 +141,15 @@ export type SwipePageViewerProps = {
 const OUTER_MOUNT_DELAY_MS = 400;
 
 /**
+ * How long the centred page may still be painting before a spinner is shown.
+ * A page reached by fast flipping is usually ready within a beat; flashing
+ * «جاري التحميل» over it for that beat reads as a stall even when the page
+ * itself is about to appear, so the indicator only joins a genuine wait
+ * (opening the reader, a far jump).
+ */
+const PENDING_INDICATOR_DELAY_MS = 600;
+
+/**
  * Width of a printed mushaf page relative to its height. Upright the page
  * fills the whole slot; held sideways the slot is far wider than it is tall,
  * and a page stretched to that shape would be a wide empty frame around a
@@ -180,6 +194,8 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   nextPage,
   prev2Page = null,
   next2Page = null,
+  prev3Page = null,
+  next3Page = null,
   fontSize,
   scrollPage = false,
   markerScale = 1,
@@ -216,6 +232,10 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   const [isIdle, setIsIdle] = useState(true);
   const [readyPages, setReadyPages] = useState<ReadonlySet<number>>(() => new Set<number>());
   const [outerArmedFor, setOuterArmedFor] = useState<number | null>(null);
+  // Direction of the last settled turn. Pages ahead in this direction mount
+  // immediately and one page deeper (see FORWARD_MOUNT_RADIUS), so flipping
+  // two or three pages in a row lands on painted pages instead of a spinner.
+  const [turnDirection, setTurnDirection] = useState<TurnDirection>(0);
 
   // The fixed child window and the index the pager starts on. `initialPage`
   // is captured once: the native view treats a changed value as a reset.
@@ -241,10 +261,12 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   onPageTurnRef.current = onPageTurn;
 
   const dispatchSettle = useCallback((event: SettleEvent) => {
+    const previousRestingPage = settleRef.current.restingPage;
     const { state, notifyPage } = reduceSettle(settleRef.current, event);
     settleRef.current = state;
     if (notifyPage !== null) {
       perfEnd('page-turn', 'page-turn settle', `to page ${notifyPage}`);
+      setTurnDirection(notifyPage > previousRestingPage ? 1 : -1);
       setSelectedPage(notifyPage);
       onPageTurnRef.current(notifyPage);
     }
@@ -275,14 +297,14 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   // what lets a page stay mounted as the window of props slides past it, so
   // flipping back and forth never rebuilds a WebView that was just painted.
   const entriesRef = useRef(new Map<number, CachedMushafPage>());
-  for (const entry of [prev2Page, prevPage, currentPage, nextPage, next2Page]) {
+  for (const entry of [prev3Page, prev2Page, prevPage, currentPage, nextPage, next2Page, next3Page]) {
     if (entry && entriesRef.current.get(entry.page.pageNumber) !== entry) {
       entriesRef.current.set(entry.page.pageNumber, entry);
     }
   }
   useEffect(() => {
     for (const pageNumber of [...entriesRef.current.keys()]) {
-      if (Math.abs(pageNumber - selectedPage) > MOUNT_RADIUS + 4) {
+      if (Math.abs(pageNumber - selectedPage) > FORWARD_MOUNT_RADIUS + 4) {
         entriesRef.current.delete(pageNumber);
       }
     }
@@ -298,6 +320,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
       return;
     }
     settleRef.current = { restingPage: currentPageNumber, pendingPage: null, idle: true };
+    setTurnDirection(0);
     setSelectedPage(currentPageNumber);
     if (plan.action === 'recenter-jump') {
       pendingCorrectionRef.current = plan.targetIndex;
@@ -352,7 +375,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
     setReadyPages((previous) => {
       const next = new Set<number>();
       for (const pageNumber of previous) {
-        if (Math.abs(pageNumber - selectedPage) <= MOUNT_RADIUS) {
+        if (Math.abs(pageNumber - selectedPage) <= FORWARD_MOUNT_RADIUS) {
           next.add(pageNumber);
         }
       }
@@ -386,6 +409,15 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   const shubaWordAnchor = useTourAnchor('shuba-word');
 
   const selectedReady = readyPages.has(selectedPage);
+  const [pendingVisible, setPendingVisible] = useState(false);
+  useEffect(() => {
+    if (selectedReady) {
+      setPendingVisible(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setPendingVisible(true), PENDING_INDICATOR_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [selectedPage, selectedReady]);
 
   const renderSlot = (entry: CachedMushafPage): ReactElement => {
   const pageNumber = entry.page.pageNumber;
@@ -429,7 +461,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   const children = (() => {
     const started = startedRef.current;
     for (const pageNumber of [...started]) {
-      if (Math.abs(pageNumber - selectedPage) > MOUNT_RADIUS) {
+      if (Math.abs(pageNumber - selectedPage) > FORWARD_MOUNT_RADIUS) {
         started.delete(pageNumber);
       }
     }
@@ -444,6 +476,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
           selectedPage,
           outerArmedFor === selectedPage,
           started.has(pageNumber) || readyPages.has(pageNumber),
+          turnDirection,
         );
       if (mount && entry) {
         started.add(pageNumber);
@@ -472,7 +505,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
           pointerEvents="none"
         />
         {renderSlot(currentPage)}
-        {!selectedReady ? (
+        {pendingVisible ? (
           <View style={styles.pending} pointerEvents="none">
             <ActivityIndicator color={loadingColor} />
           </View>
@@ -503,7 +536,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
         onPageScrollStateChanged={handleScrollStateChanged}>
         {children}
       </PagerView>
-      {!selectedReady ? (
+      {pendingVisible ? (
         // The pager keeps loading underneath, so the page is already laid out
         // by the time this disappears. Without it a jump to an unprepared
         // page would leave an empty box on screen.
