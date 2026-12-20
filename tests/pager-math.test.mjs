@@ -92,6 +92,22 @@ test('only the resting page and direct neighbours mount during movement', () => 
   assert.equal(shouldMountPage(102, 100, false, true), true);
 });
 
+test('pages ahead in the turn direction mount at once, three deep', () => {
+  // Flipping forward: +2 and +3 build immediately, without waiting for rest,
+  // so the second and third quick turns land on painted pages.
+  assert.equal(shouldMountPage(102, 100, false, false, 1), true);
+  assert.equal(shouldMountPage(103, 100, false, false, 1), true);
+  assert.equal(shouldMountPage(104, 100, false, false, 1), false);
+  // Behind the reader nothing extra mounts: the outer page still waits for
+  // rest, and three behind never mounts.
+  assert.equal(shouldMountPage(98, 100, false, false, 1), false);
+  assert.equal(shouldMountPage(97, 100, true, false, 1), false);
+  // Turning back mirrors the window.
+  assert.equal(shouldMountPage(98, 100, false, false, -1), true);
+  assert.equal(shouldMountPage(97, 100, false, false, -1), true);
+  assert.equal(shouldMountPage(103, 100, false, false, -1), false);
+});
+
 test('settle: selection held until idle, notified exactly once', () => {
   let result = reduceSettle(
     { restingPage: 100, pendingPage: null, idle: true },
