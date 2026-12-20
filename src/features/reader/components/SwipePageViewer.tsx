@@ -150,6 +150,16 @@ const OUTER_MOUNT_DELAY_MS = 400;
 const PENDING_INDICATOR_DELAY_MS = 600;
 
 /**
+ * How long after a turn settles before a not-yet-started page ahead in the
+ * turn direction begins building. Mounting it in the settle commit built a
+ * whole WebView document on the JS thread in the very frame the landed page
+ * should paint, which showed as a flash on every single turn. A short beat
+ * lets the landing paint first; the page is still built long before a second
+ * or third quick turn can reach it.
+ */
+const FORWARD_MOUNT_DELAY_MS = 350;
+
+/**
  * Width of a printed mushaf page relative to its height. Upright the page
  * fills the whole slot; held sideways the slot is far wider than it is tall,
  * and a page stretched to that shape would be a wide empty frame around a
@@ -236,6 +246,16 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   // immediately and one page deeper (see FORWARD_MOUNT_RADIUS), so flipping
   // two or three pages in a row lands on painted pages instead of a spinner.
   const [turnDirection, setTurnDirection] = useState<TurnDirection>(0);
+  // Resting page whose forward outer pages may start building (see
+  // FORWARD_MOUNT_DELAY_MS). Pages already started are never torn down.
+  const [forwardArmedFor, setForwardArmedFor] = useState<number | null>(null);
+  useEffect(() => {
+    if (turnDirection === 0 || forwardArmedFor === selectedPage) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setForwardArmedFor(selectedPage), FORWARD_MOUNT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [forwardArmedFor, selectedPage, turnDirection]);
 
   // The fixed child window and the index the pager starts on. `initialPage`
   // is captured once: the native view treats a changed value as a reset.
@@ -477,6 +497,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
           outerArmedFor === selectedPage,
           started.has(pageNumber) || readyPages.has(pageNumber),
           turnDirection,
+          forwardArmedFor === selectedPage,
         );
       if (mount && entry) {
         started.add(pageNumber);
@@ -529,7 +550,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
         layoutDirection="rtl"
         orientation="horizontal"
         pageMargin={0}
-        offscreenPageLimit={1}
+        offscreenPageLimit={FORWARD_MOUNT_RADIUS}
         overScrollMode="never"
         overdrag={false}
         onPageSelected={handlePageSelected}
@@ -655,9 +676,18 @@ const PageSlot = memo(function PageSlot({
       style={[styles.slot, style]}
       onLayout={onSlotLayout}
       pointerEvents={isInteractive ? 'auto' : 'none'}>
-      <View style={[styles.frame, frame]}>
+      <View
+        style={[
+          styles.frame,
+          frame,
+          isDark ? styles.placeholderDark : styles.placeholderLight,
+        ]}>
         <MushafFrame width={frame.width} height={frame.height} isDark={isDark} />
-        <View style={styles.pageArea}>
+        <View
+          style={[
+            styles.pageArea,
+            isDark ? styles.placeholderDark : styles.placeholderLight,
+          ]}>
           <MushafPageViewer
             page={data.page}
             fonts={data}

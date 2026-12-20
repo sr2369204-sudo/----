@@ -480,7 +480,18 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     ],
   );
 
-  const syncSelectedElement = useCallback(() => {
+  const lastSyncedRef = useRef(new Map<string, string>());
+  const shouldSync = useCallback((key: string, value: unknown, force: boolean): boolean => {
+    const serialized = JSON.stringify(value) ?? 'undefined';
+    if (!force && lastSyncedRef.current.get(key) === serialized) {
+      return false;
+    }
+    lastSyncedRef.current.set(key, serialized);
+    return true;
+  }, []);
+
+  const syncSelectedElement = useCallback((force = false) => {
+    if (!shouldSync('selectedElementIds', selectedElementIds, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
         { source: 'mushaf-page-parent', selectedElementIds },
@@ -491,9 +502,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         `window.selectMushafElements?.(${JSON.stringify(selectedElementIds)}); true;`,
       );
     }
-  }, [selectedElementIds]);
+  }, [selectedElementIds, shouldSync]);
 
-  const syncRecitationAyah = useCallback(() => {
+  const syncRecitationAyah = useCallback((force = false) => {
+    if (!shouldSync('activeAyahId', activeAyahId, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
         { source: 'mushaf-page-parent', activeAyahId },
@@ -504,9 +516,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         `window.selectRecitationAyah?.(${JSON.stringify(activeAyahId)}); true;`,
       );
     }
-  }, [activeAyahId]);
+  }, [activeAyahId, shouldSync]);
 
-  const syncRecitationWord = useCallback(() => {
+  const syncRecitationWord = useCallback((force = false) => {
+    if (!shouldSync('activeWordId', activeWordId, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
         { source: 'mushaf-page-parent', activeWordId },
@@ -517,9 +530,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         `window.selectRecitationWord?.(${JSON.stringify(activeWordId)}); true;`,
       );
     }
-  }, [activeWordId]);
+  }, [activeWordId, shouldSync]);
 
-  const syncRecitationFocus = useCallback(() => {
+  const syncRecitationFocus = useCallback((force = false) => {
+    if (!shouldSync('recitationFocus', recitationFocus, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
         { source: 'mushaf-page-parent', recitationFocus },
@@ -530,9 +544,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         `window.setRecitationFocus?.(${JSON.stringify(recitationFocus)}); true;`,
       );
     }
-  }, [recitationFocus]);
+  }, [recitationFocus, shouldSync]);
 
-  const syncHiddenAyahs = useCallback(() => {
+  const syncHiddenAyahs = useCallback((force = false) => {
+    if (!shouldSync('hiddenAyahIds', hiddenAyahIds, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
         { source: 'mushaf-page-parent', hiddenAyahIds },
@@ -543,9 +558,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         `window.setTasmi3Hidden?.(${JSON.stringify(hiddenAyahIds)}); true;`,
       );
     }
-  }, [hiddenAyahIds]);
+  }, [hiddenAyahIds, shouldSync]);
 
-  const syncTasmi3Reveal = useCallback(() => {
+  const syncTasmi3Reveal = useCallback((force = false) => {
+    if (!shouldSync('tasmi3Reveal', tasmi3Reveal, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
         { source: 'mushaf-page-parent', tasmi3Reveal },
@@ -556,9 +572,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         `window.setTasmi3Reveal?.(${JSON.stringify(tasmi3Reveal)}); true;`,
       );
     }
-  }, [tasmi3Reveal]);
+  }, [tasmi3Reveal, shouldSync]);
 
-  const syncHighlights = useCallback((entries: HighlightElementMap) => {
+  const syncHighlights = useCallback((entries: HighlightElementMap, force = false) => {
+    if (!shouldSync('highlights', entries, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
         { source: 'mushaf-page-parent', highlights: entries },
@@ -569,9 +586,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         `window.applyMushafHighlights?.(${JSON.stringify(entries)}); true;`,
       );
     }
-  }, []);
+  }, [shouldSync]);
 
-  const syncTopicBands = useCallback(() => {
+  const syncTopicBands = useCallback((force = false) => {
+    if (!shouldSync('topicBands', topicBands, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
         { source: 'mushaf-page-parent', topicBands },
@@ -582,9 +600,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         `window.applyTopicBands?.(${JSON.stringify(topicBands)}); true;`,
       );
     }
-  }, [topicBands]);
+  }, [topicBands, shouldSync]);
 
-  const syncShubaDiff = useCallback(() => {
+  const syncShubaDiff = useCallback((force = false) => {
+    if (!shouldSync('showShubaDiff', showShubaDiff, force)) return;
     if (Platform.OS === 'web') {
       const frame = iframeRef.current?.contentWindow;
       frame?.postMessage({ source: 'mushaf-page-parent', shubaDiff: showShubaDiff }, '*');
@@ -593,18 +612,18 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         `window.setShubaDiff?.(${JSON.stringify(showShubaDiff)}); true;`,
       );
     }
-  }, [showShubaDiff]);
+  }, [showShubaDiff, shouldSync]);
 
   const syncOverlays = useCallback(() => {
-    syncSelectedElement();
-    syncRecitationAyah();
-    syncRecitationWord();
-    syncRecitationFocus();
-    syncHiddenAyahs();
-    syncTasmi3Reveal();
-    syncHighlights(highlightEntries);
-    syncTopicBands();
-    syncShubaDiff();
+    syncSelectedElement(true);
+    syncRecitationAyah(true);
+    syncRecitationWord(true);
+    syncRecitationFocus(true);
+    syncHiddenAyahs(true);
+    syncTasmi3Reveal(true);
+    syncHighlights(highlightEntries, true);
+    syncTopicBands(true);
+    syncShubaDiff(true);
   }, [
     highlightEntries,
     syncHighlights,
@@ -638,8 +657,9 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   // one spins while its sound opens and turns into a stop square while the word
   // is heard. The page keeps no player of its own, so the host is the one that
   // knows when a word ends.
-  const syncCardWordAudio = useCallback(() => {
+  const syncCardWordAudio = useCallback((force = false) => {
     const value = { key: cardWordAudio?.key ?? null, phase: cardWordAudio?.phase ?? 'idle' };
+    if (!shouldSync('cardWordAudio', value, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
         { source: 'mushaf-page-parent', cardWordAudio: value },
@@ -650,12 +670,12 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         `window.setCardWordAudio?.(${JSON.stringify(value)}); true;`,
       );
     }
-  }, [cardWordAudio]);
+  }, [cardWordAudio, shouldSync]);
 
   // A page that reloads its document (a size change, the tajweed toggle) is
   // handed the current sound state again, exactly like the difference marks.
   useEffect(() => {
-    syncCardWordAudio();
+    syncCardWordAudio(true);
   }, [html, syncCardWordAudio]);
 
   const onNativeMessage = useCallback(
@@ -767,7 +787,11 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   }
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: isDark ? '#191309' : '#fffdf7' },
+      ]}>
       <WebView<unknown>
         ref={webViewRef}
         accessibilityLabel={`صفحة ${page.pageNumber} من المصحف`}
@@ -784,7 +808,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         javaScriptEnabled
         scrollEnabled={scrollPage}
         nestedScrollEnabled={scrollPage}
-        style={styles.webView}
+        style={[
+          styles.webView,
+          { backgroundColor: isDark ? '#191309' : '#fffdf7' },
+        ]}
       />
     </View>
   );
@@ -3140,6 +3167,5 @@ const styles = StyleSheet.create({
   },
   webView: {
     flex: 1,
-    backgroundColor: 'transparent',
   },
 });

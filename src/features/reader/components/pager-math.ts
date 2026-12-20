@@ -148,6 +148,7 @@ export function shouldMountPage(
   outerArmed: boolean,
   alreadyStarted: boolean,
   direction: TurnDirection = 0,
+  forwardArmed: boolean = true,
 ): boolean {
   const offset = pageNumber - restingPage;
   const distance = Math.abs(offset);
@@ -156,10 +157,13 @@ export function shouldMountPage(
   }
   const ahead = direction !== 0 && Math.sign(offset) === direction;
   if (ahead && distance <= FORWARD_MOUNT_RADIUS) {
-    // In the turn direction the outer pages mount at once, rest or not, so a
-    // run of quick turns always lands on a page that started building at
-    // least two turns earlier.
-    return true;
+    // In the turn direction the outer pages mount ahead of need, so a run of
+    // quick turns always lands on a page that started building at least two
+    // turns earlier — but a page that has not started yet only joins once
+    // `forwardArmed` says the landing frame has painted. Building a whole
+    // WebView document in the same commit that settles a turn stole that
+    // frame and read as a flash on the page just landed on.
+    return forwardArmed || alreadyStarted;
   }
   if (distance > MOUNT_RADIUS) {
     return false;
