@@ -92,12 +92,18 @@ test('only the resting page and direct neighbours mount during movement', () => 
   assert.equal(shouldMountPage(102, 100, false, true), true);
 });
 
-test('pages ahead in the turn direction mount at once, three deep', () => {
-  // Flipping forward: +2 and +3 build immediately, without waiting for rest,
-  // so the second and third quick turns land on painted pages.
-  assert.equal(shouldMountPage(102, 100, false, false, 1), true);
-  assert.equal(shouldMountPage(103, 100, false, false, 1), true);
-  assert.equal(shouldMountPage(104, 100, false, false, 1), false);
+test('pages ahead in the turn direction mount three deep once armed', () => {
+  // Flipping forward: +2 and +3 build ahead of need, so the second and
+  // third quick turns land on painted pages — but a not-yet-started page
+  // waits for the landing frame to paint (forwardArmed), because building a
+  // WebView in the settle commit flashed on the page just landed on.
+  assert.equal(shouldMountPage(102, 100, false, false, 1, true), true);
+  assert.equal(shouldMountPage(103, 100, false, false, 1, true), true);
+  assert.equal(shouldMountPage(102, 100, false, false, 1, false), false);
+  assert.equal(shouldMountPage(103, 100, false, false, 1, false), false);
+  // A page that already started is never torn down by the arming delay.
+  assert.equal(shouldMountPage(103, 100, false, true, 1, false), true);
+  assert.equal(shouldMountPage(104, 100, false, false, 1, true), false);
   // Behind the reader nothing extra mounts: the outer page still waits for
   // rest, and three behind never mounts.
   assert.equal(shouldMountPage(98, 100, false, false, 1), false);
