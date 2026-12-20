@@ -2665,8 +2665,14 @@ function relayoutNow(scrollMode) {
     return;
   }
   postPageMessage({ type: "refit-start", origin: "host" });
-  document.documentElement.classList.remove("page-ready");
-  if (pageElement) pageElement.classList.remove("is-ready");
+  // Only a mode change (the phone turned) may blank the page while it
+  // re-fits, and the host veil covers that. Blanking for a same-mode size
+  // wobble is the flash readers saw on every page turn: the page vanished
+  // for a few frames and came back identical.
+  if (modeChanged) {
+    document.documentElement.classList.remove("page-ready");
+    if (pageElement) pageElement.classList.remove("is-ready");
+  }
   layOutPage();
   finishRefit(function () {
     if (pageElement) pageElement.classList.add("is-ready");
@@ -2739,8 +2745,14 @@ function scheduleRefit() {
     // are ready, and it already waits for a real box.
     if (!pageReadySignalled) return;
     postPageMessage({ type: "refit-start", origin: "self" });
-    document.documentElement.classList.remove("page-ready");
-    if (pageElement) pageElement.classList.remove("is-ready");
+    // Same rule as the host refit: never blank an already-painted page for
+    // a same-mode resize. The pager resizes pages as they settle, and
+    // hiding here flashed a blank sheet on every turn. The refit below
+    // still runs; it just paints over the visible page in one frame.
+    if (modeChanged) {
+      document.documentElement.classList.remove("page-ready");
+      if (pageElement) pageElement.classList.remove("is-ready");
+    }
     layOutPage();
     finishRefit(function () {
       if (pageElement) pageElement.classList.add("is-ready");
