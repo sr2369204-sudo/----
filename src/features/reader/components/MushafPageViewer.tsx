@@ -26,7 +26,6 @@ import {
   MUSHAF_LINE_HEIGHT_RATIO,
   MUSHAF_MAX_FONT_ROW_RATIO,
   MUSHAF_MAX_FONT_WIDTH_RATIO,
-  MUSHAF_PAGE_CHROME_HEIGHT,
   MUSHAF_SAFE_ROW_FONT_RATIO,
   renderMushafLinesHtml,
   toArabicNumberString,
@@ -34,7 +33,15 @@ import {
 } from '@/features/reader/services/mushaf-page-markup';
 
 import { perfRecord } from '@/features/reader/services/reader-perf';
-import { onPageRelayoutRequest, type RefitOrigin } from '@/features/reader/components/rotationTurn';
+import {
+  canvasRectToSlot,
+  type CanvasFit,
+  type PageCanvas,
+} from '@/features/reader/components/page-canvas';
+import {
+  MUSHAF_FRAME_INSET_X,
+  MUSHAF_FRAME_INSET_Y,
+} from '@/features/reader/components/MushafFrame';
 import { onPageCommand } from '@/features/onboarding/tour-page-press';
 import { friendlyError } from '@/features/errors/friendly-error';
 export type PageTurnDirection = 'next' | 'previous';
@@ -81,6 +88,13 @@ type Props = {
    * and let the reader scroll down through the page instead of seeing it whole.
    */
   scrollPage?: boolean;
+  /**
+   * The fixed reference sheet this page is built on. The document is laid
+   * out once at exactly this size and never again; the phone only scales it.
+   */
+  canvas: PageCanvas;
+  /** How the sheet sits in its slot, for reporting tap rects in slot pixels. */
+  fit: CanvasFit;
   fontSize: number;
   markerScale?: number;
   showTajweed: boolean;
@@ -165,19 +179,6 @@ type Props = {
    * and the first paint committed. The parent must not reveal a page before this.
    */
   onReady?: () => void;
-  /**
-   * Fired when the page starts and finishes laying itself out again after its
-   * box changed size (a rotation, a split screen). The host covers that work
-   * with a veil instead of letting the reader watch the page rearrange. A
-   * report that really laid the page out arrives after the frame that drew it.
-   */
-  onRefitChange?: (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => void;
-  /**
-   * Whether this page should take the host's re-layout requests. It carries the
-   * mode the host wants, so the page never has to read an orientation from a
-   * viewport that may still be reporting the old size.
-   */
-  listenForRelayout?: boolean;
   onPanStart?: (x: number, y: number) => void;
   onPanUpdate?: (dx: number, dy: number) => void;
   onPanEnd?: (dx: number, vx: number) => void;
@@ -210,8 +211,6 @@ type PageMessage =
   | { type: 'card-word-audio-stop' }
   | { type: 'background' }
   | { type: 'ready' }
-  | { type: 'refit-start'; origin?: RefitOrigin }
-  | { type: 'refit-end'; origin?: RefitOrigin; laidOut?: boolean }
   | { type: 'font-failed' }
   | { type: 'pan-start'; x: number; y: number }
   | { type: 'pan-update'; dx: number; dy: number }
@@ -264,6 +263,8 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   fonts,
   fontSize,
   scrollPage = false,
+  canvas,
+  fit,
   markerScale = 1,
   showTajweed,
   showShubaDiff = false,
@@ -285,8 +286,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   onInteractionError,
   onBackgroundPress,
   onReady,
-  onRefitChange,
-  listenForRelayout,
   onPanStart,
   onPanUpdate,
   onPanEnd,
@@ -335,8 +334,10 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       isDark,
       tasmi3Active,
       shubaFontSrc,
+      canvas,
     );
   }, [
+    canvas,
     fonts,
     fontsFromFile,
     fontSize,
@@ -348,11 +349,22 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     tasmi3Active,
   ]);
   // A stable source object prevents react-native-webview from reloading the
-  // document on unrelated parent re-renders, which would flash and re-fit.
+  // document on unrelated parent re-renders, which would flash.
   const source = useMemo(
     () => (fontsFromFile ? { html, baseUrl: Paths.cache.uri } : { html }),
     [fontsFromFile, html],
   );
+
+  // The fit only converts tap rects; it is read through a ref so a re-scale
+  // (rotation, split screen) never re-creates the message handler or touches
+  // the document.
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+  // A rebuilt document (mode swap, tajweed toggle, tasmi3 start) must report
+  // ready again; the previous document's report says nothing about this one.
+  useEffect(() => {
+    readyRef.current = false;
+  }, [html]);
 
   const handleReady = useCallback((): void => {
     if (readyRef.current) {
@@ -366,18 +378,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     (message: PageMessage): void => {
       if (message.type === 'ready') {
         handleReady();
-        return;
-      }
-      if (message.type === 'refit-start') {
-        onRefitChange?.(true, message.origin === 'host' ? 'host' : 'self', false);
-        return;
-      }
-      if (message.type === 'refit-end') {
-        onRefitChange?.(
-          false,
-          message.origin === 'host' ? 'host' : 'self',
-          message.laidOut === true,
-        );
         return;
       }
       if (message.type === 'font-failed') {
@@ -454,13 +454,18 @@ export const MushafPageViewer = memo(function MushafPageViewer({
           message.surahNumber,
           message.ayahNumber,
           message.wordId,
-          message.rect,
+          canvasRectToSlot(message.rect, fitRef.current, MUSHAF_FRAME_INSET_X, MUSHAF_FRAME_INSET_Y),
           message.gesture,
         );
         return;
       }
 
-      onAyahPress(message.surahNumber, message.ayahNumber, message.rect, message.gesture);
+      onAyahPress(
+        message.surahNumber,
+        message.ayahNumber,
+        canvasRectToSlot(message.rect, fitRef.current, MUSHAF_FRAME_INSET_X, MUSHAF_FRAME_INSET_Y),
+        message.gesture,
+      );
     },
     [
       handleReady,
@@ -471,7 +476,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
       onPanEnd,
       onPanStart,
       onPanUpdate,
-      onRefitChange,
       onCardWordAudioPress,
       onCardWordAudioStop,
       onWordPress,
@@ -698,25 +702,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
 
   useEffect(syncSelectedElement, [syncSelectedElement]);
 
-  // The host asks for a re-layout when the phone is turned. Nothing here waits
-  // for a resize event the WebView may never deliver, and the ask is not state:
-  // it comes straight from the turn, which is what lets the veil go up before
-  // this screen has re-rendered for the new shape.
-  useEffect(() => {
-    if (!listenForRelayout) {
-      return;
-    }
-    return onPageRelayoutRequest((scrollMode) => {
-      if (Platform.OS === 'web') {
-        iframeRef.current?.contentWindow?.postMessage(
-          { source: 'mushaf-page-parent', relayout: true, scrollMode },
-          '*',
-        );
-      } else {
-        webViewRef.current?.injectJavaScript(`window.relayoutMushafPage?.(${scrollMode}); true;`);
-      }
-    });
-  }, [listenForRelayout]);
 
   // The tour cannot press a word: the page owns the hit testing, so it asks the
   // page to report the first word as if it had been held down, and the normal
@@ -769,15 +754,15 @@ export const MushafPageViewer = memo(function MushafPageViewer({
 
   if (Platform.OS === 'web') {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, { width: canvas.width, height: canvas.height }]}>
         {createElement('iframe', {
           ref: iframeRef,
           title: `صفحة ${page.pageNumber} من المصحف`,
           srcDoc: html,
           onLoad: syncOverlays,
           style: {
-            width: '100%',
-            height: '100%',
+            width: canvas.width,
+            height: canvas.height,
             border: 'none',
             backgroundColor: 'transparent',
           },
@@ -790,7 +775,11 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     <View
       style={[
         styles.container,
-        { backgroundColor: isDark ? '#191309' : '#fffdf7' },
+        {
+          width: canvas.width,
+          height: canvas.height,
+          backgroundColor: isDark ? '#191309' : '#fffdf7',
+        },
       ]}>
       <WebView<unknown>
         ref={webViewRef}
@@ -810,7 +799,11 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         nestedScrollEnabled={scrollPage}
         style={[
           styles.webView,
-          { backgroundColor: isDark ? '#191309' : '#fffdf7' },
+          {
+            width: canvas.width,
+            height: canvas.height,
+            backgroundColor: isDark ? '#191309' : '#fffdf7',
+          },
         ]}
       />
     </View>
@@ -828,6 +821,7 @@ function createMushafHtml(
   isDark: boolean,
   tasmi3Active: boolean,
   shubaFontSrc: string,
+  canvas: PageCanvas,
 ): string {
   const sourceLineCount = Math.max(...page.lines.map((line) => line.lineNumber), 15);
   const rowOffset =
@@ -875,10 +869,10 @@ function createMushafHtml(
   const pageNumberString = toArabicNumberString(page.pageNumber);
 
   return `<!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl"${canvas.scrollMode ? ' class="scroll-mode"' : ''}>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=${canvas.width}, initial-scale=1, maximum-scale=1, user-scalable=no">
 <style>
 @font-face {
   font-family: "QcfTajweedPage";
@@ -913,7 +907,7 @@ ${shubaSubsetFontFace(shubaFontSrc)}
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+html, body { width: ${canvas.width}px; height: ${canvas.height}px; margin: 0; overflow: hidden; }
 body {
   position: relative;
   touch-action: manipulation;
@@ -921,20 +915,21 @@ body {
 }
 /* The gold mushaf frame is drawn by the app around this page. The page itself
    only carries the text. */
+/* The fixed sheet: built once at the reference size and never re-laid-out.
+   No fluid width, no container queries, no resize handling — the phone
+   scales the whole sheet visually, so nothing here can re-flow or repaint
+   when the pager settles. */
 .page {
   --quran-font-size: ${baseFontSize}px;
   position: absolute;
-  left: 50%;
-  top: 50%;
+  left: 0;
+  top: 0;
   display: flex;
   flex-direction: column;
-  width: 100%;
-  height: 100%;
-  max-width: 640px;
+  width: ${canvas.width}px;
+  height: ${canvas.height}px;
   margin: 0;
   padding: 4px 6px;
-  transform: translate(-50%, -50%);
-  container-type: size;
   color: ${isDark ? '#f2ead8' : '#1e3026'};
   background: ${isDark ? '#191309' : '#fffdf7'};
   isolation: isolate;
@@ -971,21 +966,6 @@ html:not(.page-ready) body::after {
 .page.is-ready {
   opacity: 1;
 }
-@supports (width: 1cqi) {
-  .page {
-    /* The rows share what is left after the page chrome (padding, header,
-       footer). Subtracting less than the chrome overstates every row, and a
-       font capped by that row paints its vowels over the neighbouring lines
-       on a short screen. The fit script recomputes this from the measured
-       box; this is the size the page carries before it runs. */
-    --line-row-height: calc((100cqb - ${MUSHAF_PAGE_CHROME_HEIGHT}px) / ${sourceLineCount});
-    --quran-font-size: min(
-      ${baseFontSize}px,
-      calc(var(--line-row-height) / ${(MUSHAF_FALLBACK_INK_RATIO * MUSHAF_LINE_AIR_RATIO).toFixed(4)}),
-      ${MUSHAF_MAX_FONT_WIDTH_RATIO * 100}cqi
-    );
-  }
-}
 /* Sideways the page is wider than it is tall. It is laid out at the full
    width, which sets the text size, so it runs taller than the screen and the
    reader scrolls down through it instead of seeing the whole page at once.
@@ -1001,20 +981,14 @@ html.scroll-mode .page {
   position: relative;
   left: auto;
   top: auto;
-  transform: none;
+  width: ${canvas.width}px;
   height: auto;
-  max-width: none;
+  min-height: ${canvas.height}px;
   padding: 10px 12px 24px;
-  container-type: inline-size;
 }
 html.scroll-mode .page .lines {
   flex: 0 0 auto;
   grid-template-rows: repeat(${sourceLineCount}, var(--mushaf-row-height, calc(var(--quran-rendered-font-size, var(--quran-font-size)) * ${MUSHAF_FALLBACK_ROW_FONT_RATIO})));
-}
-@supports (width: 1cqi) {
-  html.scroll-mode .page {
-    --quran-font-size: min(${baseFontSize}px, ${MUSHAF_MAX_FONT_WIDTH_RATIO * 100}cqi);
-  }
 }
 .page-header {
   display: flex;
@@ -1608,6 +1582,10 @@ ${shubaDiffFontRules(isDark)}
 <script>
 const linesElement = document.getElementById("mushaf-lines");
 const pageElement = document.querySelector(".page");
+/* The mode is baked into the document at build time. It never changes for
+   the life of this document: turning the phone builds a new sheet behind
+   the rotation veil instead of re-laying this one out. */
+const SCROLL_MODE = ${canvas.scrollMode ? 'true' : 'false'};
 
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 document.addEventListener("selectstart", (event) => event.preventDefault());
@@ -1634,7 +1612,7 @@ function unionRect(elements) {
 
 /**
  * Ids of the elements currently selected, kept so the frames can be redrawn
- * whenever the page is re-fitted (font load, rotation, split screen).
+ * when the one initial fit settles the page metrics.
  */
 let selectedIds = [];
 
@@ -2235,7 +2213,7 @@ function showTasmi3WordPop(element) {
  * them into the HTML forced a WebView reload on every transition and on every
  * highlight change, which is what caused the visible flash.
  */
-/** Last entries applied, so a re-fit can redraw the boxes at the new metrics. */
+/** Last entries applied, so the initial fit can redraw the boxes at the final metrics. */
 let lastHighlightEntries = null;
 
 function applyMushafHighlights(entries) {
@@ -2530,25 +2508,16 @@ function boxIsMeasured() {
   return !!pageElement && pageElement.clientWidth > 0 && pageElement.clientHeight > 0;
 }
 
-/** The box size the page was last fitted to, so an unchanged box costs nothing. */
-let fittedWidth = 0;
-let fittedHeight = 0;
-
 /**
- * Measures and lays the page out, and refuses to do it against a box that has no
- * size. Returns whether the page is laid out.
+ * Measures and lays the page out — once, before its first paint, against the
+ * fixed sheet. Nothing calls this again: there is no resize observer, no
+ * refit, and no path that hides or re-lays-out a painted page. Returns
+ * whether the page is laid out.
  */
 function layOutPage() {
   if (!boxIsMeasured()) return false;
   fitMushafText();
   fitRowHeight();
-  // Recorded after the fit, not before: sideways the page is as tall as its
-  // rows make it, so the fit itself changes the height. A size recorded
-  // before it never matches the box afterwards, and the resize observer then
-  // re-fits a page that was already laid out for this shape — each pass
-  // feeding the next pass's row height back into the font size.
-  fittedWidth = pageElement.clientWidth;
-  fittedHeight = pageElement.clientHeight;
   // The frames are measured against the final metrics of the page, so they are
   // redrawn once the fit has settled instead of tracking the intermediate ones.
   selectMushafElements(selectedIds);
@@ -2590,98 +2559,6 @@ function preparePage() {
   waitForBoxAndLayOut();
 }
 
-let SCROLL_MODE = false;
-
-/**
- * Sideways the page runs taller than the screen and the reader scrolls through
- * it; upright the whole page is fitted to the screen. The mode follows the
- * document's own box, so turning the phone re-lays this page out instead of
- * rebuilding it: a rebuild is what left the reader watching a blank page that
- * kept re-drawing itself.
- */
-function setScrollMode(wanted) {
-  if (wanted === SCROLL_MODE) return false;
-  SCROLL_MODE = wanted;
-  document.documentElement.classList.toggle("scroll-mode", wanted);
-  // A page that was scrolled down would otherwise open halfway in the fitted
-  // view, with the top of the page above the screen.
-  if (!wanted) window.scrollTo(0, 0);
-  return true;
-}
-
-/** The mode the host last named, or null while the page decides for itself. */
-let hostScrollMode = null;
-
-/**
- * The orientation to lay out for. Once the host has named it, that answer is
- * the one used: a WebView can go on reporting the size it had before the turn,
- * and a page that re-decides from that viewport would undo the host's re-layout
- * and come back fitted to the wrong shape.
- */
-function viewportScrollMode() {
-  if (hostScrollMode !== null) return hostScrollMode;
-  return window.innerWidth > window.innerHeight;
-}
-
-setScrollMode(viewportScrollMode());
-
-/**
- * Reveals the re-laid-out page and reports the refit over on the first frame
- * the browser has actually painted. A frame callback runs before its frame is
- * painted, so the task queued from inside it is the first moment the new
- * metrics are on screen. The host lifts its veil on this report: anything later
- * than this frame is the reader waiting at a page that is already drawn.
- */
-function finishRefit(reveal, origin) {
-  requestAnimationFrame(function () {
-    reveal();
-    setTimeout(function () {
-      postPageMessage({ type: "refit-end", origin: origin, laidOut: true });
-    }, 0);
-  });
-}
-
-/**
- * Lays the page out again, on the host's word. The host knows the phone was
- * turned; a WebView does not always report that as a resize, and a page that is
- * never told keeps the size it was fitted to on the other side of the turn: the
- * text stays huge, overflows the column and the rest of the page is left empty.
- * The host names the mode too, so the page never guesses it from a viewport
- * that may still be reporting the old size.
- */
-function relayoutNow(scrollMode) {
-  if (typeof scrollMode === "boolean") hostScrollMode = scrollMode;
-  const modeChanged = setScrollMode(viewportScrollMode());
-  if (!boxIsMeasured() || !pageReadySignalled) {
-    postPageMessage({ type: "refit-end", origin: "host", laidOut: false });
-    return;
-  }
-  if (
-    !modeChanged &&
-    pageElement.clientWidth === fittedWidth &&
-    pageElement.clientHeight === fittedHeight
-  ) {
-    postPageMessage({ type: "refit-end", origin: "host", laidOut: false });
-    return;
-  }
-  postPageMessage({ type: "refit-start", origin: "host" });
-  // Only a mode change (the phone turned) may blank the page while it
-  // re-fits, and the host veil covers that. Blanking for a same-mode size
-  // wobble is the flash readers saw on every page turn: the page vanished
-  // for a few frames and came back identical.
-  if (modeChanged) {
-    document.documentElement.classList.remove("page-ready");
-    if (pageElement) pageElement.classList.remove("is-ready");
-  }
-  layOutPage();
-  finishRefit(function () {
-    if (pageElement) pageElement.classList.add("is-ready");
-    document.documentElement.classList.add("page-ready");
-  }, "host");
-}
-
-window.relayoutMushafPage = relayoutNow;
-
 const FONTS_FROM_FILE = ${fontsFromFile ? 'true' : 'false'};
 
 /** True when a font face of this page could not be loaded. */
@@ -2719,56 +2596,6 @@ if (document.fonts && document.fonts.ready) {
   preparePage();
 }
 
-// A viewport change (rotation, split screen) invalidates the fit. The page is
-// hidden for the recalculation so the new metrics are never painted as a jump.
-let refitScheduled = false;
-function scheduleRefit() {
-  if (refitScheduled) return;
-  refitScheduled = true;
-  requestAnimationFrame(() => {
-    refitScheduled = false;
-    // The box also decides the mode, so a rotation flips it here, on the
-    // document already on screen.
-    const modeChanged = setScrollMode(viewportScrollMode());
-    // A box with no size is a layout in progress, not a new layout: the page is
-    // left exactly as it is and the next real size brings the refit.
-    if (!boxIsMeasured()) return;
-    if (
-      !modeChanged &&
-      pageReadySignalled &&
-      pageElement.clientWidth === fittedWidth &&
-      pageElement.clientHeight === fittedHeight
-    ) {
-      return;
-    }
-    // Before the first fit, preparePage owns the layout: it runs once the fonts
-    // are ready, and it already waits for a real box.
-    if (!pageReadySignalled) return;
-    postPageMessage({ type: "refit-start", origin: "self" });
-    // Same rule as the host refit: never blank an already-painted page for
-    // a same-mode resize. The pager resizes pages as they settle, and
-    // hiding here flashed a blank sheet on every turn. The refit below
-    // still runs; it just paints over the visible page in one frame.
-    if (modeChanged) {
-      document.documentElement.classList.remove("page-ready");
-      if (pageElement) pageElement.classList.remove("is-ready");
-    }
-    layOutPage();
-    finishRefit(function () {
-      if (pageElement) pageElement.classList.add("is-ready");
-      document.documentElement.classList.add("page-ready");
-    }, "self");
-  });
-}
-window.addEventListener("resize", scheduleRefit);
-
-// The box can also change size without the viewport changing: a panel opening,
-// the keyboard, or a native call that makes the system re-lay the view out. The
-// observer is the reason a page that was fitted against a wrong size recovers
-// instead of staying broken until the document reloads.
-if (typeof ResizeObserver === "function" && pageElement) {
-  new ResizeObserver(() => scheduleRefit()).observe(pageElement);
-}
 
 let pointerStart = null;
 let isPanning = false;
@@ -3057,9 +2884,6 @@ window.addEventListener("message", (event) => {
     if (event.data.topicBands !== undefined) {
       applyTopicBands(event.data.topicBands);
     }
-    if (event.data.relayout) {
-      window.relayoutMushafPage?.(event.data.scrollMode);
-    }
     if (event.data.tourCommand === "word-press") {
       window.tourPressWord?.();
     }
@@ -3104,9 +2928,7 @@ function isPageMessage(value: unknown): value is PageMessage {
   }
   if (
     value.type === 'ready' ||
-    value.type === 'font-failed' ||
-    value.type === 'refit-start' ||
-    value.type === 'refit-end'
+    value.type === 'font-failed'
   ) {
     return true;
   }
@@ -3171,13 +2993,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const NO_TOPIC_BANDS: TopicBand[] = [];
 
 const styles = StyleSheet.create({
+  // Fixed reference size (set inline from the canvas): the WebView never
+  // resizes, so its surface and document are never re-laid-out or re-painted
+  // by the pager. The slot scales this whole box visually instead.
   container: {
-    flex: 1,
-    width: '100%',
-    minHeight: 0,
-    alignSelf: 'center',
+    overflow: 'hidden',
   },
-  webView: {
-    flex: 1,
-  },
+  webView: {},
 });

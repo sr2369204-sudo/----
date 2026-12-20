@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -24,6 +25,13 @@ import type { Highlight } from '@/features/annotations/types';
 import { useTourAnchor } from '@/features/onboarding';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import type { RefitOrigin } from '@/features/reader/components/rotationTurn';
+import {
+  fitPageCanvas,
+  isSlotSizeWobble,
+  pageCanvasForMode,
+  type CanvasFit,
+  type PageCanvas,
+} from './page-canvas';
 import { perfEnd, perfStart } from '@/features/reader/services/reader-perf';
 import {
   MUSHAF_FRAME_INSET_X,
@@ -121,12 +129,10 @@ export type SwipePageViewerProps = {
   /** Tint of the indicator shown until the centred page has finished painting. */
   loadingColor?: string;
   /**
-   * Fired by the centred page when it starts and finishes laying itself out
-   * again after its box changed size, so the host can cover the work.
+   * Fired when the centred page has finished building its new sheet after
+   * the phone turned, so the host can lift the rotation veil.
    */
   onCurrentPageRefit?: (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => void;
-  /** A host request to lay the centred page out again after the phone turned. */
-  listenForRelayout?: boolean;
 };
 
 /**
@@ -158,28 +164,6 @@ const PENDING_INDICATOR_DELAY_MS = 600;
  * or third quick turn can reach it.
  */
 const FORWARD_MOUNT_DELAY_MS = 350;
-
-/**
- * Width of a printed mushaf page relative to its height. Upright the page
- * fills the whole slot; held sideways the slot is far wider than it is tall,
- * and a page stretched to that shape would be a wide empty frame around a
- * column of text. So the frame keeps the page's own shape instead.
- */
-const PAGE_ASPECT = 0.63;
-
-/** The gold frame around one page, centred in a slot of this size. */
-function pageFrameSize(slotWidth: number, slotHeight: number, scrollPage: boolean) {
-  if (scrollPage) {
-    return { width: Math.max(0, slotWidth), height: Math.max(0, slotHeight) };
-  }
-  const innerHeight = Math.max(0, slotHeight - MUSHAF_FRAME_INSET_Y * 2);
-  const innerWidth = Math.max(0, slotWidth - MUSHAF_FRAME_INSET_X * 2);
-  const pageWidth = Math.min(innerWidth, Math.round(innerHeight * PAGE_ASPECT));
-  return {
-    width: pageWidth + MUSHAF_FRAME_INSET_X * 2,
-    height: innerHeight + MUSHAF_FRAME_INSET_Y * 2,
-  };
-}
 
 /**
  * The mushaf pager: a native paged view (Jetpack Compose `HorizontalPager`
@@ -231,9 +215,31 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   onInteractionError,
   loadingColor,
   onCurrentPageRefit,
-  listenForRelayout = true,
 }: SwipePageViewerProps) {
   const currentPageNumber = currentPage.page.pageNumber;
+
+  // The slot size, measured on the container alone. A wobble of a pixel or
+  // two (the pager settling, a panel breathing) is ignored outright, so it
+  // cannot re-render a single page; a real change only re-scales the fixed
+  // sheets visually. Pages themselves are never measured or re-laid-out.
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
+  const handleContainerLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    const next = { width: Math.round(width), height: Math.round(height) };
+    setContainerSize((previous) => (isSlotSizeWobble(previous, next) ? previous : next));
+  }, []);
+  const canvas = pageCanvasForMode(scrollPage);
+  const fit = useMemo(
+    () =>
+      fitPageCanvas(
+        canvas,
+        containerSize.width,
+        containerSize.height,
+        MUSHAF_FRAME_INSET_X,
+        MUSHAF_FRAME_INSET_Y,
+      ),
+    [canvas, containerSize.height, containerSize.width],
+  );
 
   // The page the pager rests on. It moves only when a turn settles (or the
   // host jumps), so the centred page's highlights, selection, and touch
@@ -373,12 +379,34 @@ export const SwipePageViewer = memo(function SwipePageViewer({
     }
   }, [currentPageNumber, isIdle, pagerWindow, selectedPage]);
 
+  // Turning the phone swaps every sheet for the other mode's canvas (the
+  // slot keys carry the mode, so pages rebuild behind the veil). Readiness
+  // from the old sheet says nothing about the new one, and the host veil
+  // lifts when the centred page reports its new sheet painted.
+  const veilPendingRef = useRef(false);
+  const previousScrollPageRef = useRef(scrollPage);
+  useEffect(() => {
+    if (previousScrollPageRef.current === scrollPage) {
+      return;
+    }
+    previousScrollPageRef.current = scrollPage;
+    veilPendingRef.current = true;
+    setReadyPages(new Set<number>());
+    setOuterArmedFor(null);
+  }, [scrollPage]);
+
   const hostPageRef = useRef(currentPageNumber);
   hostPageRef.current = currentPageNumber;
+  const onCurrentPageRefitRef = useRef(onCurrentPageRefit);
+  onCurrentPageRefitRef.current = onCurrentPageRefit;
   const markPageReady = useCallback((pageNumber: number) => {
     perfEnd(`page-${pageNumber}`, 'page ready (mount to painted)', `page ${pageNumber}`);
     if (pageNumber === hostPageRef.current) {
       perfEnd('reader-open', 'reader open to first page painted', `page ${pageNumber}`);
+      if (veilPendingRef.current) {
+        veilPendingRef.current = false;
+        onCurrentPageRefitRef.current?.(false, 'host', true);
+      }
     }
     setReadyPages((previous) => {
       if (previous.has(pageNumber)) {
@@ -444,8 +472,10 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   const isCurrent = pageNumber === selectedPage;
   return (
     <PageSlot
-      key={pageNumber}
+      key={`${pageNumber}:${scrollPage ? 'scroll' : 'fit'}`}
       data={entry}
+      canvas={canvas}
+      fit={fit}
       fontSize={fontSize}
       scrollPage={scrollPage}
       markerScale={markerScale}
@@ -455,7 +485,10 @@ export const SwipePageViewer = memo(function SwipePageViewer({
       onCardWordAudioPress={onCardWordAudioPress}
       onCardWordAudioStop={onCardWordAudioStop}
       isDark={isDark}
-      highlights={isCurrent ? highlights : NO_HIGHLIGHTS}
+      // Highlights are painted on neighbours too, before they are reached:
+      // injecting them at the moment a page becomes current repainted its
+      // overlay in the settle frame.
+      highlights={highlights}
       selectedElementIds={isCurrent ? selectedElementIds : null}
       topicBands={isCurrent ? topicBands : NO_TOPIC_BANDS}
       // Keep the memorisation mask on preloaded neighbours too,
@@ -472,8 +505,6 @@ export const SwipePageViewer = memo(function SwipePageViewer({
       onBackgroundPress={isCurrent ? onBackgroundPress : undefined}
       onInteractionError={onInteractionError}
       onReady={markPageReady}
-      onRefitChange={isCurrent ? onCurrentPageRefit : undefined}
-      listenForRelayout={isCurrent && listenForRelayout}
     />
   );
   };
@@ -505,7 +536,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
       } else {
         slots.push(
           <View
-            key={pageNumber}
+            key={`${pageNumber}:${scrollPage ? 'scroll' : 'fit'}`}
             style={[styles.placeholder, isDark ? styles.placeholderDark : styles.placeholderLight]}
           />,
         );
@@ -518,7 +549,11 @@ export const SwipePageViewer = memo(function SwipePageViewer({
     // The native pager has no web implementation; the web reader shows the
     // current page alone (its own in-page scrolling still applies sideways).
     return (
-      <View ref={pageAnchor} collapsable={false} style={styles.container}>
+      <View
+        ref={pageAnchor}
+        collapsable={false}
+        style={styles.container}
+        onLayout={handleContainerLayout}>
         <View
           ref={shubaWordAnchor}
           collapsable={false}
@@ -536,7 +571,11 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   }
 
   return (
-    <View ref={pageAnchor} collapsable={false} style={styles.container}>
+    <View
+      ref={pageAnchor}
+      collapsable={false}
+      style={styles.container}
+      onLayout={handleContainerLayout}>
       <View
         ref={shubaWordAnchor}
         collapsable={false}
@@ -571,6 +610,10 @@ export const SwipePageViewer = memo(function SwipePageViewer({
 
 type PageSlotProps = {
   data: CachedMushafPage;
+  /** The fixed sheet this page is built on. */
+  canvas: PageCanvas;
+  /** How the sheet sits in the slot: a visual scale and offset, nothing more. */
+  fit: CanvasFit;
   /** Style injected by the pager so the slot fills its page. */
   style?: ViewStyle;
   scrollPage: boolean;
@@ -616,16 +659,18 @@ type PageSlotProps = {
   onBackgroundPress?: () => void;
   onInteractionError: (message: string) => void;
   onReady: (pageNumber: number) => void;
-  onRefitChange?: (refitting: boolean, origin: RefitOrigin, didLayout: boolean) => void;
-  listenForRelayout?: boolean;
 };
 
 /**
- * A single pre-rendered mushaf page. The component is keyed by page number
- * for its whole lifetime, so turning the pager never reloads a WebView.
+ * A single pre-rendered mushaf page on its fixed sheet. The component is
+ * keyed by page number and mode for its whole lifetime, so turning the
+ * pager never reloads a WebView, and the sheet is only ever scaled
+ * visually to the slot — never measured, re-laid-out, or re-painted.
  */
 const PageSlot = memo(function PageSlot({
   data,
+  canvas,
+  fit,
   style,
   fontSize,
   scrollPage,
@@ -651,8 +696,6 @@ const PageSlot = memo(function PageSlot({
   onBackgroundPress,
   onInteractionError,
   onReady,
-  onRefitChange,
-  listenForRelayout,
 }: PageSlotProps) {
   const pageNumber = data.page.pageNumber;
   const handleReady = useCallback(() => {
@@ -661,31 +704,34 @@ const PageSlot = memo(function PageSlot({
   useEffect(() => {
     perfStart(`page-${pageNumber}`);
   }, [pageNumber]);
-  const [slotSize, setSlotSize] = useState({ width: 0, height: 0 });
-  const onSlotLayout = useCallback((event: LayoutChangeEvent) => {
-    const { width: layoutWidth, height: layoutHeight } = event.nativeEvent.layout;
-    const next = { width: Math.round(layoutWidth), height: Math.round(layoutHeight) };
-    setSlotSize((previous) =>
-      previous.width === next.width && previous.height === next.height ? previous : next,
-    );
-  }, []);
-  const frame = pageFrameSize(slotSize.width, slotSize.height, scrollPage);
 
   return (
     <View
       style={[styles.slot, style]}
-      onLayout={onSlotLayout}
       pointerEvents={isInteractive ? 'auto' : 'none'}>
       <View
         style={[
           styles.frame,
-          frame,
+          {
+            left: fit.offsetX,
+            top: fit.offsetY,
+            width: fit.frameWidth,
+            height: fit.frameHeight,
+            transform: [{ scale: fit.scale }],
+            transformOrigin: 'top left',
+          },
           isDark ? styles.placeholderDark : styles.placeholderLight,
         ]}>
-        <MushafFrame width={frame.width} height={frame.height} isDark={isDark} />
+        <MushafFrame width={fit.frameWidth} height={fit.frameHeight} isDark={isDark} />
         <View
           style={[
             styles.pageArea,
+            {
+              left: MUSHAF_FRAME_INSET_X,
+              top: MUSHAF_FRAME_INSET_Y,
+              width: canvas.width,
+              height: canvas.height,
+            },
             isDark ? styles.placeholderDark : styles.placeholderLight,
           ]}>
           <MushafPageViewer
@@ -693,6 +739,8 @@ const PageSlot = memo(function PageSlot({
             fonts={data}
             fontSize={fontSize}
             scrollPage={scrollPage}
+            canvas={canvas}
+            fit={fit}
             markerScale={markerScale}
             showTajweed={showTajweed}
             showShubaDiff={showShubaDiff}
@@ -714,8 +762,6 @@ const PageSlot = memo(function PageSlot({
             onBackgroundPress={onBackgroundPress}
             onInteractionError={onInteractionError}
             onReady={handleReady}
-            onRefitChange={onRefitChange}
-            listenForRelayout={listenForRelayout}
           />
         </View>
       </View>
@@ -723,7 +769,6 @@ const PageSlot = memo(function PageSlot({
   );
 });
 
-const NO_HIGHLIGHTS: Highlight[] = [];
 const NO_HIDDEN_AYAHS: string[] = [];
 const NO_TOPIC_BANDS: TopicBand[] = [];
 
@@ -740,8 +785,8 @@ const styles = StyleSheet.create({
   },
   slot: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    position: 'relative',
+    overflow: 'hidden',
   },
   placeholder: {
     flex: 1,
@@ -752,13 +797,13 @@ const styles = StyleSheet.create({
   placeholderDark: {
     backgroundColor: '#191309',
   },
+  // Fixed reference size, placed and scaled by transform only. Nothing in
+  // this box ever changes size, so the pager cannot make it repaint.
   frame: {
-    position: 'relative',
+    position: 'absolute',
   },
   pageArea: {
-    flex: 1,
-    marginHorizontal: MUSHAF_FRAME_INSET_X,
-    marginVertical: MUSHAF_FRAME_INSET_Y,
+    position: 'absolute',
     overflow: 'hidden',
   },
   pending: {
