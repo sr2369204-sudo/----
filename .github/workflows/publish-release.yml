@@ -1,0 +1,39 @@
+name: Publish APK Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Workflow run id holding the Mushaf-APK artifact
+        required: true
+      tag:
+        description: Release tag
+        required: true
+        default: v1.4.0
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    name: Publish APK as GitHub Release asset
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download APK artifact from build run
+        uses: actions/download-artifact@v4
+        with:
+          name: Mushaf-APK
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create release with APK asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -la
+          sha256sum mushaf.apk
+          gh release create "${{ inputs.tag }}" mushaf.apk \
+            --repo "${{ github.repository }}" \
+            --title "المصحف الشريف ${{ inputs.tag }}" \
+            --notes "APK ${{ inputs.tag }} — native pager, rotation layout fix."
