@@ -750,6 +750,31 @@ export default function ReaderScreen() {
     queryFn: () => new MushafPageCache(database).getPage(next2PageNumber!),
   });
 
+  // Three pages each way feed the pager's directional mount: while the
+  // reader flips quickly, the page three ahead in the turn direction is
+  // already building, so consecutive turns land on painted pages instead of
+  // a loading spinner. Data only here; the pager decides what mounts.
+  const prev3PageNumber =
+    neighbourBaseNumber && neighbourBaseNumber > 3 ? neighbourBaseNumber - 3 : null;
+  const prev3PageQuery = useQuery({
+    queryKey: ['quran', 'mushaf-page', 19, prev3PageNumber],
+    enabled: prev3PageNumber !== null,
+    staleTime: 24 * 60 * 60 * 1000,
+    retry: retryPageQuery,
+    retryDelay: pageQueryRetryDelay,
+    queryFn: () => new MushafPageCache(database).getPage(prev3PageNumber!),
+  });
+  const next3PageNumber =
+    neighbourBaseNumber && neighbourBaseNumber <= 601 ? neighbourBaseNumber + 3 : null;
+  const next3PageQuery = useQuery({
+    queryKey: ['quran', 'mushaf-page', 19, next3PageNumber],
+    enabled: next3PageNumber !== null,
+    staleTime: 24 * 60 * 60 * 1000,
+    retry: retryPageQuery,
+    retryDelay: pageQueryRetryDelay,
+    queryFn: () => new MushafPageCache(database).getPage(next3PageNumber!),
+  });
+
   // Further pages are only read into memory (data and font, no view), so they
   // are ready the moment the window reaches them. The wait is long enough
   // that the reads (database row, hash checks, font file) land after the turn
@@ -759,7 +784,7 @@ export default function ReaderScreen() {
       return undefined;
     }
     const handle = setTimeout(() => {
-      for (const offset of [3, -3, 4]) {
+      for (const offset of [4, -4, 5, -5]) {
         const target = neighbourBaseNumber + offset;
         if (target < 1 || target > 604) {
           continue;
@@ -770,7 +795,7 @@ export default function ReaderScreen() {
           queryFn: () => new MushafPageCache(database).getPage(target),
         });
       }
-    }, 1_500);
+    }, 600);
     return () => clearTimeout(handle);
   }, [database, neighbourBaseNumber, queryClient]);
 
@@ -2862,6 +2887,8 @@ export default function ReaderScreen() {
           nextPage={nextPageQuery.data ?? null}
           prev2Page={prev2PageQuery.data ?? null}
           next2Page={next2PageQuery.data ?? null}
+          prev3Page={prev3PageQuery.data ?? null}
+          next3Page={next3PageQuery.data ?? null}
           fontSize={MUSHAF_FONT_SIZE}
           scrollPage={isLandscape}
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
