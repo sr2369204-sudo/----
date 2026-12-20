@@ -54,3 +54,17 @@ test('recitation auto-scroll reads rect.top, the field unionRect returns', () =>
   assert.equal(source.includes('rect.y'), false);
   assert.match(source, /rects\.map\(\(rect\) => rect\.top\)/);
 });
+
+test('a same-mode refit never blanks an already-painted page', () => {
+  const source = readFileSync(
+    new URL('../src/features/reader/components/MushafPageViewer.tsx', import.meta.url),
+    'utf8',
+  );
+  // The flash on every turn was the refit hiding the page (opacity 0) for a
+  // few frames when the pager resized it on settle. Hiding is now gated on
+  // an actual mode change (rotation) in both refit paths.
+  const hides = source.match(/classList\.remove\("is-ready"\)/g) ?? [];
+  const gated = source.match(/if \(modeChanged\) \{\s*\n\s*document\.documentElement\.classList\.remove\("page-ready"\);/g) ?? [];
+  assert.equal(hides.length, 2);
+  assert.equal(gated.length, 2);
+});
