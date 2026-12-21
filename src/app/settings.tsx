@@ -67,7 +67,6 @@ import { useTheme } from '@/hooks/use-theme';
 import { BackupCard } from '@/features/settings/components/backup-card';
 import { OfflineMushafCard } from '@/features/settings/components/offline-mushaf-card';
 import { WordAudioCard } from '@/features/settings/components/word-audio-card';
-import { DeveloperCard } from '@/features/settings/components/developer-card';
 import { openChapter, useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
 
@@ -495,7 +494,6 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
-        <DeveloperCard />
         <View ref={backupAnchor}>
           <BackupCard />
         </View>
