@@ -169,22 +169,55 @@ export function canvasRectToSlot(
   };
 }
 
+export type SlotSize = { width: number; height: number };
+
 /**
- * Whether a new slot size is only a wobble of the old one. A wobble is
- * ignored entirely — no state change, no re-render, no new transform — so
- * the pager's settle can never reach the page. A real change (rotation,
- * split screen) is larger than this and only ever re-scales the transform.
+ * The slot size the reader is locked to, given a newly measured one.
+ *
+ * The container's measured size is not stable on a real phone: swiping
+ * summons and dismisses the system bars, and each appearance or
+ * disappearance re-measures the container a few dozen pixels taller or
+ * shorter. Re-fitting the sheet to every such measurement made the page
+ * visibly grow, shrink, and shift its margins back and forth while
+ * reading and turning — the sheet was fixed, but its scale was not.
+ *
+ * So the first real measurement locks the slot for the whole reading
+ * session in that orientation. Later measurements are ignored entirely
+ * (the locked object itself is returned, so no state changes and nothing
+ * re-renders) unless the device truly turns, the shape class changes
+ * (split screen, folding — the same 30% aspect rule that re-picks the
+ * sheet), or the whole slot scales by more than 30% (unfolding). During
+ * the brief settle after such a change the caller passes `refining`, so
+ * transient mid-rotation measurements can still converge on the final
+ * size before the lock closes again behind the veil.
  */
-export function isSlotSizeWobble(
-  previous: { width: number; height: number },
-  next: { width: number; height: number },
-  threshold = 2,
-): boolean {
-  if (previous.width <= 0 || previous.height <= 0) {
-    return false;
+export function resolveStableSlotSize(
+  locked: SlotSize,
+  next: SlotSize,
+  refining = false,
+): SlotSize {
+  if (next.width <= 0 || next.height <= 0) {
+    return locked;
   }
-  return (
-    Math.abs(next.width - previous.width) <= threshold &&
-    Math.abs(next.height - previous.height) <= threshold
-  );
+  if (locked.width <= 0 || locked.height <= 0 || refining) {
+    return next;
+  }
+  const turned = locked.width > locked.height !== next.width > next.height;
+  if (turned) {
+    return next;
+  }
+  const lockedAspect = locked.width / locked.height;
+  const nextAspect = next.width / next.height;
+  if (Math.abs(nextAspect / lockedAspect - 1) > 0.3) {
+    return next;
+  }
+  const widthRatio = next.width / locked.width;
+  const heightRatio = next.height / locked.height;
+  if (
+    (widthRatio > 1.3 && heightRatio > 1.3) ||
+    (widthRatio < 0.77 && heightRatio < 0.77)
+  ) {
+    return next;
+  }
+  return locked;
 }

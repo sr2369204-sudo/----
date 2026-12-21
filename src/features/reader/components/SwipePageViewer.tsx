@@ -28,8 +28,8 @@ import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-ca
 import type { RefitOrigin } from '@/features/reader/components/rotationTurn';
 import {
   fitPageCanvas,
-  isSlotSizeWobble,
   pageCanvasForSlot,
+  resolveStableSlotSize,
   shouldRepickCanvas,
   type CanvasFit,
   type PageCanvas,
@@ -166,6 +166,14 @@ const PENDING_INDICATOR_DELAY_MS = 600;
 const FORWARD_MOUNT_DELAY_MS = 350;
 
 /**
+ * How long after a real turn or shape-class change container measurements
+ * may still refine the locked slot size before it locks again. Rotation
+ * produces transient sizes on its way to the final one; this window lets
+ * them converge behind the veil instead of locking a mid-turn shape.
+ */
+const SLOT_REFINE_MS = 800;
+
+/**
  * The mushaf pager: a native paged view (Jetpack Compose `HorizontalPager`
  * on Android, a paged SwiftUI view on iOS) instead of a hand-rolled gesture
  * and animation, so the turn has the operating system's own paging physics,
@@ -217,15 +225,29 @@ export const SwipePageViewer = memo(function SwipePageViewer({
 }: SwipePageViewerProps) {
   const currentPageNumber = currentPage.page.pageNumber;
 
-  // The slot size, measured on the container alone. A wobble of a pixel or
-  // two (the pager settling, a panel breathing) is ignored outright, so it
-  // cannot re-render a single page; a real change only re-scales the fixed
-  // sheets visually. Pages themselves are never measured or re-laid-out.
+  // The slot size, measured on the container alone and then locked (see
+  // resolveStableSlotSize): the system bars coming and going as the reader
+  // swipes re-measure the container taller and shorter, and re-fitting to
+  // each measurement made the page grow, shrink, and shift while reading.
+  // Only a real turn or shape-class change adopts a new size, and for a
+  // short settle after such a change measurements may still refine it —
+  // behind the rotation veil, never mid-read. Pages themselves are never
+  // measured or re-laid-out.
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
+  const slotRefineUntilRef = useRef(0);
   const handleContainerLayout = useCallback((event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
     const next = { width: Math.round(width), height: Math.round(height) };
-    setContainerSize((previous) => (isSlotSizeWobble(previous, next) ? previous : next));
+    setContainerSize((previous) => {
+      const refining = Date.now() < slotRefineUntilRef.current;
+      const resolved = resolveStableSlotSize(previous, next, refining);
+      if (resolved !== previous && !refining && previous.width > 0) {
+        // A turn or shape-class change: let the measurements that follow
+        // converge on the final size, then the lock closes again.
+        slotRefineUntilRef.current = Date.now() + SLOT_REFINE_MS;
+      }
+      return resolved;
+    });
   }, []);
   // The sheet is shaped like this device (see pageCanvasForSlot), picked
   // from the window before first paint so pages are built on it directly,
