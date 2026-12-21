@@ -9,6 +9,8 @@ import {
   fitPageCanvas,
   isSlotSizeWobble,
   pageCanvasForMode,
+  pageCanvasForSlot,
+  shouldRepickCanvas,
 } from '../src/features/reader/components/page-canvas.ts';
 
 const INSET_X = 11;
@@ -108,4 +110,38 @@ test('the pager scales sheets visually and never measures a page', () => {
   assert.equal(swipe.includes('setSlotSize'), false);
   // Highlights are painted on neighbours before they are reached.
   assert.match(swipe, /highlights=\{highlights\}/);
+});
+
+test('the sheet is shaped like the device, so it fills phone and tablet', () => {
+  const slots = [
+    ['tall phone', 360, 800],
+    ['short phone', 360, 640],
+    ['tablet portrait', 800, 1100],
+    ['tablet landscape-ish portrait', 768, 1024],
+  ];
+  for (const [name, w, h] of slots) {
+    const canvas = pageCanvasForSlot(false, w, h, INSET_X, INSET_Y);
+    const fit = fitPageCanvas(canvas, w, h, INSET_X, INSET_Y);
+    const emptyX = w - fit.frameWidth * fit.scale;
+    const emptyY = h - fit.frameHeight * fit.scale;
+    assert.ok(emptyX < w * 0.03, `${name}: side margins ${emptyX}`);
+    assert.ok(emptyY < h * 0.03, `${name}: top/bottom bands ${emptyY}`);
+    assert.equal(canvas.width, 380, `${name}: portrait width stays the tuned 380`);
+  }
+  // Sideways: height stays tuned, width follows the slot shape.
+  const land = pageCanvasForSlot(true, 1100, 800, INSET_X, INSET_Y);
+  const landFit = fitPageCanvas(land, 1100, 800, INSET_X, INSET_Y);
+  assert.equal(land.height, 380);
+  assert.ok(1100 - landFit.frameWidth * landFit.scale < 33);
+  assert.ok(800 - landFit.frameHeight * landFit.scale < 24);
+});
+
+test('the sheet is re-picked only on a turn or shape-class change', () => {
+  const phone = pageCanvasForSlot(false, 360, 800, INSET_X, INSET_Y);
+  // Panel opening / wobble: same class, keep the built sheet.
+  assert.equal(shouldRepickCanvas(phone, pageCanvasForSlot(false, 360, 760, INSET_X, INSET_Y)), false);
+  // Turning the phone swaps mode.
+  assert.equal(shouldRepickCanvas(phone, pageCanvasForSlot(true, 800, 360, INSET_X, INSET_Y)), true);
+  // Split-screen to a tablet-like shape re-picks.
+  assert.equal(shouldRepickCanvas(phone, pageCanvasForSlot(false, 800, 1100, INSET_X, INSET_Y)), true);
 });
