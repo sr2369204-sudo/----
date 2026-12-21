@@ -11,6 +11,11 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import { Directory, File, Paths } from 'expo-file-system';
+import {
+  EncodingType,
+  readAsStringAsync,
+  StorageAccessFramework,
+} from 'expo-file-system/legacy';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -42,6 +47,13 @@ import {
   tasmi3Transition,
   type Tasmi3Phase,
 } from '@/features/reader/services/tasmi3-session';
+import {
+  buildTasmi3ShareIntent,
+  recordingExportName,
+  recordingMimeType,
+  SAVED_TO_DOWNLOADS_GUIDANCE,
+  SHARE_FALLBACK_GUIDANCE,
+} from '@/features/reader/services/tasmi3-share';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -79,6 +91,8 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
   const [phase, setPhase] = useState<Tasmi3Phase>('idle');
@@ -237,23 +251,71 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
 
   async function shareRecording(recording: Recording): Promise<void> {
     setError(null);
+    setNotice(null);
     try {
       const file = new File(recording.fileUri);
       if (!file.exists) throw new Error('ملف التسجيل غير موجود.');
       if (Platform.OS === 'android') {
-        await IntentLauncher.startActivityAsync('android.intent.action.SEND', {
-          type: 'audio/*',
-          extra: {
-            'android.intent.extra.STREAM': file.contentUri,
-            'android.intent.extra.SUBJECT': 'تسجيل تسميع',
-          },
-          flags: 1,
+        // Best effort in this build: intent extras here can only carry the
+        // Uri as a string, and receivers like WhatsApp may refuse it. The
+        // save-to-Downloads button beside this one is the reliable path,
+        // so point at it instead of pretending the share landed.
+        const intent = buildTasmi3ShareIntent(file.contentUri, recording.fileUri);
+        await IntentLauncher.startActivityAsync(intent.action, {
+          data: intent.data,
+          type: intent.type,
+          extra: intent.extra,
+          flags: intent.flags,
         });
+        setNotice(SHARE_FALLBACK_GUIDANCE);
       } else {
         await Share.share({ url: recording.fileUri, title: 'تسجيل تسميع' });
       }
     } catch (shareError) {
       setError(friendlyError(shareError, 'تعذرت مشاركة التسجيل.'));
+      if (Platform.OS === 'android') setNotice(SHARE_FALLBACK_GUIDANCE);
+    }
+  }
+
+  /**
+   * Writes the recording into a public folder the user picks (Downloads
+   * by default) through the Storage Access Framework in the already
+   * shipped expo-file-system. From there it is a real file he can share
+   * from the file manager or attach in WhatsApp as a document.
+   */
+  async function saveRecordingToDownloads(recording: Recording): Promise<void> {
+    setError(null);
+    setNotice(null);
+    setSavingId(recording.id);
+    try {
+      const file = new File(recording.fileUri);
+      if (!file.exists) throw new Error('ملف التسجيل غير موجود.');
+      const permissions =
+        await StorageAccessFramework.requestDirectoryPermissionsAsync(
+          StorageAccessFramework.getUriForDirectoryInRoot('Download'),
+        );
+      if (!permissions.granted) {
+        setNotice(
+          'اختر مجلد التنزيلات واضغط «استخدام هذا المجلد» عشان التسجيل يتحفظ هناك وتقدر تشاركه بعدها.',
+        );
+        return;
+      }
+      const targetUri = await StorageAccessFramework.createFileAsync(
+        permissions.directoryUri,
+        recordingExportName(recording.createdAt),
+        recordingMimeType(recording.fileUri),
+      );
+      const contents = await readAsStringAsync(recording.fileUri, {
+        encoding: EncodingType.Base64,
+      });
+      await StorageAccessFramework.writeAsStringAsync(targetUri, contents, {
+        encoding: EncodingType.Base64,
+      });
+      setNotice(SAVED_TO_DOWNLOADS_GUIDANCE);
+    } catch (saveError) {
+      setError(friendlyError(saveError, 'تعذر حفظ التسجيل في التنزيلات.'));
+    } finally {
+      setSavingId(null);
     }
   }
 
@@ -495,6 +557,28 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
                           style={[styles.recordingStamp, { color: colors.text }]}>
                           {formatRecordingStamp(recording.createdAt)}
                         </Text>
+                        {Platform.OS === 'android' && (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="حفظ التسجيل في التنزيلات"
+                            disabled={savingId === recording.id}
+                            onPress={() => void saveRecordingToDownloads(recording)}
+                            style={({ pressed }) => [
+                              styles.recordingDelete,
+                              { backgroundColor: colors.backgroundSelected },
+                              pressed && styles.pressed,
+                            ]}>
+                            {savingId === recording.id ? (
+                              <ActivityIndicator size="small" color={colors.primary} />
+                            ) : (
+                              <Ionicons
+                                name="download-outline"
+                                size={14}
+                                color={colors.primary}
+                              />
+                            )}
+                          </Pressable>
+                        )}
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel="مشاركة التسجيل"
@@ -541,6 +625,9 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
               العودة إلى التلاوة العادية
             </Text>
           </Pressable>
+          {notice && (
+            <Text style={[styles.noticeText, { color: colors.textSecondary }]}>{notice}</Text>
+          )}
           {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       </View>
       {isListening ? (
