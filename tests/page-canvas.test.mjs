@@ -7,8 +7,8 @@ import {
   SCROLL_PAGE_CANVAS,
   canvasRectToSlot,
   fitPageCanvas,
-  isSlotSizeWobble,
   pageCanvasForMode,
+  resolveStableSlotSize,
   pageCanvasForSlot,
   shouldRepickCanvas,
 } from '../src/features/reader/components/page-canvas.ts';
@@ -68,11 +68,40 @@ test('tap rects convert from sheet pixels to slot pixels', () => {
   });
 });
 
-test('a pixel wobble is ignored; a real resize is not', () => {
-  assert.equal(isSlotSizeWobble({ width: 393, height: 840 }, { width: 394, height: 839 }), true);
-  assert.equal(isSlotSizeWobble({ width: 393, height: 840 }, { width: 393, height: 840 }), true);
-  assert.equal(isSlotSizeWobble({ width: 393, height: 840 }, { width: 840, height: 393 }), false);
-  assert.equal(isSlotSizeWobble({ width: 0, height: 0 }, { width: 393, height: 840 }), false);
+test('the slot locks at first measurement; bar wobbles cannot rescale the page', () => {
+  const locked = { width: 360, height: 800 };
+  // First real measurement locks.
+  assert.deepEqual(resolveStableSlotSize({ width: 0, height: 0 }, locked), locked);
+  // System bars coming and going while swiping re-measure the container a
+  // few dozen pixels shorter and taller, over and over. Every one of those
+  // returns the locked object itself: no state change, no re-render, no
+  // new scale — the page cannot grow, shrink, or shift while reading.
+  for (const next of [
+    { width: 360, height: 756 },
+    { width: 360, height: 800 },
+    { width: 359, height: 752 },
+    { width: 360, height: 776 },
+    { width: 360, height: 800 },
+  ]) {
+    assert.equal(resolveStableSlotSize(locked, next), locked);
+  }
+  // A panel breathing or a pager settle is likewise ignored.
+  assert.equal(resolveStableSlotSize(locked, { width: 360, height: 720 }), locked);
+  // Turning the phone adopts the new size…
+  const turned = { width: 800, height: 360 };
+  assert.equal(resolveStableSlotSize(locked, turned), turned);
+  // …and during the settle that follows, measurements may refine it…
+  const settled = { width: 800, height: 344 };
+  assert.equal(resolveStableSlotSize(turned, settled, true), settled);
+  // …but once locked again, bar wobbles in the new orientation are ignored.
+  assert.equal(resolveStableSlotSize(settled, { width: 800, height: 360 }), settled);
+  // Split screen to a tablet-like shape adopts; unfolding adopts.
+  const split = { width: 800, height: 1100 };
+  assert.equal(resolveStableSlotSize(locked, split), split);
+  const unfolded = { width: 720, height: 1600 };
+  assert.equal(resolveStableSlotSize(locked, unfolded), unfolded);
+  // A degenerate measurement never unlocks or replaces the lock.
+  assert.equal(resolveStableSlotSize(locked, { width: 0, height: 0 }), locked);
 });
 
 test('no path hides or re-lays-out a painted page', () => {
@@ -104,7 +133,7 @@ test('the pager scales sheets visually and never measures a page', () => {
     'utf8',
   );
   assert.match(swipe, /transform: \[\{ scale: fit\.scale \}\]/);
-  assert.match(swipe, /isSlotSizeWobble\(previous, next\)/);
+  assert.match(swipe, /resolveStableSlotSize\(previous, next, refining\)/);
   // No per-page layout measurement: pages cannot re-render from a size change.
   assert.equal(swipe.includes('onSlotLayout'), false);
   assert.equal(swipe.includes('setSlotSize'), false);
