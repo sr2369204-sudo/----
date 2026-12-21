@@ -178,7 +178,7 @@ export const TOURS: TourDefinition[] = [
       {
         id: 'reader-mic',
         title: 'تسميع',
-        body: 'من هنا تبدأ التسميع: التطبيق يسمعك ويصحح لك كلمة بكلمة على الصفحة نفسها.',
+        body: 'من هنا تبدأ التسميع: الآيات تتغطى بضبابية وانت بتسجل بصوتك، ولما تخلص تظهر وتسمع تسجيلك وتصحح لنفسك.',
         cutout: { shape: 'circle', padding: 8 },
         placement: 'top',
       },
