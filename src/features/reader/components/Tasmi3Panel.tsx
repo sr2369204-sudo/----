@@ -16,14 +16,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from 'react-native';
+import * as IntentLauncher from 'expo-intent-launcher';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SeekBar } from '@/components/ui/seek-bar';
@@ -34,10 +38,10 @@ import {
   formatRecordingStamp,
 } from '@/features/annotations/utils/recordings-format';
 import type { RecitationScope } from '@/features/reader/services/recitation-queue';
-import { QuranLabTake } from '@/features/quranlab/components/QuranLabTake';
-import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
-import { cancelQuranLabTake, quranLabAvailable } from '@/features/quranlab/services/quranlab-native';
-import { useTasmi3DevStore } from '@/features/quranlab/state/tasmi3-dev-store';
+import {
+  tasmi3Transition,
+  type Tasmi3Phase,
+} from '@/features/reader/services/tasmi3-session';
 import { useTheme } from '@/hooks/use-theme';
 
 import { friendlyError } from '@/features/errors/friendly-error';
@@ -50,33 +54,14 @@ const RECENT_RECORDINGS_LIMIT = 3;
 type Props = {
   visible: boolean;
   scope: RecitationScope;
-  ayahWords: string[] | null;
-  ayahWordCounts: number[] | null;
-  /** Reports the word the reader has reached, so the page uncovers it live. */
-  onProgress?: (word: number | null) => void;
-  onAyahFeedback?: (ayahNumber: number, reviews: QuranLabWordReview[]) => void;
-  /** The words of the scope, in order: passed, to look at, or not reached. */
-  wordStatus?: ('ok' | 'wrong' | 'pending')[] | null;
-  /** How many words the page has uncovered so far. */
-  reachedWord?: number | null;
+  /** Blurs the ayahs on every mounted page while he records. */
   onHide: () => void;
+  /** Reveals the ayahs again so he can listen back and correct himself. */
   onReveal: () => void;
   onExit: () => void;
 };
 
-export function Tasmi3Panel({
-  visible,
-  scope,
-  ayahWords,
-  ayahWordCounts,
-  onProgress,
-  onAyahFeedback,
-  wordStatus,
-  reachedWord,
-  onHide,
-  onReveal,
-  onExit,
-}: Props) {
+export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props) {
   const colors = useTheme();
   const insets = useSafeAreaInsets();
   const database = useSQLiteContext();
@@ -96,17 +81,7 @@ export function Tasmi3Panel({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
-  // True while Quran Lab is listening, so the floating control shows the same
-  // stop state as the panel's own button.
-  const [takeRunning, setTakeRunning] = useState(false);
-  // Both tones are his to silence; the switch sits in the sheet.
-  const [muted, setMuted] = useState(false);
-  const hydrateDeveloper = useTasmi3DevStore((state) => state.hydrate);
-  useEffect(() => {
-    void hydrateDeveloper(database);
-  }, [hydrateDeveloper, database]);
-
-  const stopTakeRef = useRef<(() => void) | null>(null);
+  const [phase, setPhase] = useState<Tasmi3Phase>('idle');
   const [pan] = useState(() => new Animated.ValueXY());
   const panOffset = useRef({ x: 0, y: 0 });
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
@@ -115,9 +90,7 @@ export function Tasmi3Panel({
     () => recordings.find((recording) => recording.id === playingId) ?? null,
     [recordings, playingId],
   );
-  // The floating control follows the active path only; a stale recorder state
-  // must not make the Quran Lab flow look as though it is listening.
-  const isListening = quranLabAvailable() ? takeRunning : recorderState.isRecording;
+  const isListening = recorderState.isRecording;
   const isPlayingCurrent = !!currentRecording && playerStatus.playing;
   const panResponder = useMemo(
     () =>
@@ -197,6 +170,7 @@ export function Tasmi3Panel({
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       recorder.record();
+      setPhase((value) => tasmi3Transition(value, 'start'));
       onHide();
       setExpanded(true);
     } catch (recordingError) {
@@ -232,6 +206,7 @@ export function Tasmi3Panel({
 
       await repository.createRecording({ fileUri: destination.uri, durationMs });
       await queryClient.invalidateQueries({ queryKey: ['recordings'] });
+      setPhase((value) => tasmi3Transition(value, 'stop'));
       onReveal();
       setExpanded(true);
     } catch (recordingError) {
@@ -240,6 +215,75 @@ export function Tasmi3Panel({
       setBusy(false);
     }
   }
+
+  async function cancelRecording(): Promise<void> {
+    if (!recorderState.isRecording) return;
+    setBusy(true);
+    try {
+      await recorder.stop();
+      if (recorder.uri) {
+        const file = new File(recorder.uri);
+        if (file.exists) file.delete();
+      }
+    } catch {
+      // The take is discarded either way; the microphone is what matters.
+    } finally {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      setPhase((value) => tasmi3Transition(value, 'cancel'));
+      onReveal();
+      setBusy(false);
+    }
+  }
+
+  async function shareRecording(recording: Recording): Promise<void> {
+    setError(null);
+    try {
+      const file = new File(recording.fileUri);
+      if (!file.exists) throw new Error('ملف التسجيل غير موجود.');
+      if (Platform.OS === 'android') {
+        await IntentLauncher.startActivityAsync('android.intent.action.SEND', {
+          type: 'audio/*',
+          extra: {
+            'android.intent.extra.STREAM': file.contentUri,
+            'android.intent.extra.SUBJECT': 'تسجيل تسميع',
+          },
+          flags: 1,
+        });
+      } else {
+        await Share.share({ url: recording.fileUri, title: 'تسجيل تسميع' });
+      }
+    } catch (shareError) {
+      setError(friendlyError(shareError, 'تعذرت مشاركة التسجيل.'));
+    }
+  }
+
+  // Backgrounding mid-take ends it like a stop: the recording is saved, the
+  // page is revealed, and the microphone never stays open unseen.
+  const stopRecordingRef = useRef(stopRecording);
+  stopRecordingRef.current = stopRecording;
+  const isRecordingRef = useRef(recorderState.isRecording);
+  isRecordingRef.current = recorderState.isRecording;
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' && isRecordingRef.current) {
+        void stopRecordingRef.current();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
+
+  // Leaving the reader mid-take must not leave the microphone open.
+  useEffect(
+    () => () => {
+      if (isRecordingRef.current) {
+        void recorder.stop().catch(() => undefined);
+        void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
+          () => undefined,
+        );
+      }
+    },
+    [recorder],
+  );
 
   function togglePlayback(recording: Recording): void {
     if (playingId === recording.id) {
@@ -298,38 +342,15 @@ export function Tasmi3Panel({
   }
 
   async function exitTasmi3(): Promise<void> {
-    if (takeRunning) {
-      // Listening lives in Quran Lab, not the recorder, so it is stopped the
-      // same way the take's own button would.
-      cancelQuranLabTake();
-      setTakeRunning(false);
-    }
     if (recorderState.isRecording) {
       await recorder.stop().catch(() => undefined);
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
     }
     player.pause();
     setPlayingId(null);
+    setPhase((value) => tasmi3Transition(value, 'exit'));
     onExit();
   }
-
-  function handleTakeRunningChange(isRunning: boolean, stop?: () => void): void {
-    setTakeRunning(isRunning);
-    stopTakeRef.current = stop ?? null;
-    if (isRunning) {
-      setExpanded(false);
-    }
-  }
-
-  // The line under the header: how far the take has gone, and where a word needs
-  // a look. It is the same thin line the rest of the app uses for progress.
-  const words = wordStatus ?? [];
-  const totalWords = words.length;
-  const passedWords = Math.max(0, Math.min(totalWords, reachedWord ?? 0));
-  const linePercent = totalWords > 0 ? Math.round((passedWords / totalWords) * 100) : 0;
-  const wrongMarks = words
-    .map((state, index) => (state === 'wrong' ? index : -1))
-    .filter((index) => index >= 0);
 
   if (!visible) {
     return null;
@@ -368,46 +389,18 @@ export function Tasmi3Panel({
             </View>
           </View>
 
-          {takeRunning && totalWords > 0 && (
-            <View style={styles.progress}>
-              <View style={[styles.progressFill, { width: `${linePercent}%` }]} />
-              {wrongMarks.map((index) => (
-                <View
-                  key={index}
-                  style={[
-                    styles.progressMark,
-                    { right: `${totalWords > 1 ? (index / (totalWords - 1)) * 100 : 0}%` },
-                  ]}
-                />
-              ))}
-            </View>
-          )}
-
           <View style={[styles.notice, { backgroundColor: colors.backgroundSelected }]}>
             <Ionicons name="eye-off-outline" size={20} color={colors.primary} />
             <Text style={[styles.noticeText, { color: colors.text }]}>
-              {quranLabAvailable()
-                ? 'الآيات مخفية. الأخضر: لم يرصد المحرك اختلافًا محتملًا، والأحمر: موضع للمراجعة. التحليل آلي وقد يخطئ ولا يؤكد صحة القراءة.'
-                : 'الآيات مخفية. اقرأها من حفظك ثم أوقف التسجيل للمراجعة.'}
+              {phase === 'recording'
+                ? 'الآيات مغطاة بضبابية وانت بتسجل. اقرأ من حفظك، وقلّب الصفحات عادي.'
+                : phase === 'reviewing'
+                  ? 'اسمع تسجيلك وقارنه بالآيات وصحح لنفسك، أو سجل من جديد.'
+                  : 'اضغط زر التسجيل: الآيات هتتغطى بضبابية وتسجل بصوتك، ولما تخلص تظهر وتسمع نفسك.'}
             </Text>
           </View>
 
-          {quranLabAvailable() && (
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityLabel="تنبيه التسميع"
-              accessibilityState={{ checked: !muted }}
-              onPress={() => setMuted((value) => !value)}
-              style={({ pressed }) => [styles.toneRow, pressed && styles.pressed]}>
-              <View style={[styles.toneSwitch, muted && styles.toneSwitchOff]}>
-                <View style={[styles.toneKnob, muted && styles.toneKnobOff]} />
-              </View>
-              <Text style={[styles.toneLabel, { color: colors.textSecondary }]}>التنبيه</Text>
-            </Pressable>
-          )}
-
-          {!quranLabAvailable() && (
-            <>
+          <>
               <View
                 style={[
                   styles.recordRing,
@@ -444,8 +437,19 @@ export function Tasmi3Panel({
                   ? formatRecordingDuration(recorderState.durationMillis)
                   : 'اضغط لبدء التسميع'}
               </Text>
-            </>
-          )}
+              {recorderState.isRecording && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="إلغاء التسجيل"
+                  disabled={busy}
+                  onPress={() => void cancelRecording()}
+                  style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}>
+                  <Text style={[styles.cancelLabel, { color: colors.textSecondary }]}>
+                    إلغاء التسجيل
+                  </Text>
+                </Pressable>
+              )}
+          </>
 
           {recordings.length > 0 && (
             <View style={styles.recordings}>
@@ -493,6 +497,17 @@ export function Tasmi3Panel({
                         </Text>
                         <Pressable
                           accessibilityRole="button"
+                          accessibilityLabel="مشاركة التسجيل"
+                          onPress={() => void shareRecording(recording)}
+                          style={({ pressed }) => [
+                            styles.recordingDelete,
+                            { backgroundColor: colors.backgroundSelected },
+                            pressed && styles.pressed,
+                          ]}>
+                          <Ionicons name="share-outline" size={14} color={colors.primary} />
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
                           accessibilityLabel="حذف التسجيل"
                           disabled={deletingId === recording.id}
                           onPress={() => void removeRecording(recording)}
@@ -516,19 +531,6 @@ export function Tasmi3Panel({
               </ScrollView>
             </View>
           )}
-          {quranLabAvailable() && (
-            <QuranLabTake
-              scope={scope}
-              ayahWords={ayahWords}
-              ayahWordCounts={ayahWordCounts}
-              onHide={onHide}
-              onReveal={onReveal}
-              onProgress={onProgress}
-              onAyahFeedback={onAyahFeedback}
-              onRunningChange={handleTakeRunningChange}
-              muted={muted}
-            />
-          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="إنهاء وضع التسميع"
@@ -547,11 +549,7 @@ export function Tasmi3Panel({
             accessibilityRole="button"
             accessibilityLabel="إيقاف التسميع"
             onPress={() => {
-              if (quranLabAvailable()) {
-                stopTakeRef.current?.();
-              } else {
-                void stopRecording();
-              }
+              void stopRecording();
             }}
             style={({ pressed }) => [
               styles.liveStopButton,
@@ -699,34 +697,13 @@ const styles = StyleSheet.create({
   headerIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 20, fontWeight: '900', textAlign: 'right' },
   subtitle: { marginTop: 4, fontSize: 13, textAlign: 'right' },
-  progress: {
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: 'rgba(201,162,39,0.22)',
-    overflow: 'hidden',
-    justifyContent: 'center',
-  },
-  progressFill: { position: 'absolute', right: 0, height: 3, borderRadius: 2, backgroundColor: '#2F9B74' },
-  progressMark: { position: 'absolute', width: 3, height: 9, borderRadius: 2, backgroundColor: '#C0492F' },
-  toneRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, alignSelf: 'flex-start' },
-  toneSwitch: {
-    width: 40,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(201,162,39,0.55)',
-    justifyContent: 'center',
-    alignItems: 'flex-start',
-    paddingHorizontal: 3,
-  },
-  toneSwitchOff: { backgroundColor: 'rgba(140,140,140,0.35)' },
-  toneKnob: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#F7F3E6', alignSelf: 'flex-end' },
-  toneKnobOff: { backgroundColor: '#CFCFCF', alignSelf: 'flex-start' },
-  toneLabel: { fontSize: 13 },
   notice: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, padding: 12 },
   noticeText: { flex: 1, fontSize: 13, lineHeight: 21, textAlign: 'right' },
   recordRing: { alignSelf: 'center', width: 96, height: 96, borderRadius: 48, borderWidth: 3, alignItems: 'center', justifyContent: 'center' },
   recordButton: { width: 78, height: 78, borderRadius: 39, alignItems: 'center', justifyContent: 'center' },
   timer: { fontSize: 16, fontWeight: '800', textAlign: 'center' },
+  cancelButton: { alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 6 },
+  cancelLabel: { fontSize: 13, fontWeight: '700' },
   recordings: { gap: 8 },
   recordingsHeading: { fontSize: 12, fontWeight: '800', textAlign: 'right' },
   recordingsList: { maxHeight: 236 },

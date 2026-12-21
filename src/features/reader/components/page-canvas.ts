@@ -46,6 +46,65 @@ export function pageCanvasForMode(scrollMode: boolean): PageCanvas {
   return scrollMode ? SCROLL_PAGE_CANVAS : PORTRAIT_PAGE_CANVAS;
 }
 
+const snap = (value: number, step: number) => Math.round(value / step) * step;
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, value));
+
+/**
+ * A sheet shaped like the device it will be read on, chosen once.
+ *
+ * One fixed 380×830 sheet left visible empty bands on tall phones (above
+ * and below) and wide empty margins on tablets (left and right), because
+ * fitting it whole into a differently-shaped slot can only centre it. So
+ * the sheet's free dimension is derived from the slot's aspect — portrait
+ * keeps the 380 width readers' font size is tuned to and takes the height
+ * the slot's shape implies; sideways keeps the 380 height and takes the
+ * implied width — snapped to a coarse bucket and clamped to sane sheets.
+ * The result is still one fixed sheet: it is picked when the reader opens
+ * (and re-picked only when the device turns or the shape class truly
+ * changes, behind the veil), then never changes while reading, so the
+ * no-relayout guarantee that killed the flash is untouched. Filling the
+ * slot is then exact by construction, on phone and tablet alike.
+ */
+export function pageCanvasForSlot(
+  scrollMode: boolean,
+  slotWidth: number,
+  slotHeight: number,
+  insetX: number,
+  insetY: number,
+): PageCanvas {
+  if (slotWidth <= 0 || slotHeight <= 0) {
+    return pageCanvasForMode(scrollMode);
+  }
+  if (scrollMode) {
+    const frameHeight = SCROLL_PAGE_CANVAS.height + insetY * 2;
+    const width = clamp(snap((frameHeight * slotWidth) / slotHeight - insetX * 2, 10), 520, 1120);
+    return { width, height: SCROLL_PAGE_CANVAS.height, scrollMode: true };
+  }
+  const frameWidth = PORTRAIT_PAGE_CANVAS.width + insetX * 2;
+  const height = clamp(snap((frameWidth * slotHeight) / slotWidth - insetY * 2, 10), 480, 920);
+  return { width: PORTRAIT_PAGE_CANVAS.width, height, scrollMode: false };
+}
+
+/**
+ * Whether a newly measured slot shape should re-pick the sheet. Only a
+ * mode swap (turning the phone, veiled) or a shape-class change (split
+ * screen, folding) qualifies; panels opening, pager settle, and pixel
+ * wobbles keep the sheet the pages were built on, so nothing rebuilds —
+ * and nothing can flash — during ordinary reading.
+ */
+export function shouldRepickCanvas(
+  current: PageCanvas,
+  candidate: PageCanvas,
+): boolean {
+  if (current.scrollMode !== candidate.scrollMode) {
+    return true;
+  }
+  const currentAspect = current.width / current.height;
+  const candidateAspect = candidate.width / candidate.height;
+  return Math.abs(candidateAspect / currentAspect - 1) > 0.3;
+}
+
 export type CanvasFit = {
   /** Visual scale from reference pixels to slot pixels. Transform only. */
   scale: number;

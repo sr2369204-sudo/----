@@ -7,7 +7,6 @@ import { SURAH_NAME_ART } from '@/features/reader/assets/surah-name-art';
 import { SURAH_HEADER_ART_URI } from '@/features/reader/assets/surah-header-art';
 import type { Highlight } from '@/features/annotations/types';
 import type { MushafPage } from '@/features/quran/types';
-import type { QuranLabWordReview } from '@/features/quranlab/feedback/recitation-review';
 import type { CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import { shubaDiffWord } from '@/features/reader/data/hafs-shuba-diff';
 import type {
@@ -67,12 +66,6 @@ export type TopicBand = {
   color: string;
   /** Document ids of the ayahs in the band, e.g. `ayah-2-10`. */
   ayahIds: string[];
-};
-
-export type Tasmi3Reveal = {
-  ayahId: string;
-  upTo: number;
-  wordReviews?: QuranLabWordReview[];
 };
 
 type Props = {
@@ -148,12 +141,6 @@ type Props = {
    * unpainted, and taps no longer open the word/ayah tools.
    */
   recitationFocus?: boolean;
-  /**
-   * Words uncovered up to the heard place, plus calibrated review marks for
-   * completed ayahs. Heard progress reveals text; only completed-take feedback
-   * marks a word for review.
-   */
-  tasmi3Reveal?: Tasmi3Reveal[] | null;
   onWordPress: (
     surahNumber: number,
     ayahNumber: number,
@@ -280,7 +267,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   activeAyahId,
   activeWordId = null,
   recitationFocus = false,
-  tasmi3Reveal = null,
   onWordPress,
   onAyahPress,
   onInteractionError,
@@ -564,20 +550,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [hiddenAyahIds, shouldSync]);
 
-  const syncTasmi3Reveal = useCallback((force = false) => {
-    if (!shouldSync('tasmi3Reveal', tasmi3Reveal, force)) return;
-    if (Platform.OS === 'web') {
-      iframeRef.current?.contentWindow?.postMessage(
-        { source: 'mushaf-page-parent', tasmi3Reveal },
-        '*',
-      );
-    } else {
-      webViewRef.current?.injectJavaScript(
-        `window.setTasmi3Reveal?.(${JSON.stringify(tasmi3Reveal)}); true;`,
-      );
-    }
-  }, [tasmi3Reveal, shouldSync]);
-
   const syncHighlights = useCallback((entries: HighlightElementMap, force = false) => {
     if (!shouldSync('highlights', entries, force)) return;
     if (Platform.OS === 'web') {
@@ -624,7 +596,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncRecitationWord(true);
     syncRecitationFocus(true);
     syncHiddenAyahs(true);
-    syncTasmi3Reveal(true);
     syncHighlights(highlightEntries, true);
     syncTopicBands(true);
     syncShubaDiff(true);
@@ -637,7 +608,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     syncHiddenAyahs,
     syncSelectedElement,
     syncShubaDiff,
-    syncTasmi3Reveal,
     syncTopicBands,
   ]);
 
@@ -650,10 +620,6 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   useEffect(() => {
     syncHiddenAyahs();
   }, [hiddenAyahIds, syncHiddenAyahs]);
-
-  useEffect(() => {
-    syncTasmi3Reveal();
-  }, [syncTasmi3Reveal]);
 
   useEffect(syncShubaDiff, [syncShubaDiff]);
 
@@ -1225,7 +1191,8 @@ html.scroll-mode .surah-title-container {
   outline: none;
 }
 .tasmi3-hidden {
-  visibility: hidden;
+  filter: blur(9px);
+  opacity: 0.55;
   user-select: none;
   pointer-events: none;
 }
@@ -1242,25 +1209,10 @@ body.tasmi3-hidden-page #highlight-layer,
 body.tasmi3-hidden-page #selection-layer,
 body.tasmi3-hidden-page #recitation-layer,
 body.tasmi3-hidden-page #recitation-word-layer {
-  visibility: hidden;
+  filter: blur(9px);
+  opacity: 0.55;
   user-select: none;
   pointer-events: none;
-}
-/* Words the reader has reached during memorisation are uncovered one by one by
-   the model's count of what was heard; the page stays hidden around them, so
-   the words simply appear as they are read. */
-body.tasmi3-hidden-page .word.tasmi3-revealed {
-  visibility: visible;
-}
-.word.tasmi3-reviewed {
-  border-radius: 4px;
-  background: rgba(38, 139, 85, 0.2);
-  box-shadow: inset 0 -2px 0 #16865e;
-}
-.word.tasmi3-flagged {
-  border-radius: 4px;
-  background: rgba(198, 40, 40, 0.18);
-  box-shadow: inset 0 -2px 0 #c62828;
 }
 /* Words the Shuba mushaf writes with different letters. The mark is a gold line
    under the word, with a wash that rises from the line and fades out before it
@@ -1365,87 +1317,6 @@ ${shubaDiffFontRules(isDark)}
 }
 @keyframes shuba-diff-spin {
   to { transform: rotate(360deg); }
-}
-#tasmi3-word-pop {
-  position: fixed;
-  left: 16px;
-  right: 16px;
-  bottom: 16px;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 16px;
-  border: 1px solid rgba(212, 175, 55, 0.45);
-  border-radius: 18px;
-  background: linear-gradient(180deg, #0f2f24, #0b231a);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
-}
-#tasmi3-word-pop[hidden] { display: none; }
-#tasmi3-word-pop .tasmi3-pop-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 15px;
-}
-#tasmi3-word-pop .tasmi3-pop-label { color: #9fbfae; }
-#tasmi3-word-pop .tasmi3-pop-value { color: #f1ecdd; font-weight: 700; }
-#tasmi3-word-pop .tasmi3-pop-row.heard .tasmi3-pop-value { color: #e8c9a8; }
-#tasmi3-word-pop .tasmi3-pop-row.count .tasmi3-pop-value { color: #d8cfa8; font-weight: 500; }
-#tasmi3-word-pop .tasmi3-pop-word {
-  font-size: 34px;
-  line-height: 1.4;
-  text-align: center;
-  color: #f6e7b0;
-}
-#tasmi3-word-pop .tasmi3-pop-word.qcf {
-  font-family: "QcfTajweedPage";
-  font-palette: --QcfDark;
-  font-size: 40px;
-  line-height: 1.6;
-  direction: rtl;
-  white-space: nowrap;
-  unicode-bidi: isolate;
-}
-#tasmi3-word-pop .tasmi3-pop-boxes {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: center;
-  direction: rtl;
-}
-#tasmi3-word-pop .tasmi3-pop-box {
-  min-width: 40px;
-  height: 44px;
-  padding: 0 4px;
-  box-sizing: border-box;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 24px;
-}
-#tasmi3-word-pop .tasmi3-pop-box.exp { border: 1px solid rgba(212, 175, 55, 0.55); color: #f1ecdd; background: rgba(212, 175, 55, 0.08); }
-#tasmi3-word-pop .tasmi3-pop-box.ok { border: 1px solid #2fa06e; color: #bff0d6; background: rgba(47, 160, 110, 0.22); }
-#tasmi3-word-pop .tasmi3-pop-box.no { border: 1px solid #d65a5a; color: #ffc9c9; background: rgba(198, 40, 40, 0.22); }
-#tasmi3-word-pop .tasmi3-pop-issue {
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: rgba(198, 40, 40, 0.15);
-  color: #ffd6d6;
-  font-size: 14px;
-  line-height: 1.7;
-}
-#tasmi3-word-pop .tasmi3-pop-close {
-  align-self: flex-start;
-  padding: 6px 14px;
-  border: 1px solid rgba(212, 175, 55, 0.35);
-  border-radius: 10px;
-  background: transparent;
-  color: #e4d3a1;
-  font-size: 13px;
 }
 /* The ayah selection is drawn as an overlay box, never as a class on the
    words themselves: the frame then reads as one continuous rectangle around a
@@ -1805,200 +1676,8 @@ function setTasmi3Hidden(ids) {
 }
 window.setTasmi3Hidden = setTasmi3Hidden;
 
-/** Reveals heard words and marks completed-take feedback on its Mushaf words. */
-let tasmi3Reveal = null;
-
-function setTasmi3Reveal(reveals) {
-  tasmi3Reveal = Array.isArray(reveals) ? reveals : null;
-  document.querySelectorAll(".word.tasmi3-revealed").forEach((element) => {
-    element.classList.remove("tasmi3-revealed");
-  });
-  document.querySelectorAll(".word.tasmi3-flagged, .word.tasmi3-reviewed").forEach((element) => {
-    element.classList.remove("tasmi3-flagged");
-    element.classList.remove("tasmi3-reviewed");
-    const originalLabel = element.getAttribute("data-tasmi3-original-label");
-    if (originalLabel !== null) {
-      element.setAttribute("aria-label", originalLabel);
-      element.removeAttribute("data-tasmi3-original-label");
-    }
-    element.removeAttribute("title");
-    element.removeAttribute("data-tasmi3-expected");
-    element.removeAttribute("data-tasmi3-heard");
-    element.removeAttribute("data-tasmi3-expected-count");
-    element.removeAttribute("data-tasmi3-heard-count");
-    element.removeAttribute("data-tasmi3-detail");
-  });
-  hideTasmi3WordPop();
-  if (!tasmi3Reveal) return;
-  for (const reveal of tasmi3Reveal) {
-    if (!reveal || typeof reveal.ayahId !== "string") continue;
-    const upTo = Number.isFinite(reveal.upTo) ? Math.max(0, Math.floor(reveal.upTo)) : 0;
-    const parts = String(reveal.ayahId).split("-");
-    if (parts.length < 3) continue;
-    const words = document.querySelectorAll(
-      '.word[data-surah="' + parts[1] + '"][data-ayah="' + parts[2] + '"]',
-    );
-    for (let index = 0; index < words.length && index < upTo; index++) {
-      words[index].classList.add("tasmi3-revealed");
-    }
-    for (const review of Array.isArray(reveal.wordReviews) ? reveal.wordReviews : []) {
-      if (!review || typeof review !== "object" || typeof review.flagged !== "boolean") continue;
-      const index = Number.isInteger(review.index) ? review.index : -1;
-      const element = words[index];
-      const reasons = Array.isArray(review.reasons)
-        ? review.reasons.filter((reason) => typeof reason === "string")
-        : [];
-      if (!element) continue;
-      const state = review.state === "plain" ? "plain" : review.flagged ? "wrong" : "ok";
-      if (state === "plain") continue;
-      const status = review.flagged
-        ? "موضع محتمل للمراجعة" + (reasons.length ? ": " + reasons.join("، ") : "")
-        : "لم يرصد المحرك اختلافًا محتملًا";
-      element.classList.add(review.flagged ? "tasmi3-flagged" : "tasmi3-reviewed");
-      const originalLabel = element.getAttribute("aria-label") || "";
-      element.setAttribute("data-tasmi3-original-label", originalLabel);
-      element.setAttribute("title", status);
-      if (review.flagged) {
-        if (typeof review.expected === "string") {
-          element.setAttribute("data-tasmi3-expected", review.expected);
-        }
-        if (typeof review.heard === "string") {
-          element.setAttribute("data-tasmi3-heard", review.heard);
-        }
-        if (Number.isInteger(review.expectedCount)) {
-          element.setAttribute("data-tasmi3-expected-count", String(review.expectedCount));
-        }
-        if (Number.isInteger(review.heardCount)) {
-          element.setAttribute("data-tasmi3-heard-count", String(review.heardCount));
-        }
-        if (typeof review.detail === "string") {
-          element.setAttribute("data-tasmi3-detail", review.detail);
-        }
-      }
-      element.setAttribute(
-        "aria-label",
-        originalLabel + "، " + status,
-      );
-    }
-  }
-}
-window.setTasmi3Reveal = setTasmi3Reveal;
-
-/**
- * The word he tapped, beside what the model heard him say for it.
- *
- * A red word is the one thing a take asks him to look at, so the card answers
- * the only two questions it can: which word it is, and what reached the model in
- * its place. It reads nothing but the attributes the take already set, and it
- * writes them with textContent, never as markup.
- */
-const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
 
 /** A count in the app's own digits. */
-function arabicNumber(value) {
-  return String(value)
-    .split("")
-    .map((digit) => ARABIC_DIGITS[Number(digit)] ?? digit)
-    .join("");
-}
-
-/** "أربعة أحرف", "حرفين", "حرف" — the shape the count takes in Arabic. */
-function lettersWord(count, accusative) {
-  if (count === 1) return accusative ? "حرفًا واحدًا" : "حرف";
-  if (count === 2) return "حرفين";
-  if (count <= 10) return arabicNumber(count) + " أحرف";
-  return arabicNumber(count) + " حرفًا";
-}
-
-/**
- * How much of the word reached the model, in one line he can act on: how many
- * of the word's sounds it heard, out of how many. A word it heard nothing of
- * says so plainly instead of showing an empty string.
- */
-function howMuchWasHeard(heardCount, expectedCount) {
-  if (!heardCount) return "لم يسمع من هذه الكلمة شيئًا";
-  if (!expectedCount) return "سمع " + lettersWord(heardCount, true);
-  return "سمع " + lettersWord(heardCount, true) + " من " + lettersWord(expectedCount, false);
-}
-
-/**
- * The detailed card for a red word: the correct word, its letters, what the
- * model heard for them in order (green where it matched, red where it did not),
- * and one line that says only what was heard in place of what. It claims no
- * cause: the model compares consonant sounds, so a missing or shifted sound is
- * reported as what was heard, never as why. Returns false when the detail is
- * not usable, so the plain card shows instead.
- */
-function fillTasmi3Detail(pop, expected, raw, glyphs) {
-  let data = null;
-  try {
-    data = JSON.parse(raw);
-  } catch (error) {
-    return false;
-  }
-  if (!data || !Array.isArray(data.e) || !Array.isArray(data.h) || !data.n) return false;
-  const add = (tag, className, text) => {
-    const node = document.createElement(tag);
-    node.className = className;
-    node.textContent = text;
-    pop.appendChild(node);
-    return node;
-  };
-  const boxes = (items, classOf) => {
-    const wrap = document.createElement("div");
-    wrap.className = "tasmi3-pop-boxes";
-    for (const item of items) {
-      const box = document.createElement("span");
-      box.className = "tasmi3-pop-box " + classOf(item);
-      box.textContent = Array.isArray(item) ? item[0] : item;
-      wrap.appendChild(box);
-    }
-    pop.appendChild(wrap);
-  };
-  add("div", "tasmi3-pop-label", "الصواب");
-  // The word is drawn with the page's own font from the word button's own glyph
-  // code, exactly as the page draws it. The Uthmani text in a system font loses
-  // marks the system font has no glyph for (tofu), so it is only the fallback.
-  const glyphText = String(glyphs || "").trim();
-  const wordNode = add("div", "tasmi3-pop-word" + (glyphText ? " qcf" : ""), glyphText || expected);
-  if (glyphText) wordNode.setAttribute("aria-label", expected);
-  add("div", "tasmi3-pop-label", "حروف المطابقة");
-  boxes(data.e, () => "exp");
-  add("div", "tasmi3-pop-label", "ما سمعه التطبيق");
-  boxes(data.h, (item) => (item[1] === 1 ? "ok" : "no"));
-  let matchedKinds = 0;
-  let substitutions = [];
-  let extras = [];
-  for (const item of data.h) {
-    if (item[1] === 1) matchedKinds += 1;
-    else if (item[1] === 2) substitutions.push(item);
-    else extras.push(item);
-  }
-  const percent = Math.round((data.m * 100) / data.n);
-  const parts = ["تطابق " + arabicNumber(data.m) + " من " + lettersWord(data.n, false) + " (" + arabicNumber(percent) + "٪)."];
-  for (const item of substitutions) {
-    parts.push("سُمع «" + item[0] + "» مكان «" + item[2] + "».");
-  }
-  for (const item of extras) {
-    parts.push("سُمع «" + item[0] + "» زائدًا قبل «" + item[2] + "».");
-  }
-  const missing = data.n - matchedKinds - substitutions.length;
-  if (missing > 0) {
-    parts.push(missing === 1 ? "ولم يُسمع حرف واحد." : "ولم يُسمع " + arabicNumber(missing) + " من الحروف.");
-  }
-  add("div", "tasmi3-pop-issue", parts.join(" "));
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "tasmi3-pop-close";
-  close.textContent = "إغلاق";
-  close.addEventListener("click", (event) => {
-    event.stopPropagation();
-    hideTasmi3WordPop();
-  });
-  pop.appendChild(close);
-  return true;
-}
-
 // Words the Shuba mushaf writes with different letters answer a tap with both
 // readings, in a small card next to the word. The page owns the card, so the
 // reader closes it by tapping anywhere on the page, like the word tools.
@@ -2144,66 +1823,6 @@ window.setShubaDiff = function (on) {
   document.body.classList.toggle("shuba-diff-on", !!on);
   if (!on) hideShubaDiffPop();
 };
-
-function hideTasmi3WordPop() {
-  const pop = document.getElementById("tasmi3-word-pop");
-  if (pop) pop.hidden = true;
-}
-
-function showTasmi3WordPop(element) {
-  let pop = document.getElementById("tasmi3-word-pop");
-  if (!pop) {
-    pop = document.createElement("div");
-    pop.id = "tasmi3-word-pop";
-    pop.setAttribute("role", "dialog");
-    document.body.appendChild(pop);
-  }
-  // The button's own text is the page font's glyph code, not letters: it only
-  // looks like a word inside the mushaf font, and anywhere else it renders as a
-  // fragment. The word is read from the button's aria-label instead, which is the
-  // mushaf's own Uthmani text with its vowels.
-  const label =
-    element.getAttribute("data-tasmi3-original-label") ||
-    element.getAttribute("aria-label") ||
-    "";
-  const expected =
-    label.split("،")[0].trim() || element.getAttribute("data-tasmi3-expected") || "";
-  const heard = element.getAttribute("data-tasmi3-heard") || "";
-  const heardCount = Number(element.getAttribute("data-tasmi3-heard-count") || heard.length || 0);
-  const expectedCount = Number(element.getAttribute("data-tasmi3-expected-count") || 0);
-  pop.textContent = "";
-  const detailRaw = element.getAttribute("data-tasmi3-detail");
-  if (detailRaw && fillTasmi3Detail(pop, expected, detailRaw, element.textContent || "")) {
-    pop.hidden = false;
-    return;
-  }
-  const row = (label, value, kind) => {
-    const line = document.createElement("div");
-    line.className = "tasmi3-pop-row " + kind;
-    const name = document.createElement("span");
-    name.className = "tasmi3-pop-label";
-    name.textContent = label;
-    const text = document.createElement("span");
-    text.className = "tasmi3-pop-value";
-    text.textContent = value;
-    line.appendChild(name);
-    line.appendChild(text);
-    pop.appendChild(line);
-  };
-  row("الكلمة", expected, "expected");
-  row("الحروف", howMuchWasHeard(heardCount, expectedCount), "count");
-  if (heardCount > 0) row("ما سمعه التطبيق", heard, "heard");
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "tasmi3-pop-close";
-  close.textContent = "إغلاق";
-  close.addEventListener("click", (event) => {
-    event.stopPropagation();
-    hideTasmi3WordPop();
-  });
-  pop.appendChild(close);
-  pop.hidden = false;
-}
 
 /**
  * Applies saved highlights without touching the document markup.
@@ -2523,7 +2142,6 @@ function layOutPage() {
   selectMushafElements(selectedIds);
   selectRecitationAyah(recitationAyahId);
   selectRecitationWord(recitationWordId);
-  setTasmi3Reveal(tasmi3Reveal);
   renderTopicBandBoxes(topicBands);
   if (lastHighlightEntries) applyMushafHighlights(lastHighlightEntries);
   return true;
@@ -2759,14 +2377,6 @@ document.addEventListener("click", (event) => {
     }
     return;
   }
-  // A word the take flagged answers a tap with the word and what he said for
-  // it, and nothing else on the page moves.
-  const flaggedWord = event.target.closest(".word.tasmi3-flagged");
-  if (flaggedWord) {
-    showTasmi3WordPop(flaggedWord);
-    return;
-  }
-  hideTasmi3WordPop();
   // A tap on a marked word answers with the two readings; any other tap closes
   // that card and behaves exactly as it did before.
   const diffWord = event.target.closest(".word[data-hafs]");
@@ -2868,9 +2478,6 @@ window.addEventListener("message", (event) => {
     }
     if (event.data.hiddenAyahIds !== undefined) {
       setTasmi3Hidden(event.data.hiddenAyahIds);
-    }
-    if (event.data.tasmi3Reveal !== undefined) {
-      setTasmi3Reveal(event.data.tasmi3Reveal);
     }
     if (event.data.shubaDiff !== undefined) {
       setShubaDiff(event.data.shubaDiff);

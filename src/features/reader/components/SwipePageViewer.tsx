@@ -10,6 +10,7 @@ import {
 } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   LayoutChangeEvent,
   Platform,
   StyleSheet,
@@ -28,7 +29,8 @@ import type { RefitOrigin } from '@/features/reader/components/rotationTurn';
 import {
   fitPageCanvas,
   isSlotSizeWobble,
-  pageCanvasForMode,
+  pageCanvasForSlot,
+  shouldRepickCanvas,
   type CanvasFit,
   type PageCanvas,
 } from './page-canvas';
@@ -41,7 +43,6 @@ import {
 import {
   MushafPageViewer,
   type ElementRect,
-  type Tasmi3Reveal,
   type TopicBand,
 } from './MushafPageViewer';
 import {
@@ -103,7 +104,6 @@ export type SwipePageViewerProps = {
   /** True while a recitation is running: only its frame is drawn. */
   recitationFocus: boolean;
   /** Memorisation progress and completed-ayah review marks shown on the page. */
-  tasmi3Reveal?: Tasmi3Reveal[] | null;
   onWordPress: (
     surahNumber: number,
     ayahNumber: number,
@@ -207,7 +207,6 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   activeAyahId,
   activeWordId,
   recitationFocus,
-  tasmi3Reveal = null,
   onWordPress,
   onAyahPress,
   onBackgroundPress,
@@ -228,7 +227,22 @@ export const SwipePageViewer = memo(function SwipePageViewer({
     const next = { width: Math.round(width), height: Math.round(height) };
     setContainerSize((previous) => (isSlotSizeWobble(previous, next) ? previous : next));
   }, []);
-  const canvas = pageCanvasForMode(scrollPage);
+  // The sheet is shaped like this device (see pageCanvasForSlot), picked
+  // from the window before first paint so pages are built on it directly,
+  // and re-picked only on a turn or a shape-class change — never while
+  // reading, so a page can never rebuild under the reader's eye.
+  const canvasRef = useRef<PageCanvas | null>(null);
+  const candidateCanvas = pageCanvasForSlot(
+    scrollPage,
+    containerSize.width || Dimensions.get('window').width,
+    containerSize.height || Dimensions.get('window').height,
+    MUSHAF_FRAME_INSET_X,
+    MUSHAF_FRAME_INSET_Y,
+  );
+  if (canvasRef.current === null || shouldRepickCanvas(canvasRef.current, candidateCanvas)) {
+    canvasRef.current = candidateCanvas;
+  }
+  const canvas = canvasRef.current;
   const fit = useMemo(
     () =>
       fitPageCanvas(
@@ -472,7 +486,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   const isCurrent = pageNumber === selectedPage;
   return (
     <PageSlot
-      key={`${pageNumber}:${scrollPage ? 'scroll' : 'fit'}`}
+      key={`${pageNumber}:${scrollPage ? 'scroll' : 'fit'}:${canvas.width}x${canvas.height}`}
       data={entry}
       canvas={canvas}
       fit={fit}
@@ -498,7 +512,6 @@ export const SwipePageViewer = memo(function SwipePageViewer({
       activeAyahId={isCurrent ? activeAyahId : null}
       activeWordId={isCurrent ? activeWordId : null}
       recitationFocus={isCurrent ? recitationFocus : false}
-      tasmi3Reveal={isCurrent ? tasmi3Reveal : null}
       isInteractive={isCurrent}
       onWordPress={onWordPress}
       onAyahPress={onAyahPress}
@@ -641,7 +654,6 @@ type PageSlotProps = {
   /** True while a recitation is running: only its frame is drawn. */
   recitationFocus: boolean;
   /** Memorisation progress and completed-ayah review marks shown on the page. */
-  tasmi3Reveal: Tasmi3Reveal[] | null;
   isInteractive: boolean;
   onWordPress: (
     surahNumber: number,
@@ -689,7 +701,6 @@ const PageSlot = memo(function PageSlot({
   activeAyahId,
   activeWordId,
   recitationFocus,
-  tasmi3Reveal,
   isInteractive,
   onWordPress,
   onAyahPress,
@@ -756,7 +767,6 @@ const PageSlot = memo(function PageSlot({
             activeAyahId={activeAyahId}
             activeWordId={activeWordId}
             recitationFocus={recitationFocus}
-            tasmi3Reveal={tasmi3Reveal}
             onWordPress={onWordPress}
             onAyahPress={onAyahPress}
             onBackgroundPress={onBackgroundPress}
