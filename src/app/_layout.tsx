@@ -39,6 +39,8 @@ import {
 import { resolveSavedRewayah } from '@/features/reader/state/rewayah-default';
 import { reciterForRewayah, HARAM_RECITER_ID } from '@/features/quran/services/content-provider';
 import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
+import { GentleReminderToast } from '@/features/reminders/components/GentleReminderToast';
+import { useGentleReminderStore } from '@/features/reminders/state/gentle-reminder-store';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 // Every screen is laid out by hand (right-to-left rows, fixed arrows), so the
@@ -80,6 +82,7 @@ function AppLayout() {
   const setPreferences = useReaderPreferencesStore((state) => state.setPreferences);
   const setPreferenceError = useReaderPreferencesStore((state) => state.setError);
   const hydrateDeveloperOptions = useDeveloperOptionsStore((state) => state.hydrate);
+  const hydrateGentleReminder = useGentleReminderStore((state) => state.hydrate);
   const dark = themePreference === 'system'
     ? colorScheme === 'dark'
     : themePreference === 'dark' || themePreference === 'night';
@@ -138,9 +141,8 @@ function AppLayout() {
     return () => clearTimeout(timer);
   }, [database, introFinished]);
 
-  // The Quran Lab model is deliberately not fetched here (SEC-04/AUDIO-09):
-  // no vendor contact, download or initialisation happens until the reader
-  // opens tasmi3 himself and accepts the disclosure shown there.
+  // Tasmi3 is a plain voice recording with the page blurred: no model is
+  // fetched, contacted or initialised anywhere in the app.
 
   useEffect(() => {
     if (!introFinished || Platform.OS === 'web' || !Updates.isEnabled) {
@@ -173,6 +175,7 @@ function AppLayout() {
     // reciter out until this one says otherwise, and the stored choice has to
     // agree with it before the reader opens.
     void hydrateDeveloperOptions(database);
+    void hydrateGentleReminder(database);
     database
       .getAllAsync<{ key: string; value: string }>(
         "SELECT key, value FROM app_settings WHERE key IN ('theme', 'reciterId', 'recitation.riwaya')",
@@ -231,7 +234,7 @@ function AppLayout() {
     return () => {
       active = false;
     };
-  }, [database, hydrateDeveloperOptions, setPreferenceError, setPreferences]);
+  }, [database, hydrateDeveloperOptions, hydrateGentleReminder, setPreferenceError, setPreferences]);
 
   // Storing the whole Mushaf takes tens of megabytes, so the first time the
   // reader is asked once (Wi-Fi is the better choice). "Yes" resumes the
@@ -326,6 +329,11 @@ function AppLayout() {
           <Stack.Screen name="reader" options={{ animation: 'none' }} />
         </Stack>
         <AdhanBridge />
+        {/* Every five minutes a small, quiet reminder; it waits while the
+            intro plays or a dialog is open, and never takes a touch. */}
+        <GentleReminderToast
+          suppressed={!introFinished || downloadPromptVisible || availableUpdate !== null}
+        />
         <BrandIntro onReady={handleIntroReady} onFinished={handleIntroFinished} />
         <DownloadPromptModal
           visible={downloadPromptVisible}

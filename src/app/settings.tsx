@@ -11,6 +11,7 @@ import {
   ScrollView,
   type ScrollViewInstance,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -69,6 +70,7 @@ import { OfflineMushafCard } from '@/features/settings/components/offline-mushaf
 import { WordAudioCard } from '@/features/settings/components/word-audio-card';
 import { openChapter, useChapterAutoStart, useTourAnchor } from '@/features/onboarding';
 import { useDeveloperOptionsStore } from '@/features/settings/state/developer-options-store';
+import { useGentleReminderStore } from '@/features/reminders/state/gentle-reminder-store';
 
 import { friendlyError } from '@/features/errors/friendly-error';
 const themeOptions: { value: ThemePreference; label: string }[] = [
@@ -114,6 +116,8 @@ export default function SettingsScreen() {
   // The Haram reciter is only offered while the developer switch is on, and
   // both the reader and this screen read the same switch.
   const haramReciterEnabled = useDeveloperOptionsStore((state) => state.haramReciter);
+  const gentleReminderEnabled = useGentleReminderStore((state) => state.enabled);
+  const setGentleReminderEnabled = useGentleReminderStore((state) => state.setEnabled);
   const [saving, setSaving] = useState(false);
   const [recitationPickerOpen, setRecitationPickerOpen] = useState(false);
   const [recitationStatuses, setRecitationStatuses] = useState<Record<number, boolean>>({});
@@ -411,6 +415,26 @@ export default function SettingsScreen() {
         </View>
 
         )}
+
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={styles.sectionHeader}>
+            <View style={[styles.sectionIcon, { backgroundColor: colors.backgroundSelected }]}>
+              <Ionicons name="heart-outline" size={20} color={colors.primary} />
+            </View>
+            <View style={styles.sectionHeading}>
+              <Text style={[styles.cardTitle, { color: colors.text }]}>تذكير لطيف</Text>
+              <Text style={[styles.body, { color: colors.textSecondary }]}>
+                كل خمس دقائق أثناء استخدام التطبيق تظهر رسالة صغيرة هادئة: صلاة على النبي ﷺ، ودعاء، وذكر. تختفي وحدها ولا تعطل القراءة.
+              </Text>
+            </View>
+            <Switch
+              accessibilityLabel="التذكير اللطيف كل خمس دقائق"
+              value={gentleReminderEnabled}
+              onValueChange={setGentleReminderEnabled}
+              trackColor={{ false: colors.border, true: colors.primary }}
+            />
+          </View>
+        </View>
 
         <View ref={offlineAnchor}>
           <OfflineMushafCard />
