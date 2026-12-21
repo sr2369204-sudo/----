@@ -763,6 +763,11 @@ export const MushafPageViewer = memo(function MushafPageViewer({
         javaScriptEnabled
         scrollEnabled={scrollPage}
         nestedScrollEnabled={scrollPage}
+        // scrollEnabled is iOS-only in react-native-webview; on Android the
+        // fitted page is kept still by the document itself (see the fit-mode
+        // lock in the stylesheet/script below). This only removes the
+        // Android overscroll stretch/glow in fit mode.
+        overScrollMode={scrollPage ? 'always' : 'never'}
         style={[
           styles.webView,
           {
@@ -879,6 +884,22 @@ body {
   touch-action: manipulation;
   background: ${isDark ? '#191309' : '#fffdf7'};
 }
+/* Fit mode (portrait, whole page): the sheet is fixed and must not drag
+   vertically at all — a printed mushaf page does not slide up to hide its
+   header. scrollEnabled does not exist on Android, and any small content
+   overflow gives the WebView a scroll range, so the document is locked:
+   fixed in place, no overscroll, and only horizontal panning is left to the
+   browser (that is the pager's turn gesture); a vertical drag is never
+   claimed as a scroll. Scroll mode (sideways) overrides all of this below. */
+html:not(.scroll-mode), html:not(.scroll-mode) body {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html:not(.scroll-mode) body, html:not(.scroll-mode) .page {
+  touch-action: pan-x;
+}
 /* The gold mushaf frame is drawn by the app around this page. The page itself
    only carries the text. */
 /* The fixed sheet: built once at the reference size and never re-laid-out.
@@ -902,6 +923,9 @@ body {
   opacity: 0;
   touch-action: manipulation;
 }
+/* Nothing inside the fitted sheet may spill past it and create a scroll
+   range. Sideways the page grows taller than the screen on purpose. */
+html:not(.scroll-mode) .page { overflow: hidden; }
 /* The page stays hidden until its fit has settled. This ring shows only when
    that wait outlasts a couple of frames, so a fast layout stays silent and a
    slow one says the page is on its way instead of showing a blank sheet. */
@@ -1460,6 +1484,30 @@ const SCROLL_MODE = ${canvas.scrollMode ? 'true' : 'false'};
 
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 document.addEventListener("selectstart", (event) => event.preventDefault());
+
+/* Fit mode lock, the script half of the stylesheet lock above: Android
+   ignores the WebView's scrollEnabled, so a vertical drag is refused here
+   and any scroll that still happens is put back at once. Horizontal moves
+   are untouched — they belong to the pager's turn. Taps and long-press
+   selection use pointer events and are unaffected. Sideways (scroll mode)
+   none of this is installed. */
+if (!SCROLL_MODE) {
+  let fitTouchStart = null;
+  document.addEventListener("touchstart", (event) => {
+    const touch = event.touches[0];
+    fitTouchStart = touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }, { passive: true });
+  document.addEventListener("touchmove", (event) => {
+    const touch = event.touches[0];
+    if (!touch || !fitTouchStart) return;
+    const dx = Math.abs(touch.clientX - fitTouchStart.x);
+    const dy = Math.abs(touch.clientY - fitTouchStart.y);
+    if (dy > 4 && dy > dx) event.preventDefault();
+  }, { passive: false });
+  window.addEventListener("scroll", () => {
+    if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+  }, { passive: true });
+}
 
 const SELECTION_BOX_PADDING = 2;
 
