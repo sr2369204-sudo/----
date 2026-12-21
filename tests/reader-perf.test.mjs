@@ -68,3 +68,21 @@ test('a painted page can never be blanked or re-fitted', () => {
   assert.equal(source.includes('ResizeObserver'), false);
   assert.equal(source.includes('scheduleRefit'), false);
 });
+
+test('the fitted page cannot be dragged vertically; sideways still scrolls', () => {
+  const source = readFileSync(
+    new URL('../src/features/reader/components/MushafPageViewer.tsx', import.meta.url),
+    'utf8',
+  );
+  // scrollEnabled is iOS-only, so Android dragged the fitted page up and
+  // hid the header. Fit mode locks the document and refuses vertical
+  // drags; every lock is scoped to :not(.scroll-mode) / !SCROLL_MODE so
+  // the sideways reading scroll is untouched.
+  assert.match(source, /html:not\(\.scroll-mode\), html:not\(\.scroll-mode\) body \{[^}]*position: fixed;[^}]*overscroll-behavior: none;/s);
+  assert.match(source, /html:not\(\.scroll-mode\) body, html:not\(\.scroll-mode\) \.page \{\s*touch-action: pan-x;/);
+  assert.match(source, /html:not\(\.scroll-mode\) \.page \{ overflow: hidden; \}/);
+  assert.match(source, /if \(!SCROLL_MODE\) \{[\s\S]*?dy > 4 && dy > dx\) event\.preventDefault\(\);/);
+  assert.match(source, /overScrollMode=\{scrollPage \? 'always' : 'never'\}/);
+  // The sideways scroller itself is still there.
+  assert.match(source, /html\.scroll-mode, html\.scroll-mode body \{ height: auto; overflow-x: hidden; overflow-y: auto;/);
+});
