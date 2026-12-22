@@ -136,17 +136,6 @@ export type SwipePageViewerProps = {
 };
 
 /**
- * How long the pager must rest on a page before the outer pair (±2) is
- * mounted. Building a page means building its whole document on the JS thread
- * and parsing, laying out, and painting it in a new WebView; starting that the
- * moment a turn lands puts the work inside the next gesture. The direct
- * neighbours are always mounted at once, so a turn is never blocked by this:
- * after one turn the page beyond is a direct neighbour and mounts immediately,
- * and the outer page behind it only starts once the pager has settled.
- */
-const OUTER_MOUNT_DELAY_MS = 400;
-
-/**
  * How long the centred page may still be painting before a spinner is shown.
  * A page reached by fast flipping is usually ready within a beat; flashing
  * «جاري التحميل» over it for that beat reads as a stall even when the page
@@ -183,7 +172,7 @@ const SLOT_REFINE_MS = 800;
  * next page sits to the left and a rightward swipe turns to it, exactly as
  * the previous strip behaved. The child list is a fixed window of slots (see
  * pager-math): only the resting page and its neighbours mount a WebView —
- * three while the pager moves, the outer pair joining once it has rested —
+ * three while the pager moves, plus one extra ahead in the turn direction —
  * and the remaining slots are empty placeholders, so the native index of a
  * page never shifts under the reader's finger. Programmatic movement is the
  * host changing `currentPage`: an adopted turn is a no-op here, anything
@@ -283,7 +272,6 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   const [selectedPage, setSelectedPage] = useState(currentPageNumber);
   const [isIdle, setIsIdle] = useState(true);
   const [readyPages, setReadyPages] = useState<ReadonlySet<number>>(() => new Set<number>());
-  const [outerArmedFor, setOuterArmedFor] = useState<number | null>(null);
   // Direction of the last settled turn. Pages ahead in this direction mount
   // immediately and one page deeper (see FORWARD_MOUNT_RADIUS), so flipping
   // two or three pages in a row lands on painted pages instead of a spinner.
@@ -428,7 +416,6 @@ export const SwipePageViewer = memo(function SwipePageViewer({
     previousScrollPageRef.current = scrollPage;
     veilPendingRef.current = true;
     setReadyPages(new Set<number>());
-    setOuterArmedFor(null);
   }, [scrollPage]);
 
   const hostPageRef = useRef(currentPageNumber);
@@ -467,24 +454,12 @@ export const SwipePageViewer = memo(function SwipePageViewer({
     });
   }, [selectedPage]);
 
-  // Pages that have been allowed to mount. The outer pair is only started
-  // once the current page and its neighbours are painted and the pager has
-  // rested for a beat (see OUTER_MOUNT_DELAY_MS), so neither opening the
-  // reader nor landing a turn is slowed by building extra pages; after that
-  // a page stays mounted while it is inside the radius, so fast flipping
-  // never tears one down mid-load.
+  // Pages that have been allowed to mount. At most four WebViews are ever
+  // live (see shouldMountPage): the resting page, its direct neighbours,
+  // and one page two ahead in the turn direction once the landing frame
+  // has painted. Keeping more documents rasterised evicted compositor
+  // tiles on mid-range phones and landed pages painted half-empty.
   const startedRef = useRef<Set<number>>(new Set());
-  const nearReady =
-    readyPages.has(selectedPage) &&
-    (!entriesRef.current.has(selectedPage - 1) || readyPages.has(selectedPage - 1)) &&
-    (!entriesRef.current.has(selectedPage + 1) || readyPages.has(selectedPage + 1));
-  useEffect(() => {
-    if (!isIdle || !nearReady || outerArmedFor === selectedPage) {
-      return undefined;
-    }
-    const timer = setTimeout(() => setOuterArmedFor(selectedPage), OUTER_MOUNT_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [isIdle, nearReady, outerArmedFor, selectedPage]);
 
   const pageAnchor = useTourAnchor('reader-page');
   // The شعبة difference card is drawn inside the page's own WebView, so the tour
@@ -560,7 +535,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
         shouldMountPage(
           pageNumber,
           selectedPage,
-          outerArmedFor === selectedPage,
+          false,
           started.has(pageNumber) || readyPages.has(pageNumber),
           turnDirection,
           forwardArmedFor === selectedPage,

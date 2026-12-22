@@ -27,6 +27,7 @@ import {
   MUSHAF_MAX_FONT_WIDTH_RATIO,
   MUSHAF_SAFE_ROW_FONT_RATIO,
   renderMushafLinesHtml,
+  stripMushafHtmlComments,
   toArabicNumberString,
   type HighlightElementMap,
 } from '@/features/reader/services/mushaf-page-markup';
@@ -280,6 +281,11 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   const webViewRef = useRef<WebView<unknown>>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const readyRef = useRef(false);
+  // True once the current document has loaded and its overlay functions
+  // exist. Sync effects that fire before that would inject into a blank
+  // page, wasting bridge crossings and layout work on every neighbour
+  // mount; the load handler sends the current state once instead.
+  const loadedRef = useRef(false);
   // Highlights are applied as an overlay, never baked into the document. A page
   // that is pre-rendered as a neighbour must stay byte-identical once it becomes
   // the current page, otherwise the WebView would reload mid-transition.
@@ -350,6 +356,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   // ready again; the previous document's report says nothing about this one.
   useEffect(() => {
     readyRef.current = false;
+    loadedRef.current = false;
   }, [html]);
 
   const handleReady = useCallback((): void => {
@@ -481,6 +488,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   }, []);
 
   const syncSelectedElement = useCallback((force = false) => {
+    if (!loadedRef.current) return;
     if (!shouldSync('selectedElementIds', selectedElementIds, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -495,6 +503,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   }, [selectedElementIds, shouldSync]);
 
   const syncRecitationAyah = useCallback((force = false) => {
+    if (!loadedRef.current) return;
     if (!shouldSync('activeAyahId', activeAyahId, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -509,6 +518,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   }, [activeAyahId, shouldSync]);
 
   const syncRecitationWord = useCallback((force = false) => {
+    if (!loadedRef.current) return;
     if (!shouldSync('activeWordId', activeWordId, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -523,6 +533,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   }, [activeWordId, shouldSync]);
 
   const syncRecitationFocus = useCallback((force = false) => {
+    if (!loadedRef.current) return;
     if (!shouldSync('recitationFocus', recitationFocus, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -537,6 +548,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   }, [recitationFocus, shouldSync]);
 
   const syncHiddenAyahs = useCallback((force = false) => {
+    if (!loadedRef.current) return;
     if (!shouldSync('hiddenAyahIds', hiddenAyahIds, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -551,6 +563,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   }, [hiddenAyahIds, shouldSync]);
 
   const syncHighlights = useCallback((entries: HighlightElementMap, force = false) => {
+    if (!loadedRef.current) return;
     if (!shouldSync('highlights', entries, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -565,6 +578,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   }, [shouldSync]);
 
   const syncTopicBands = useCallback((force = false) => {
+    if (!loadedRef.current) return;
     if (!shouldSync('topicBands', topicBands, force)) return;
     if (Platform.OS === 'web') {
       iframeRef.current?.contentWindow?.postMessage(
@@ -579,6 +593,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   }, [topicBands, shouldSync]);
 
   const syncShubaDiff = useCallback((force = false) => {
+    if (!loadedRef.current) return;
     if (!shouldSync('showShubaDiff', showShubaDiff, force)) return;
     if (Platform.OS === 'web') {
       const frame = iframeRef.current?.contentWindow;
@@ -590,25 +605,117 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     }
   }, [showShubaDiff, shouldSync]);
 
+  /**
+   * Sends the overlay state to a freshly loaded document in ONE bridge
+   * crossing, and only the parts that differ from the document's defaults
+   * (no selection, no recitation, no highlights…). The old version fired
+   * eight forced injections on every neighbour mount, each evaluating JS
+   * and several forcing layout reads in a page that had just painted.
+   * Defaults are recorded as synced so the effects do not re-send them.
+   */
   const syncOverlays = useCallback(() => {
-    syncSelectedElement(true);
-    syncRecitationAyah(true);
-    syncRecitationWord(true);
-    syncRecitationFocus(true);
-    syncHiddenAyahs(true);
-    syncHighlights(highlightEntries, true);
-    syncTopicBands(true);
-    syncShubaDiff(true);
+    loadedRef.current = true;
+    const calls: string[] = [];
+    const message: Record<string, unknown> = { source: 'mushaf-page-parent' };
+    const include = (
+      key: string,
+      value: unknown,
+      isDefault: boolean,
+      call: string,
+      messageKey: string,
+    ) => {
+      if (isDefault) {
+        shouldSync(key, value, true);
+        return;
+      }
+      if (!shouldSync(key, value, true)) return;
+      calls.push(call);
+      message[messageKey] = value;
+    };
+    include(
+      'selectedElementIds',
+      selectedElementIds,
+      !selectedElementIds || selectedElementIds.length === 0,
+      `window.selectMushafElements?.(${JSON.stringify(selectedElementIds)});`,
+      'selectedElementIds',
+    );
+    include(
+      'activeAyahId',
+      activeAyahId,
+      activeAyahId === null,
+      `window.selectRecitationAyah?.(${JSON.stringify(activeAyahId)});`,
+      'activeAyahId',
+    );
+    include(
+      'activeWordId',
+      activeWordId,
+      activeWordId === null,
+      `window.selectRecitationWord?.(${JSON.stringify(activeWordId)});`,
+      'activeWordId',
+    );
+    include(
+      'recitationFocus',
+      recitationFocus,
+      !recitationFocus,
+      `window.setRecitationFocus?.(${JSON.stringify(recitationFocus)});`,
+      'recitationFocus',
+    );
+    include(
+      'hiddenAyahIds',
+      hiddenAyahIds,
+      hiddenAyahIds.length === 0,
+      `window.setTasmi3Hidden?.(${JSON.stringify(hiddenAyahIds)});`,
+      'hiddenAyahIds',
+    );
+    include(
+      'highlights',
+      highlightEntries,
+      Object.keys(highlightEntries).length === 0,
+      `window.applyMushafHighlights?.(${JSON.stringify(highlightEntries)});`,
+      'highlights',
+    );
+    include(
+      'topicBands',
+      topicBands,
+      topicBands.length === 0,
+      `window.applyTopicBands?.(${JSON.stringify(topicBands)});`,
+      'topicBands',
+    );
+    include(
+      'showShubaDiff',
+      showShubaDiff,
+      !showShubaDiff,
+      `window.setShubaDiff?.(${JSON.stringify(showShubaDiff)});`,
+      'shubaDiff',
+    );
+    const cardAudioValue = {
+      key: cardWordAudio?.key ?? null,
+      phase: cardWordAudio?.phase ?? 'idle',
+    };
+    include(
+      'cardWordAudio',
+      cardAudioValue,
+      cardAudioValue.key === null,
+      `window.setCardWordAudio?.(${JSON.stringify(cardAudioValue)});`,
+      'cardWordAudio',
+    );
+    if (calls.length === 0) return;
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(message, '*');
+    } else {
+      webViewRef.current?.injectJavaScript(`${calls.join(' ')} true;`);
+    }
   }, [
+    activeAyahId,
+    activeWordId,
+    cardWordAudio,
+    hiddenAyahIds,
     highlightEntries,
-    syncHighlights,
-    syncRecitationAyah,
-    syncRecitationFocus,
-    syncRecitationWord,
-    syncHiddenAyahs,
-    syncSelectedElement,
-    syncShubaDiff,
-    syncTopicBands,
+    recitationFocus,
+    selectedElementIds,
+    shouldSync,
+    showShubaDiff,
+    topicBands,
   ]);
 
   useEffect(() => {
@@ -628,6 +735,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
   // is heard. The page keeps no player of its own, so the host is the one that
   // knows when a word ends.
   const syncCardWordAudio = useCallback((force = false) => {
+    if (!loadedRef.current) return;
     const value = { key: cardWordAudio?.key ?? null, phase: cardWordAudio?.phase ?? 'idle' };
     if (!shouldSync('cardWordAudio', value, force)) return;
     if (Platform.OS === 'web') {
@@ -839,7 +947,7 @@ function createMushafHtml(
   const juzHeaderLabel = `الجزء ${toArabicNumberString(page.juzNumber)} · الحزب ${toArabicNumberString(page.hizbNumber)}`;
   const pageNumberString = toArabicNumberString(page.pageNumber);
 
-  return `<!doctype html>
+  return stripMushafHtmlComments(`<!doctype html>
 <html lang="ar" dir="rtl"${canvas.scrollMode ? ' class="scroll-mode"' : ''}>
 <head>
 <meta charset="utf-8">
@@ -884,16 +992,17 @@ body {
   touch-action: manipulation;
   background: ${isDark ? '#191309' : '#fffdf7'};
 }
-/* Fit mode (portrait, whole page): the sheet is fixed and must not drag
-   vertically at all — a printed mushaf page does not slide up to hide its
-   header. scrollEnabled does not exist on Android, and any small content
-   overflow gives the WebView a scroll range, so the document is locked:
-   fixed in place, no overscroll, and only horizontal panning is left to the
-   browser (that is the pager's turn gesture); a vertical drag is never
-   claimed as a scroll. Scroll mode (sideways) overrides all of this below. */
+/* Fit mode (portrait, whole page): the sheet must not drag vertically at
+   all — a printed mushaf page does not slide up to hide its header.
+   scrollEnabled does not exist on Android, so the lock is compositor-level
+   only: overflow hidden gives the WebView no scroll range, overscroll is
+   off, and touch-action below leaves only horizontal panning to the
+   browser (the pager's turn). Deliberately no position:fixed and no
+   non-passive touchmove guard: both were tried and made turning worse —
+   fixed layers inside the scaled, paged WebView rasterised in tiles that
+   painted half-empty, and preventDefault on touchmove forced every
+   gesture through the main thread. Scroll mode overrides this below. */
 html:not(.scroll-mode), html:not(.scroll-mode) body {
-  position: fixed;
-  inset: 0;
   overflow: hidden;
   overscroll-behavior: none;
 }
@@ -940,13 +1049,13 @@ body::after {
   border-radius: 50%;
   border: 2px solid ${isDark ? 'rgba(197, 182, 144, 0.22)' : 'rgba(138, 112, 61, 0.22)'};
   border-top-color: ${isDark ? 'rgba(197, 182, 144, 0.8)' : 'rgba(138, 112, 61, 0.8)'};
-  animation: mushaf-wait 0.9s linear infinite;
   opacity: 0;
   transition: opacity 100ms ease;
   pointer-events: none;
   z-index: 9;
 }
 html:not(.page-ready) body::after {
+  animation: mushaf-wait 0.9s linear infinite;
   opacity: 1;
   transition-delay: 200ms;
 }
@@ -1484,30 +1593,6 @@ const SCROLL_MODE = ${canvas.scrollMode ? 'true' : 'false'};
 
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 document.addEventListener("selectstart", (event) => event.preventDefault());
-
-/* Fit mode lock, the script half of the stylesheet lock above: Android
-   ignores the WebView's scrollEnabled, so a vertical drag is refused here
-   and any scroll that still happens is put back at once. Horizontal moves
-   are untouched — they belong to the pager's turn. Taps and long-press
-   selection use pointer events and are unaffected. Sideways (scroll mode)
-   none of this is installed. */
-if (!SCROLL_MODE) {
-  let fitTouchStart = null;
-  document.addEventListener("touchstart", (event) => {
-    const touch = event.touches[0];
-    fitTouchStart = touch ? { x: touch.clientX, y: touch.clientY } : null;
-  }, { passive: true });
-  document.addEventListener("touchmove", (event) => {
-    const touch = event.touches[0];
-    if (!touch || !fitTouchStart) return;
-    const dx = Math.abs(touch.clientX - fitTouchStart.x);
-    const dy = Math.abs(touch.clientY - fitTouchStart.y);
-    if (dy > 4 && dy > dx) event.preventDefault();
-  }, { passive: false });
-  window.addEventListener("scroll", () => {
-    if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
-  }, { passive: true });
-}
 
 const SELECTION_BOX_PADDING = 2;
 
@@ -2553,7 +2638,7 @@ window.addEventListener("message", (event) => {
 ${scrollPerfScript}
 </script>
 </body>
-</html>`;
+</html>`);
 }
 
 function isPageMessage(value: unknown): value is PageMessage {
