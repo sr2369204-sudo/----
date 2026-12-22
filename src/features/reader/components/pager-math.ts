@@ -29,18 +29,17 @@ export const PAGER_WINDOW_RADIUS = 25;
 export const PAGER_RECENTER_MARGIN = 5;
 
 /** Pages either side of the resting page that may mount a WebView at rest. */
-export const MOUNT_RADIUS = 1;
+export const MOUNT_RADIUS = 2;
 
 /**
  * How far ahead of the resting page a WebView may mount in the direction the
  * reader is turning. Fast consecutive turns outrun the outer pair: the page
  * two ahead only started building after a rest, so the second quick turn
  * landed on a page still painting and showed a loading spinner. Mounting
- * two ahead in the turn direction keeps the next landing page painted;
- * behind the reader the radius stays at MOUNT_RADIUS, so at most four
- * WebViews are ever live (see shouldMountPage).
+ * three ahead in the turn direction keeps the next landing page painted
+ * (see shouldMountPage).
  */
-export const FORWARD_MOUNT_RADIUS = 2;
+export const FORWARD_MOUNT_RADIUS = 3;
 
 /** Direction of travel through the mushaf: +1 forward, -1 back, 0 unknown. */
 export type TurnDirection = -1 | 0 | 1;
@@ -134,15 +133,22 @@ export function planHostSync(
 }
 
 /**
- * Whether a page slot mounts its WebView. Hard cap: at most four live
- * WebViews ever — the resting page, its two direct neighbours, and one
- * extra page two ahead in the turn direction. Each live page is a full
- * document (script, stylesheet, per-page colour font) rasterised at device
- * resolution; six of them (the old ±2 pair plus three ahead) exhausted the
- * tile/GPU budget on mid-range phones, so turning evicted tiles and the
- * landed page painted half-empty, then filled in. Four keeps a painted
- * landing page for two quick turns in a row without that pressure; the
- * page behind beyond the direct neighbour is never kept.
+ * Whether a page slot mounts its WebView.
+ *
+ * The window is anchored on both the resting page and the page the pager
+ * is travelling to (`targetPage`, reported the moment a turn starts, long
+ * before it settles): fast consecutive turns used to outrun a window
+ * anchored only on the resting page, because the resting page does not
+ * move until the pager is idle, so the third quick turn landed on an
+ * empty placeholder. Around each anchor the two direct neighbours mount,
+ * plus one extra page three ahead in the turn direction once the landing
+ * frame has painted.
+ *
+ * More live documents than the old four is safe now because a page that
+ * has not finished painting is never shown: its slot displays the stored
+ * picture of the page (see page-snapshot) and the WebView appears only
+ * once fully painted, so tile pressure can delay a document but can no
+ * longer paint half a page or a white sheet in front of the reader.
  */
 export function shouldMountPage(
   pageNumber: number,
@@ -151,20 +157,23 @@ export function shouldMountPage(
   alreadyStarted: boolean,
   direction: TurnDirection = 0,
   forwardArmed: boolean = true,
+  targetPage: number = restingPage,
 ): boolean {
-  const offset = pageNumber - restingPage;
-  const distance = Math.abs(offset);
-  if (distance <= MOUNT_RADIUS) {
-    return true;
-  }
-  const ahead = direction !== 0 && Math.sign(offset) === direction;
-  if (ahead && distance === FORWARD_MOUNT_RADIUS) {
-    // The one extra page ahead builds before it is needed, so a second
-    // quick turn lands on a painted page — but a page that has not started
-    // yet only joins once the landing frame has painted (`forwardArmed`),
-    // because building a whole WebView document in the settle commit stole
-    // that frame. `outerArmed` (pager rested) also qualifies it.
-    return forwardArmed || outerArmed || alreadyStarted;
+  for (const anchor of [restingPage, targetPage]) {
+    const offset = pageNumber - anchor;
+    const distance = Math.abs(offset);
+    if (distance <= MOUNT_RADIUS) {
+      return true;
+    }
+    const ahead = direction !== 0 && Math.sign(offset) === direction;
+    if (ahead && distance === FORWARD_MOUNT_RADIUS) {
+      // The one extra page ahead builds before it is needed, so another
+      // quick turn lands on a painted page — but a page that has not
+      // started yet only joins once the landing frame has painted
+      // (`forwardArmed`), because building a whole WebView document in
+      // the settle commit stole that frame. `outerArmed` also qualifies.
+      return forwardArmed || outerArmed || alreadyStarted;
+    }
   }
   return false;
 }

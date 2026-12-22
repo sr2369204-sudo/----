@@ -34,6 +34,13 @@ import {
 
 import { perfRecord } from '@/features/reader/services/reader-perf';
 import {
+  buildSnapshotCaptureScript,
+  claimPageSnapshotCapture,
+  releasePageSnapshotCapture,
+  savePageSnapshot,
+  type PageSnapshotKey,
+} from '@/features/reader/services/page-snapshot';
+import {
   canvasRectToSlot,
   type CanvasFit,
   type PageCanvas,
@@ -199,6 +206,7 @@ type PageMessage =
   | { type: 'card-word-audio-stop' }
   | { type: 'background' }
   | { type: 'ready' }
+  | { type: 'snapshot'; jpegBase64: string }
   | { type: 'font-failed' }
   | { type: 'pan-start'; x: number; y: number }
   | { type: 'pan-update'; dx: number; dy: number }
@@ -367,10 +375,56 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     onReady?.();
   }, [onReady]);
 
+  // The plain printed page, photographed once it has painted, so later
+  // turns can show the picture instantly instead of waiting for this
+  // document to build again (see page-snapshot). Only the fitted portrait
+  // sheet is photographed, never the memorisation mask, and the capture
+  // waits for a quiet beat so it never steals a flipping frame.
+  const snapshotKey: PageSnapshotKey = {
+    pageNumber: page.pageNumber,
+    isDark,
+    showTajweed,
+    canvasWidth: canvas.width,
+    canvasHeight: canvas.height,
+  };
+  const snapshotKeyRef = useRef(snapshotKey);
+  snapshotKeyRef.current = snapshotKey;
+  const snapshotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleSnapshot = useCallback(() => {
+    if (scrollPage || tasmi3Active || Platform.OS === 'web') {
+      return;
+    }
+    if (snapshotTimerRef.current !== null) {
+      return;
+    }
+    snapshotTimerRef.current = setTimeout(() => {
+      snapshotTimerRef.current = null;
+      if (!claimPageSnapshotCapture(snapshotKeyRef.current)) {
+        return;
+      }
+      webViewRef.current?.injectJavaScript(buildSnapshotCaptureScript());
+      // If the document never answers, free the claim for another page.
+      setTimeout(() => releasePageSnapshotCapture(snapshotKeyRef.current), 4000);
+    }, 900);
+  }, [scrollPage, tasmi3Active]);
+  useEffect(
+    () => () => {
+      if (snapshotTimerRef.current !== null) {
+        clearTimeout(snapshotTimerRef.current);
+      }
+    },
+    [],
+  );
+
   const handleMessage = useCallback(
     (message: PageMessage): void => {
       if (message.type === 'ready') {
         handleReady();
+        scheduleSnapshot();
+        return;
+      }
+      if (message.type === 'snapshot') {
+        savePageSnapshot(snapshotKeyRef.current, message.jpegBase64);
         return;
       }
       if (message.type === 'font-failed') {
@@ -462,6 +516,7 @@ export const MushafPageViewer = memo(function MushafPageViewer({
     },
     [
       handleReady,
+      scheduleSnapshot,
       onAyahPress,
       onBackgroundPress,
       onInteractionError,
@@ -1035,33 +1090,6 @@ html:not(.scroll-mode) body, html:not(.scroll-mode) .page {
 /* Nothing inside the fitted sheet may spill past it and create a scroll
    range. Sideways the page grows taller than the screen on purpose. */
 html:not(.scroll-mode) .page { overflow: hidden; }
-/* The page stays hidden until its fit has settled. This ring shows only when
-   that wait outlasts a couple of frames, so a fast layout stays silent and a
-   slow one says the page is on its way instead of showing a blank sheet. */
-body::after {
-  content: "";
-  position: fixed;
-  left: 50%;
-  top: 50%;
-  width: 26px;
-  height: 26px;
-  margin: -13px 0 0 -13px;
-  border-radius: 50%;
-  border: 2px solid ${isDark ? 'rgba(197, 182, 144, 0.22)' : 'rgba(138, 112, 61, 0.22)'};
-  border-top-color: ${isDark ? 'rgba(197, 182, 144, 0.8)' : 'rgba(138, 112, 61, 0.8)'};
-  opacity: 0;
-  transition: opacity 100ms ease;
-  pointer-events: none;
-  z-index: 9;
-}
-html:not(.page-ready) body::after {
-  animation: mushaf-wait 0.9s linear infinite;
-  opacity: 1;
-  transition-delay: 200ms;
-}
-@keyframes mushaf-wait {
-  to { transform: rotate(360deg); }
-}
 .page.is-ready {
   opacity: 1;
 }
@@ -2671,6 +2699,9 @@ function isPageMessage(value: unknown): value is PageMessage {
     value.type === 'font-failed'
   ) {
     return true;
+  }
+  if (value.type === 'snapshot') {
+    return typeof value.jpegBase64 === 'string' && value.jpegBase64.length > 0;
   }
   if (value.type === 'card-word-audio-stop') {
     return true;

@@ -9,11 +9,12 @@ import {
   type ReactElement,
 } from 'react';
 import {
-  ActivityIndicator,
   Dimensions,
+  Image,
   LayoutChangeEvent,
   Platform,
   StyleSheet,
+  Text,
   View,
   type ViewStyle,
 } from 'react-native';
@@ -35,6 +36,8 @@ import {
   type PageCanvas,
 } from './page-canvas';
 import { perfEnd, perfStart } from '@/features/reader/services/reader-perf';
+import { pageSnapshotUri } from '@/features/reader/services/page-snapshot';
+import { toArabicNumberString } from '@/features/reader/services/mushaf-page-markup';
 import {
   MUSHAF_FRAME_INSET_X,
   MUSHAF_FRAME_INSET_Y,
@@ -75,6 +78,11 @@ export type SwipePageViewerProps = {
    * quick turns never lands on a page that is still painting. */
   prev3Page?: CachedMushafPage | null;
   next3Page?: CachedMushafPage | null;
+  /** Four and five pages each way: data ready before fast turns reach them. */
+  prev4Page?: CachedMushafPage | null;
+  next4Page?: CachedMushafPage | null;
+  prev5Page?: CachedMushafPage | null;
+  next5Page?: CachedMushafPage | null;
   /** Sideways: the page fills the slot and scrolls instead of fitting whole. */
   scrollPage?: boolean;
   fontSize: number;
@@ -136,15 +144,6 @@ export type SwipePageViewerProps = {
 };
 
 /**
- * How long the centred page may still be painting before a spinner is shown.
- * A page reached by fast flipping is usually ready within a beat; flashing
- * «جاري التحميل» over it for that beat reads as a stall even when the page
- * itself is about to appear, so the indicator only joins a genuine wait
- * (opening the reader, a far jump).
- */
-const PENDING_INDICATOR_DELAY_MS = 600;
-
-/**
  * How long after a turn settles before a not-yet-started page ahead in the
  * turn direction begins building. Mounting it in the settle commit built a
  * whole WebView document on the JS thread in the very frame the landed page
@@ -152,7 +151,7 @@ const PENDING_INDICATOR_DELAY_MS = 600;
  * lets the landing paint first; the page is still built long before a second
  * or third quick turn can reach it.
  */
-const FORWARD_MOUNT_DELAY_MS = 350;
+const FORWARD_MOUNT_DELAY_MS = 120;
 
 /**
  * How long after a real turn or shape-class change container measurements
@@ -187,6 +186,10 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   next2Page = null,
   prev3Page = null,
   next3Page = null,
+  prev4Page = null,
+  next4Page = null,
+  prev5Page = null,
+  next5Page = null,
   fontSize,
   scrollPage = false,
   markerScale = 1,
@@ -209,7 +212,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   onBackgroundPress,
   onPageTurn,
   onInteractionError,
-  loadingColor,
+  loadingColor: _loadingColor,
   onCurrentPageRefit,
 }: SwipePageViewerProps) {
   const currentPageNumber = currentPage.page.pageNumber;
@@ -242,7 +245,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   // from the window before first paint so pages are built on it directly,
   // and re-picked only on a turn or a shape-class change — never while
   // reading, so a page can never rebuild under the reader's eye.
-  const canvasRef = useRef<PageCanvas | null>(null);
+  const [storedCanvas, setStoredCanvas] = useState<PageCanvas | null>(null);
   const candidateCanvas = pageCanvasForSlot(
     scrollPage,
     containerSize.width || Dimensions.get('window').width,
@@ -250,10 +253,13 @@ export const SwipePageViewer = memo(function SwipePageViewer({
     MUSHAF_FRAME_INSET_X,
     MUSHAF_FRAME_INSET_Y,
   );
-  if (canvasRef.current === null || shouldRepickCanvas(canvasRef.current, candidateCanvas)) {
-    canvasRef.current = candidateCanvas;
+  const canvas =
+    storedCanvas === null || shouldRepickCanvas(storedCanvas, candidateCanvas)
+      ? candidateCanvas
+      : storedCanvas;
+  if (canvas !== storedCanvas) {
+    setStoredCanvas(canvas);
   }
-  const canvas = canvasRef.current;
   const fit = useMemo(
     () =>
       fitPageCanvas(
@@ -270,6 +276,11 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   // host jumps), so the centred page's highlights, selection, and touch
   // handling stay put while a neighbouring page is sliding in.
   const [selectedPage, setSelectedPage] = useState(currentPageNumber);
+  // The page the pager is travelling to, known the moment a turn starts.
+  // The mount window follows it immediately; anchoring only on the resting
+  // page meant fast consecutive turns outran the mounted pages, because
+  // the resting page does not move until the pager settles.
+  const [targetPage, setTargetPage] = useState(currentPageNumber);
   const [isIdle, setIsIdle] = useState(true);
   const [readyPages, setReadyPages] = useState<ReadonlySet<number>>(() => new Set<number>());
   // Direction of the last settled turn. Pages ahead in this direction mount
@@ -297,10 +308,9 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   );
   const pagerRef = useRef<PagerView>(null);
   const windowRef = useRef(pagerWindow);
-  windowRef.current = pagerWindow;
-  // Index to jump to once a re-anchored window has rendered, so the resting
-  // page stays centred across the rebuild.
-  const pendingCorrectionRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    windowRef.current = pagerWindow;
+  });
 
   const settleRef = useRef<SettleState>({
     restingPage: currentPageNumber,
@@ -308,7 +318,9 @@ export const SwipePageViewer = memo(function SwipePageViewer({
     idle: true,
   });
   const onPageTurnRef = useRef(onPageTurn);
-  onPageTurnRef.current = onPageTurn;
+  useLayoutEffect(() => {
+    onPageTurnRef.current = onPageTurn;
+  });
 
   const dispatchSettle = useCallback((event: SettleEvent) => {
     const previousRestingPage = settleRef.current.restingPage;
@@ -325,6 +337,14 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   const handlePageSelected = useCallback(
     (event: PagerViewOnPageSelectedEvent) => {
       const pageNumber = pageForIndex(event.nativeEvent.position, windowRef.current);
+      setTargetPage(pageNumber);
+      setTurnDirection((previous) =>
+        pageNumber === settleRef.current.restingPage
+          ? previous
+          : pageNumber > settleRef.current.restingPage
+            ? 1
+            : -1,
+      );
       dispatchSettle({ type: 'selected', pageNumber });
     },
     [dispatchSettle],
@@ -346,19 +366,17 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   // ever passes the current page and its ±2 neighbours; caching them here is
   // what lets a page stay mounted as the window of props slides past it, so
   // flipping back and forth never rebuilds a WebView that was just painted.
-  const entriesRef = useRef(new Map<number, CachedMushafPage>());
-  for (const entry of [prev3Page, prev2Page, prevPage, currentPage, nextPage, next2Page, next3Page]) {
-    if (entry && entriesRef.current.get(entry.page.pageNumber) !== entry) {
-      entriesRef.current.set(entry.page.pageNumber, entry);
+  const entries = useMemo(() => {
+    const map = new Map<number, CachedMushafPage>();
+    for (const entry of [
+      prev5Page, prev4Page, prev3Page, prev2Page, prevPage, currentPage,
+      nextPage, next2Page, next3Page, next4Page, next5Page,
+    ]) {
+      if (entry) map.set(entry.page.pageNumber, entry);
     }
-  }
-  useEffect(() => {
-    for (const pageNumber of [...entriesRef.current.keys()]) {
-      if (Math.abs(pageNumber - selectedPage) > FORWARD_MOUNT_RADIUS + 4) {
-        entriesRef.current.delete(pageNumber);
-      }
-    }
-  }, [selectedPage]);
+    return map;
+  }, [prev5Page, prev4Page, prev3Page, prev2Page, prevPage, currentPage,
+      nextPage, next2Page, next3Page, next4Page, next5Page]);
 
   // A page the pager did not turn to itself (opening the reader, the page
   // index, a bookmark, recitation advancing) is adopted with an instant
@@ -372,8 +390,8 @@ export const SwipePageViewer = memo(function SwipePageViewer({
     settleRef.current = { restingPage: currentPageNumber, pendingPage: null, idle: true };
     setTurnDirection(0);
     setSelectedPage(currentPageNumber);
+    setTargetPage(currentPageNumber);
     if (plan.action === 'recenter-jump') {
-      pendingCorrectionRef.current = plan.targetIndex;
       setPagerWindow(plan.window);
     } else {
       pagerRef.current?.setPageWithoutAnimation(plan.targetIndex);
@@ -383,83 +401,65 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   // Once a re-anchored window has rendered, put the resting page back in the
   // centre in the same commit, before the rebuilt list can paint shifted.
   useLayoutEffect(() => {
-    if (pendingCorrectionRef.current !== null) {
-      pagerRef.current?.setPageWithoutAnimation(pendingCorrectionRef.current);
-      pendingCorrectionRef.current = null;
-    }
+    pagerRef.current?.setPageWithoutAnimation(
+      indexForPage(settleRef.current.restingPage, pagerWindow),
+    );
   }, [pagerWindow]);
 
   // Re-anchor the window at rest when the reader nears its edge, long before
   // there is no slot left to turn into. This is the only rebuild during
   // ordinary reading, and it happens while nothing is moving.
-  useEffect(() => {
-    if (!isIdle || currentPageNumber !== selectedPage) {
-      return;
-    }
-    if (needsRecenter(selectedPage, pagerWindow)) {
-      const nextWindow = windowForAnchor(selectedPage);
-      pendingCorrectionRef.current = indexForPage(selectedPage, nextWindow);
-      setPagerWindow(nextWindow);
-    }
-  }, [currentPageNumber, isIdle, pagerWindow, selectedPage]);
+  if (
+    isIdle &&
+    currentPageNumber === selectedPage &&
+    needsRecenter(selectedPage, pagerWindow)
+  ) {
+    const nextWindow = windowForAnchor(selectedPage);
+    setPagerWindow(nextWindow);
+  }
 
   // Turning the phone swaps every sheet for the other mode's canvas (the
   // slot keys carry the mode, so pages rebuild behind the veil). Readiness
   // from the old sheet says nothing about the new one, and the host veil
   // lifts when the centred page reports its new sheet painted.
-  const veilPendingRef = useRef(false);
-  const previousScrollPageRef = useRef(scrollPage);
-  useEffect(() => {
-    if (previousScrollPageRef.current === scrollPage) {
-      return;
-    }
-    previousScrollPageRef.current = scrollPage;
-    veilPendingRef.current = true;
+  const [veilPending, setVeilPending] = useState(false);
+  const [previousScrollPage, setPreviousScrollPage] = useState(scrollPage);
+  if (previousScrollPage !== scrollPage) {
+    setPreviousScrollPage(scrollPage);
+    setVeilPending(true);
     setReadyPages(new Set<number>());
-  }, [scrollPage]);
+  }
 
   const hostPageRef = useRef(currentPageNumber);
-  hostPageRef.current = currentPageNumber;
   const onCurrentPageRefitRef = useRef(onCurrentPageRefit);
-  onCurrentPageRefitRef.current = onCurrentPageRefit;
-  const markPageReady = useCallback((pageNumber: number) => {
-    perfEnd(`page-${pageNumber}`, 'page ready (mount to painted)', `page ${pageNumber}`);
-    if (pageNumber === hostPageRef.current) {
-      perfEnd('reader-open', 'reader open to first page painted', `page ${pageNumber}`);
-      if (veilPendingRef.current) {
-        veilPendingRef.current = false;
-        onCurrentPageRefitRef.current?.(false, 'host', true);
-      }
-    }
-    setReadyPages((previous) => {
-      if (previous.has(pageNumber)) {
-        return previous;
-      }
-      const next = new Set(previous);
-      next.add(pageNumber);
-      return next;
-    });
-  }, []);
-
-  // Keep the readiness window bounded to the mounted neighbours.
-  useEffect(() => {
-    setReadyPages((previous) => {
-      const next = new Set<number>();
-      for (const pageNumber of previous) {
-        if (Math.abs(pageNumber - selectedPage) <= FORWARD_MOUNT_RADIUS) {
-          next.add(pageNumber);
+  useLayoutEffect(() => {
+    hostPageRef.current = currentPageNumber;
+    onCurrentPageRefitRef.current = onCurrentPageRefit;
+  });
+  const markPageReady = useCallback(
+    (pageNumber: number) => {
+      perfEnd(`page-${pageNumber}`, 'page ready (mount to painted)', `page ${pageNumber}`);
+      if (pageNumber === hostPageRef.current) {
+        perfEnd('reader-open', 'reader open to first page painted', `page ${pageNumber}`);
+        if (veilPending) {
+          setVeilPending(false);
+          onCurrentPageRefitRef.current?.(false, 'host', true);
         }
       }
-      return next.size === previous.size ? previous : next;
-    });
-  }, [selectedPage]);
-
-  // Pages that have been allowed to mount. At most four WebViews are ever
-  // live (see shouldMountPage): the resting page, its direct neighbours,
-  // and one page two ahead in the turn direction once the landing frame
-  // has painted. Keeping more documents rasterised evicted compositor
-  // tiles on mid-range phones and landed pages painted half-empty.
-  const startedRef = useRef<Set<number>>(new Set());
+      setReadyPages((previous) => {
+        // Bounded to the mounted neighbours, pruned as pages report ready.
+        const next = new Set<number>();
+        for (const ready of previous) {
+          if (Math.abs(ready - pageNumber) <= FORWARD_MOUNT_RADIUS + 2) {
+            next.add(ready);
+          }
+        }
+        next.add(pageNumber);
+        return next;
+      });
+    },
+    [veilPending],
+  );
 
   const pageAnchor = useTourAnchor('reader-page');
   // The شعبة difference card is drawn inside the page's own WebView, so the tour
@@ -467,23 +467,12 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   // on instead, which is where the reader's eye already is.
   const shubaWordAnchor = useTourAnchor('shuba-word');
 
-  const selectedReady = readyPages.has(selectedPage);
-  const [pendingVisible, setPendingVisible] = useState(false);
-  useEffect(() => {
-    if (selectedReady) {
-      setPendingVisible(false);
-      return undefined;
-    }
-    const timer = setTimeout(() => setPendingVisible(true), PENDING_INDICATOR_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [selectedPage, selectedReady]);
-
   const renderSlot = (entry: CachedMushafPage): ReactElement => {
   const pageNumber = entry.page.pageNumber;
   const isCurrent = pageNumber === selectedPage;
   return (
     <PageSlot
-      key={`${pageNumber}:${scrollPage ? 'scroll' : 'fit'}:${canvas.width}x${canvas.height}`}
+      key={`${pageNumber}:${scrollPage ? 'scroll' : 'fit'}:${canvas.width}x${canvas.height}:${isDark ? 'dark' : 'light'}:${showTajweed ? 'tajweed' : 'plain'}:${tasmi3Active ? 'tasmi3' : 'read'}`}
       data={entry}
       canvas={canvas}
       fit={fit}
@@ -520,34 +509,36 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   };
 
   const children = (() => {
-    const started = startedRef.current;
-    for (const pageNumber of [...started]) {
-      if (Math.abs(pageNumber - selectedPage) > FORWARD_MOUNT_RADIUS) {
-        started.delete(pageNumber);
-      }
-    }
     const slots: ReactElement[] = [];
     for (let index = 0; index < pagerWindow.length; index += 1) {
       const pageNumber = pageForIndex(index, pagerWindow);
-      const entry = entriesRef.current.get(pageNumber);
+      const entry = entries.get(pageNumber);
       const mount =
         entry !== undefined &&
         shouldMountPage(
           pageNumber,
           selectedPage,
           false,
-          started.has(pageNumber) || readyPages.has(pageNumber),
+          readyPages.has(pageNumber),
           turnDirection,
           forwardArmedFor === selectedPage,
+          targetPage,
         );
       if (mount && entry) {
-        started.add(pageNumber);
         slots.push(renderSlot(entry));
       } else {
+        // Never a blank sheet: an unmounted slot shows the stored picture
+        // of its page when one exists, and otherwise the framed page with
+        // its number — the printed page's own furniture, no spinner.
         slots.push(
-          <View
-            key={`${pageNumber}:${scrollPage ? 'scroll' : 'fit'}`}
-            style={[styles.placeholder, isDark ? styles.placeholderDark : styles.placeholderLight]}
+          <PlaceholderSlot
+            key={`${pageNumber}:${scrollPage ? 'scroll' : 'fit'}:${canvas.width}x${canvas.height}:${isDark ? 'dark' : 'light'}:${showTajweed ? 'tajweed' : 'plain'}:${tasmi3Active ? 'tasmi3' : 'read'}`}
+            pageNumber={pageNumber}
+            canvas={canvas}
+            fit={fit}
+            isDark={isDark}
+            showTajweed={showTajweed}
+            scrollPage={scrollPage}
           />,
         );
       }
@@ -571,11 +562,6 @@ export const SwipePageViewer = memo(function SwipePageViewer({
           pointerEvents="none"
         />
         {renderSlot(currentPage)}
-        {pendingVisible ? (
-          <View style={styles.pending} pointerEvents="none">
-            <ActivityIndicator color={loadingColor} />
-          </View>
-        ) : null}
       </View>
     );
   }
@@ -606,14 +592,6 @@ export const SwipePageViewer = memo(function SwipePageViewer({
         onPageScrollStateChanged={handleScrollStateChanged}>
         {children}
       </PagerView>
-      {pendingVisible ? (
-        // The pager keeps loading underneath, so the page is already laid out
-        // by the time this disappears. Without it a jump to an unprepared
-        // page would leave an empty box on screen.
-        <View style={styles.pending} pointerEvents="none">
-          <ActivityIndicator color={loadingColor} />
-        </View>
-      ) : null}
     </View>
   );
 });
@@ -706,7 +684,13 @@ const PageSlot = memo(function PageSlot({
   onReady,
 }: PageSlotProps) {
   const pageNumber = data.page.pageNumber;
+  // The document is invisible until it has fully painted; underneath it
+  // sits the stored picture of this page (or the framed sheet), so a turn
+  // can never reveal a half-painted or white page. The swap is invisible
+  // because the picture is the same page at the same size.
+  const [painted, setPainted] = useState(false);
   const handleReady = useCallback(() => {
+    setPainted(true);
     onReady(pageNumber);
   }, [onReady, pageNumber]);
   useEffect(() => {
@@ -731,9 +715,18 @@ const PageSlot = memo(function PageSlot({
           isDark ? styles.placeholderDark : styles.placeholderLight,
         ]}>
         <MushafFrame width={fit.frameWidth} height={fit.frameHeight} isDark={isDark} />
+        {!scrollPage && !tasmi3Active ? (
+          <SnapshotImage
+            pageNumber={pageNumber}
+            canvas={canvas}
+            isDark={isDark}
+            showTajweed={showTajweed}
+          />
+        ) : null}
         <View
           style={[
             styles.pageArea,
+            { opacity: painted ? 1 : 0 },
             {
               left: MUSHAF_FRAME_INSET_X,
               top: MUSHAF_FRAME_INSET_Y,
@@ -776,6 +769,112 @@ const PageSlot = memo(function PageSlot({
   );
 });
 
+/** The stored picture of a page, filling the sheet area inside the frame. */
+function SnapshotImage({
+  pageNumber,
+  canvas,
+  isDark,
+  showTajweed,
+}: {
+  pageNumber: number;
+  canvas: PageCanvas;
+  isDark: boolean;
+  showTajweed: boolean;
+}) {
+  const uri = pageSnapshotUri({
+    pageNumber,
+    isDark,
+    showTajweed,
+    canvasWidth: canvas.width,
+    canvasHeight: canvas.height,
+  });
+  if (!uri) {
+    return null;
+  }
+  return (
+    <Image
+      source={{ uri }}
+      resizeMode="stretch"
+      style={{
+        position: 'absolute',
+        left: MUSHAF_FRAME_INSET_X,
+        top: MUSHAF_FRAME_INSET_Y,
+        width: canvas.width,
+        height: canvas.height,
+      }}
+    />
+  );
+}
+
+/**
+ * A slot whose document is not mounted: the framed sheet with the page's
+ * stored picture, or its number when no picture exists yet. Turning into
+ * it shows a page, never a blank or a loading indicator.
+ */
+const PlaceholderSlot = memo(function PlaceholderSlot({
+  pageNumber,
+  canvas,
+  fit,
+  isDark,
+  showTajweed,
+  scrollPage,
+}: {
+  pageNumber: number;
+  canvas: PageCanvas;
+  fit: CanvasFit;
+  isDark: boolean;
+  showTajweed: boolean;
+  scrollPage: boolean;
+}) {
+  const uri = scrollPage
+    ? null
+    : pageSnapshotUri({
+        pageNumber,
+        isDark,
+        showTajweed,
+        canvasWidth: canvas.width,
+        canvasHeight: canvas.height,
+      });
+  return (
+    <View style={styles.slot} pointerEvents="none">
+      <View
+        style={[
+          styles.frame,
+          {
+            left: fit.offsetX,
+            top: fit.offsetY,
+            width: fit.frameWidth,
+            height: fit.frameHeight,
+            transform: [{ scale: fit.scale }],
+            transformOrigin: 'top left',
+          },
+          isDark ? styles.placeholderDark : styles.placeholderLight,
+        ]}>
+        <MushafFrame width={fit.frameWidth} height={fit.frameHeight} isDark={isDark} />
+        {uri ? (
+          <Image
+            source={{ uri }}
+            resizeMode="stretch"
+            style={{
+              position: 'absolute',
+              left: MUSHAF_FRAME_INSET_X,
+              top: MUSHAF_FRAME_INSET_Y,
+              width: canvas.width,
+              height: canvas.height,
+            }}
+          />
+        ) : (
+          <View style={styles.placeholderNumber}>
+            <Text style={[styles.placeholderNumberText, isDark && styles.placeholderNumberDark]}>
+              {toArabicNumberString(pageNumber)}
+            </Text>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+});
+
 const NO_HIDDEN_AYAHS: string[] = [];
 const NO_TOPIC_BANDS: TopicBand[] = [];
 
@@ -813,7 +912,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     overflow: 'hidden',
   },
-  pending: {
+  placeholderNumber: {
     position: 'absolute',
     top: 0,
     right: 0,
@@ -821,5 +920,12 @@ const styles = StyleSheet.create({
     left: 0,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  placeholderNumberText: {
+    fontSize: 28,
+    color: '#8a703d',
+  },
+  placeholderNumberDark: {
+    color: '#c5b690',
   },
 });
