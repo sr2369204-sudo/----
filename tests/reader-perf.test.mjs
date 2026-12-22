@@ -95,10 +95,9 @@ test('page document is slimmed and idle pages run no infinite animation', () => 
     'utf8',
   );
   // ~13 KB of template comments are stripped before the WebView parses
-  // the document, and the waiting ring only animates while the page is
-  // actually not ready — an infinite animation in every live WebView
-  // kept the compositor busy on pages nobody was looking at.
+  // the document, and there is no waiting ring at all any more: an
+  // unpainted page is hidden over its stored picture, so a spinner would
+  // only announce a wait the reader should never see.
   assert.match(source, /return stripMushafHtmlComments\(`<!doctype html>/);
-  assert.match(source, /html:not\(\.page-ready\) body::after \{\s*animation: mushaf-wait/);
-  assert.equal((source.match(/animation: mushaf-wait/g) ?? []).length, 1);
+  assert.equal(source.includes('mushaf-wait'), false);
 });
