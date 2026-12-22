@@ -268,3 +268,14 @@ test('range highlights mark only the words between their endpoints, first match 
   assert.deepEqual(Object.keys(elements), [`word-${word.id}`]);
   assert.equal(elements[`word-${word.id}`].marker, 'rgba(17, 34, 51, 0.5)');
 });
+
+test('stripMushafHtmlComments removes comments, keeps content intact', async () => {
+  const { stripMushafHtmlComments } = await import(
+    '../src/features/reader/services/mushaf-page-markup.ts'
+  );
+  const html = '<style>/* note */ .a{color:red}</style><p>نص</p><script>/* multi\nline */ go();</script>';
+  assert.equal(
+    stripMushafHtmlComments(html),
+    '<style> .a{color:red}</style><p>نص</p><script> go();</script>',
+  );
+});

@@ -75,14 +75,30 @@ test('the fitted page cannot be dragged vertically; sideways still scrolls', () 
     'utf8',
   );
   // scrollEnabled is iOS-only, so Android dragged the fitted page up and
-  // hid the header. Fit mode locks the document and refuses vertical
-  // drags; every lock is scoped to :not(.scroll-mode) / !SCROLL_MODE so
-  // the sideways reading scroll is untouched.
-  assert.match(source, /html:not\(\.scroll-mode\), html:not\(\.scroll-mode\) body \{[^}]*position: fixed;[^}]*overscroll-behavior: none;/s);
+  // hid the header. The lock is compositor-level only (overflow hidden,
+  // overscroll off, touch-action pan-x): position:fixed on html/body and
+  // a non-passive touchmove preventDefault guard were tried and made
+  // turning paint half-empty pages, so they must not come back.
+  assert.match(source, /html:not\(\.scroll-mode\), html:not\(\.scroll-mode\) body \{\s*overflow: hidden;\s*overscroll-behavior: none;/);
   assert.match(source, /html:not\(\.scroll-mode\) body, html:not\(\.scroll-mode\) \.page \{\s*touch-action: pan-x;/);
   assert.match(source, /html:not\(\.scroll-mode\) \.page \{ overflow: hidden; \}/);
-  assert.match(source, /if \(!SCROLL_MODE\) \{[\s\S]*?dy > 4 && dy > dx\) event\.preventDefault\(\);/);
+  assert.equal(/html:not\(\.scroll-mode\)[^}]*position: fixed/.test(source), false);
+  assert.equal(source.includes('dy > 4 && dy > dx'), false);
   assert.match(source, /overScrollMode=\{scrollPage \? 'always' : 'never'\}/);
   // The sideways scroller itself is still there.
   assert.match(source, /html\.scroll-mode, html\.scroll-mode body \{ height: auto; overflow-x: hidden; overflow-y: auto;/);
+});
+
+test('page document is slimmed and idle pages run no infinite animation', () => {
+  const source = readFileSync(
+    new URL('../src/features/reader/components/MushafPageViewer.tsx', import.meta.url),
+    'utf8',
+  );
+  // ~13 KB of template comments are stripped before the WebView parses
+  // the document, and the waiting ring only animates while the page is
+  // actually not ready — an infinite animation in every live WebView
+  // kept the compositor busy on pages nobody was looking at.
+  assert.match(source, /return stripMushafHtmlComments\(`<!doctype html>/);
+  assert.match(source, /html:not\(\.page-ready\) body::after \{\s*animation: mushaf-wait/);
+  assert.equal((source.match(/animation: mushaf-wait/g) ?? []).length, 1);
 });

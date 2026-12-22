@@ -79,39 +79,32 @@ test('host sync: a far external move re-anchors the window then jumps', () => {
   assert.equal(pageForIndex(plan.targetIndex, plan.window), 400);
 });
 
-test('only the resting page and direct neighbours mount during movement', () => {
-  // Outer pair not armed yet (pager moving or just landed): 3 WebViews.
+test('at most four WebViews are ever live: resting, neighbours, one ahead', () => {
+  // Resting page and direct neighbours always mount.
   assert.equal(shouldMountPage(100, 100, false, false), true);
   assert.equal(shouldMountPage(99, 100, false, false), true);
   assert.equal(shouldMountPage(101, 100, false, false), true);
-  assert.equal(shouldMountPage(98, 100, false, false), false);
-  assert.equal(shouldMountPage(102, 100, false, false), false);
-  assert.equal(shouldMountPage(103, 100, true, false), false);
-  // At rest the outer pair mounts ahead; a started page stays mounted.
-  assert.equal(shouldMountPage(102, 100, true, false), true);
-  assert.equal(shouldMountPage(102, 100, false, true), true);
+  // No outer pair behind or ahead at rest: six live documents evicted
+  // compositor tiles and landed pages painted half-empty.
+  assert.equal(shouldMountPage(98, 100, true, true), false);
+  assert.equal(shouldMountPage(102, 100, true, false), false);
+  assert.equal(shouldMountPage(103, 100, true, true, 1, true), false);
 });
 
-test('pages ahead in the turn direction mount three deep once armed', () => {
-  // Flipping forward: +2 and +3 build ahead of need, so the second and
-  // third quick turns land on painted pages — but a not-yet-started page
-  // waits for the landing frame to paint (forwardArmed), because building a
-  // WebView in the settle commit flashed on the page just landed on.
+test('one page two ahead in the turn direction mounts once armed', () => {
+  // Flipping forward: +2 builds ahead of need so the second quick turn
+  // lands painted — but only once the landing frame has painted
+  // (forwardArmed), because building a WebView in the settle commit
+  // stole that frame. A started page is never torn down by the delay.
   assert.equal(shouldMountPage(102, 100, false, false, 1, true), true);
-  assert.equal(shouldMountPage(103, 100, false, false, 1, true), true);
   assert.equal(shouldMountPage(102, 100, false, false, 1, false), false);
-  assert.equal(shouldMountPage(103, 100, false, false, 1, false), false);
-  // A page that already started is never torn down by the arming delay.
-  assert.equal(shouldMountPage(103, 100, false, true, 1, false), true);
-  assert.equal(shouldMountPage(104, 100, false, false, 1, true), false);
-  // Behind the reader nothing extra mounts: the outer page still waits for
-  // rest, and three behind never mounts.
-  assert.equal(shouldMountPage(98, 100, false, false, 1), false);
-  assert.equal(shouldMountPage(97, 100, true, false, 1), false);
+  assert.equal(shouldMountPage(102, 100, false, true, 1, false), true);
+  // Behind the reader nothing extra mounts, however armed.
+  assert.equal(shouldMountPage(98, 100, true, true, 1, true), false);
   // Turning back mirrors the window.
-  assert.equal(shouldMountPage(98, 100, false, false, -1), true);
-  assert.equal(shouldMountPage(97, 100, false, false, -1), true);
-  assert.equal(shouldMountPage(103, 100, false, false, -1), false);
+  assert.equal(shouldMountPage(98, 100, false, false, -1, true), true);
+  assert.equal(shouldMountPage(97, 100, true, true, -1, true), false);
+  assert.equal(shouldMountPage(102, 100, true, true, -1, true), false);
 });
 
 test('settle: selection held until idle, notified exactly once', () => {
