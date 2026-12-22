@@ -403,3 +403,16 @@ function toRgba(color: string, opacity: number): string {
   const blue = Number.parseInt(color.slice(5, 7), 16);
   return `rgba(${red}, ${green}, ${blue}, ${Math.max(0, Math.min(1, opacity))})`;
 }
+
+/**
+ * Removes block comments from a built page document before it is handed to
+ * a WebView. The document template carries ~13 KB of explanatory comments
+ * (a fifth of its ~61 KB) that every mounted page would otherwise parse
+ * again on a mid-range phone; stripping them in JS costs ~0.05 ms. Safe
+ * here because nothing else in the document can contain a comment opener:
+ * the Quran glyphs are private-use characters, and every embedded asset
+ * (fonts, header art) is base64, whose alphabet has no asterisk.
+ */
+export function stripMushafHtmlComments(html: string): string {
+  return html.replace(/\/\*[\s\S]*?\*\//g, '');
+}
