@@ -770,6 +770,50 @@ export default function ReaderScreen() {
     queryFn: () => new MushafPageCache(database).getPage(next3PageNumber!),
   });
 
+  // Four and five pages each way, so the pager's mount window (which now
+  // follows the travel target during fast turns) always has data to build
+  // from instead of landing on an empty slot.
+  const prev4PageNumber =
+    neighbourBaseNumber && neighbourBaseNumber > 4 ? neighbourBaseNumber - 4 : null;
+  const prev4PageQuery = useQuery({
+    queryKey: ['quran', 'mushaf-page', 19, prev4PageNumber],
+    enabled: prev4PageNumber !== null,
+    staleTime: 24 * 60 * 60 * 1000,
+    retry: retryPageQuery,
+    retryDelay: pageQueryRetryDelay,
+    queryFn: () => new MushafPageCache(database).getPage(prev4PageNumber!),
+  });
+  const next4PageNumber =
+    neighbourBaseNumber && neighbourBaseNumber <= 600 ? neighbourBaseNumber + 4 : null;
+  const next4PageQuery = useQuery({
+    queryKey: ['quran', 'mushaf-page', 19, next4PageNumber],
+    enabled: next4PageNumber !== null,
+    staleTime: 24 * 60 * 60 * 1000,
+    retry: retryPageQuery,
+    retryDelay: pageQueryRetryDelay,
+    queryFn: () => new MushafPageCache(database).getPage(next4PageNumber!),
+  });
+  const prev5PageNumber =
+    neighbourBaseNumber && neighbourBaseNumber > 5 ? neighbourBaseNumber - 5 : null;
+  const prev5PageQuery = useQuery({
+    queryKey: ['quran', 'mushaf-page', 19, prev5PageNumber],
+    enabled: prev5PageNumber !== null,
+    staleTime: 24 * 60 * 60 * 1000,
+    retry: retryPageQuery,
+    retryDelay: pageQueryRetryDelay,
+    queryFn: () => new MushafPageCache(database).getPage(prev5PageNumber!),
+  });
+  const next5PageNumber =
+    neighbourBaseNumber && neighbourBaseNumber <= 599 ? neighbourBaseNumber + 5 : null;
+  const next5PageQuery = useQuery({
+    queryKey: ['quran', 'mushaf-page', 19, next5PageNumber],
+    enabled: next5PageNumber !== null,
+    staleTime: 24 * 60 * 60 * 1000,
+    retry: retryPageQuery,
+    retryDelay: pageQueryRetryDelay,
+    queryFn: () => new MushafPageCache(database).getPage(next5PageNumber!),
+  });
+
   // Further pages are only read into memory (data and font, no view), so they
   // are ready the moment the window reaches them. The wait is long enough
   // that the reads (database row, hash checks, font file) land after the turn
@@ -779,7 +823,7 @@ export default function ReaderScreen() {
       return undefined;
     }
     const handle = setTimeout(() => {
-      for (const offset of [4, -4, 5, -5]) {
+      for (const offset of [6, -6, 7, -7, 8, -8]) {
         const target = neighbourBaseNumber + offset;
         if (target < 1 || target > 604) {
           continue;
@@ -2779,6 +2823,10 @@ export default function ReaderScreen() {
           next2Page={next2PageQuery.data ?? null}
           prev3Page={prev3PageQuery.data ?? null}
           next3Page={next3PageQuery.data ?? null}
+          prev4Page={prev4PageQuery.data ?? null}
+          next4Page={next4PageQuery.data ?? null}
+          prev5Page={prev5PageQuery.data ?? null}
+          next5Page={next5PageQuery.data ?? null}
           fontSize={MUSHAF_FONT_SIZE}
           scrollPage={isLandscape}
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
