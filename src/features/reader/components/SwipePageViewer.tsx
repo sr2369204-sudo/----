@@ -37,6 +37,8 @@ import {
 } from './page-canvas';
 import { perfEnd, perfStart } from '@/features/reader/services/reader-perf';
 import { pageSnapshotUri } from '@/features/reader/services/page-snapshot';
+import { getNativePage } from '@/features/reader/services/native-page';
+import { NativeMushafPage } from './NativeMushafPage';
 import { toArabicNumberString } from '@/features/reader/services/mushaf-page-markup';
 import {
   MUSHAF_FRAME_INSET_X,
@@ -85,6 +87,11 @@ export type SwipePageViewerProps = {
   next5Page?: CachedMushafPage | null;
   /** Sideways: the page fills the slot and scrolls instead of fitting whole. */
   scrollPage?: boolean;
+  /**
+   * Native-text display (reader.nativeText): pages render as RN Text from
+   * bundled layout, no WebView. Off restores the WebView page exactly.
+   */
+  nativeText?: boolean;
   fontSize: number;
   markerScale?: number;
   showTajweed: boolean;
@@ -192,6 +199,7 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   next5Page = null,
   fontSize,
   scrollPage = false,
+  nativeText = false,
   markerScale = 1,
   showTajweed,
   showShubaDiff = false,
@@ -472,8 +480,9 @@ export const SwipePageViewer = memo(function SwipePageViewer({
   const isCurrent = pageNumber === selectedPage;
   return (
     <PageSlot
-      key={`${pageNumber}:${scrollPage ? 'scroll' : 'fit'}:${canvas.width}x${canvas.height}:${isDark ? 'dark' : 'light'}:${showTajweed ? 'tajweed' : 'plain'}:${tasmi3Active ? 'tasmi3' : 'read'}`}
+      key={`${pageNumber}:${nativeText ? 'native' : scrollPage ? 'scroll' : 'fit'}:${canvas.width}x${canvas.height}:${isDark ? 'dark' : 'light'}:${showTajweed ? 'tajweed' : 'plain'}:${tasmi3Active ? 'tasmi3' : 'read'}`}
       data={entry}
+      nativeText={nativeText}
       canvas={canvas}
       fit={fit}
       fontSize={fontSize}
@@ -539,6 +548,10 @@ export const SwipePageViewer = memo(function SwipePageViewer({
             isDark={isDark}
             showTajweed={showTajweed}
             scrollPage={scrollPage}
+            nativeText={nativeText}
+            highlights={highlights}
+            hiddenAyahIds={hiddenAyahIds}
+            tasmi3Active={tasmi3Active}
           />,
         );
       }
@@ -605,6 +618,7 @@ type PageSlotProps = {
   /** Style injected by the pager so the slot fills its page. */
   style?: ViewStyle;
   scrollPage: boolean;
+  nativeText: boolean;
   fontSize: number;
   markerScale: number;
   showTajweed: boolean;
@@ -661,6 +675,7 @@ const PageSlot = memo(function PageSlot({
   style,
   fontSize,
   scrollPage,
+  nativeText,
   markerScale,
   showTajweed,
   showShubaDiff = false,
@@ -695,7 +710,14 @@ const PageSlot = memo(function PageSlot({
   }, [onReady, pageNumber]);
   useEffect(() => {
     perfStart(`page-${pageNumber}`);
-  }, [pageNumber]);
+    if (nativeText) {
+      // Native text paints in the mount frame; report ready next tick so
+      // the parent's ready set updates outside this render commit.
+      const timer = setTimeout(handleReady, 0);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [handleReady, pageNumber, nativeText]);
 
   return (
     <View
@@ -715,7 +737,7 @@ const PageSlot = memo(function PageSlot({
           isDark ? styles.placeholderDark : styles.placeholderLight,
         ]}>
         <MushafFrame width={fit.frameWidth} height={fit.frameHeight} isDark={isDark} />
-        {!scrollPage && !tasmi3Active ? (
+        {!nativeText && !scrollPage && !tasmi3Active ? (
           <SnapshotImage
             pageNumber={pageNumber}
             canvas={canvas}
@@ -735,6 +757,25 @@ const PageSlot = memo(function PageSlot({
             },
             isDark ? styles.placeholderDark : styles.placeholderLight,
           ]}>
+          {nativeText ? (
+            <NativeMushafPage
+              page={data.page}
+              canvas={canvas}
+              showTajweed={showTajweed}
+              isDark={isDark}
+              highlights={highlights}
+              selectedElementIds={selectedElementIds}
+              topicBands={topicBands}
+              hiddenAyahIds={hiddenAyahIds}
+              tasmi3Active={tasmi3Active}
+              activeAyahId={activeAyahId}
+              activeWordId={activeWordId}
+              recitationFocus={recitationFocus}
+              onWordPress={onWordPress}
+              onAyahPress={onAyahPress}
+              onBackgroundPress={onBackgroundPress}
+            />
+          ) : (
           <MushafPageViewer
             page={data.page}
             fonts={data}
@@ -763,6 +804,7 @@ const PageSlot = memo(function PageSlot({
             onInteractionError={onInteractionError}
             onReady={handleReady}
           />
+          )}
         </View>
       </View>
     </View>
@@ -818,6 +860,10 @@ const PlaceholderSlot = memo(function PlaceholderSlot({
   isDark,
   showTajweed,
   scrollPage,
+  nativeText = false,
+  highlights = [],
+  hiddenAyahIds = [],
+  tasmi3Active = false,
 }: {
   pageNumber: number;
   canvas: PageCanvas;
@@ -825,6 +871,10 @@ const PlaceholderSlot = memo(function PlaceholderSlot({
   isDark: boolean;
   showTajweed: boolean;
   scrollPage: boolean;
+  nativeText?: boolean;
+  highlights?: Highlight[];
+  hiddenAyahIds?: string[];
+  tasmi3Active?: boolean;
 }) {
   const uri = scrollPage
     ? null
@@ -851,7 +901,33 @@ const PlaceholderSlot = memo(function PlaceholderSlot({
           isDark ? styles.placeholderDark : styles.placeholderLight,
         ]}>
         <MushafFrame width={fit.frameWidth} height={fit.frameHeight} isDark={isDark} />
-        {uri ? (
+        {nativeText ? (
+          // Any page, however far, is real text immediately: the layout is
+          // bundled, so a fast run of turns never lands on a placeholder.
+          <View
+            style={[
+              styles.pageArea,
+              {
+                left: MUSHAF_FRAME_INSET_X,
+                top: MUSHAF_FRAME_INSET_Y,
+                width: canvas.width,
+                height: canvas.height,
+              },
+            ]}>
+            <NativeMushafPage
+              page={getNativePage(pageNumber)}
+              canvas={canvas}
+              showTajweed={showTajweed}
+              isDark={isDark}
+              highlights={highlights}
+              selectedElementIds={null}
+              hiddenAyahIds={hiddenAyahIds}
+              tasmi3Active={tasmi3Active}
+              onWordPress={() => undefined}
+              onAyahPress={() => undefined}
+            />
+          </View>
+        ) : uri ? (
           <Image
             source={{ uri }}
             resizeMode="stretch"
