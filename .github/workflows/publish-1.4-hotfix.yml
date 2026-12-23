@@ -34,7 +34,14 @@ jobs:
           git checkout origin/main -- \
             src/app/reader.tsx \
             src/app/settings.tsx \
-            src/features/reader/components/SwipePageViewer.tsx
+            src/features/reader/components/SwipePageViewer.tsx \
+            src/constants/release.ts \
+            src/components/app-update-banner.tsx \
+            src/features/release/latest-release.ts \
+            src/features/release/apk-installer.ts \
+            src/features/release/apk-download-state.ts \
+            tests/latest-release.test.mjs \
+            tests/apk-download-state.test.mjs
 
       - name: Delete native text reader completely
         run: |
