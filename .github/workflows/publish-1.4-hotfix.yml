@@ -22,11 +22,12 @@ jobs:
       - name: Checkout 1.4.0 state (5a577f4)
         uses: actions/checkout@v5
         with:
-          ref: 5a577f4
+          ref: main
           fetch-depth: 0
 
       - name: Overlay hotfix files from main
         run: |
+          git checkout 5a577f4
           git fetch origin main
           git checkout origin/main -- \
             src/features/reader/services/native-text-default.ts \
