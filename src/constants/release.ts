@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import * as Updates from 'expo-updates';
-import { Linking, Platform } from 'react-native';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, Linking, Platform } from 'react-native';
 
 import {
   compareVersions,
@@ -9,8 +10,18 @@ import {
   LATEST_RELEASE_URL,
   type LatestRelease,
   parseLatestRelease,
+  releaseCheckRetryDelay,
+  shouldStartReleaseCheck,
 } from '@/features/release/latest-release';
-import { downloadAndInstallApk } from '@/features/release/apk-installer';
+import {
+  clearStaleApkDownload,
+  getApkDownloadSnapshot,
+  pauseApkDownload,
+  restoreSavedApkDownload,
+  startApkDownload,
+  subscribeApkDownload,
+  type ApkDownloadSnapshot,
+} from '@/features/release/apk-installer';
 
 /**
  * The first native build that contains `react-native-svg`, which the Quran
@@ -50,87 +61,216 @@ export function isNativeUpdateRequired(): boolean {
   return result !== null && result < 0;
 }
 
-async function fetchLatestRelease(signal: AbortSignal): Promise<LatestRelease> {
+/**
+ * Downloads and validates the release file. Null means the check itself
+ * failed (offline, HTTP error, malformed file) — distinct from a successful
+ * check that found no newer release, so the caller can retry failures.
+ */
+async function fetchLatestRelease(): Promise<LatestRelease | null> {
   try {
     const response = await fetch(`${LATEST_RELEASE_URL}?t=${Date.now()}`, {
-      signal,
       headers: { 'Cache-Control': 'no-cache' },
     });
     if (!response.ok) {
-      return FALLBACK_RELEASE;
+      return null;
     }
-    return parseLatestRelease(await response.json()) ?? FALLBACK_RELEASE;
+    return parseLatestRelease(await response.json());
   } catch {
-    return FALLBACK_RELEASE;
+    return null;
   }
 }
 
 /**
+ * Shared across every `useNewerRelease` caller (home banner, Heart screen):
+ * one in-flight request and one throttle clock for the whole app, so focus
+ * and foreground triggers from several mounted screens cannot multiply
+ * requests. The last successful answer is cached so a throttled caller still
+ * shows the banner immediately instead of waiting for the next window.
+ */
+let sharedReleaseCheck: Promise<LatestRelease | null> | null = null;
+let lastReleaseCheckStartedAt: number | null = null;
+let cachedLatestRelease: LatestRelease | null = null;
+
+/**
  * The newest APK when it is newer than the installed build, otherwise null.
  * Shows nothing on web / dev builds and when the check fails offline.
+ *
+ * Checks on mount, again whenever the app returns to the foreground and
+ * whenever the calling screen regains focus — publishing a release while the
+ * app is already open (or was opened before the release file updated) must
+ * still surface the banner without a cold restart. Triggers are throttled
+ * and shared (see above), and a failed check retries with backoff a few
+ * times before waiting for the next trigger.
  */
 export function useNewerRelease(): LatestRelease | null {
-  const [release, setRelease] = useState<LatestRelease | null>(null);
+  const [release, setRelease] = useState<LatestRelease | null>(() => {
+    const installed = getInstalledNativeVersion();
+    return cachedLatestRelease !== null && isNewerRelease(installed, cachedLatestRelease)
+      ? cachedLatestRelease
+      : null;
+  });
+  const failureCountRef = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const checkRef = useRef<((force?: boolean) => void) | null>(null);
 
-  useEffect(() => {
+  const check = useCallback((force = false) => {
     const installed = getInstalledNativeVersion();
     if (installed === null) {
       return;
     }
-    const controller = new AbortController();
-    void fetchLatestRelease(controller.signal).then((latest) => {
-      if (!controller.signal.aborted && isNewerRelease(installed, latest)) {
-        setRelease(latest);
+    if (
+      !shouldStartReleaseCheck({
+        now: Date.now(),
+        lastStartedAt: lastReleaseCheckStartedAt,
+        inFlight: sharedReleaseCheck !== null,
+        force,
+      })
+    ) {
+      // Throttled or already fetching: still apply the shared/cached answer
+      // to this caller so a newly focused screen is not left banner-less.
+      if (sharedReleaseCheck !== null) {
+        void sharedReleaseCheck.then((latest) => {
+          if (mountedRef.current && latest !== null) {
+            setRelease(isNewerRelease(installed, latest) ? latest : null);
+          }
+        });
+      } else if (cachedLatestRelease !== null) {
+        setRelease(isNewerRelease(installed, cachedLatestRelease) ? cachedLatestRelease : null);
+      }
+      return;
+    }
+
+    lastReleaseCheckStartedAt = Date.now();
+    const request = fetchLatestRelease();
+    sharedReleaseCheck = request;
+    void request.then((latest) => {
+      if (sharedReleaseCheck === request) {
+        sharedReleaseCheck = null;
+      }
+      if (latest !== null) {
+        cachedLatestRelease = latest;
+        failureCountRef.current = 0;
+        if (mountedRef.current) {
+          setRelease(isNewerRelease(installed, latest) ? latest : null);
+        }
+        if (!isNewerRelease(installed, latest)) {
+          void clearStaleApkDownload(installed);
+        }
+        return;
+      }
+      // Failed check: retry with backoff, then stop until the next
+      // foreground/focus trigger resets the round.
+      failureCountRef.current += 1;
+      const delay = releaseCheckRetryDelay(failureCountRef.current);
+      if (delay === null || !mountedRef.current) {
+        return;
+      }
+      if (retryTimerRef.current !== null) {
+        clearTimeout(retryTimerRef.current);
+      }
+      retryTimerRef.current = setTimeout(() => {
+        retryTimerRef.current = null;
+        checkRef.current?.(true);
+      }, delay);
+    });
+  }, []);
+
+  // Initial check plus every return to the foreground.
+  useEffect(() => {
+    mountedRef.current = true;
+    checkRef.current = check;
+    check();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        // A fresh foreground round may retry again even if the previous
+        // round exhausted its automatic retries while offline.
+        failureCountRef.current = 0;
+        check();
       }
     });
-    return () => controller.abort();
-  }, []);
+    return () => {
+      mountedRef.current = false;
+      subscription.remove();
+      if (retryTimerRef.current !== null) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, [check]);
+
+  // And whenever the calling screen regains focus (e.g. back to home).
+  useFocusEffect(
+    useCallback(() => {
+      failureCountRef.current = 0;
+      check();
+    }, [check]),
+  );
 
   return release;
 }
 
-export type ApkInstallState =
-  | { status: 'idle' }
-  | { status: 'downloading'; progress: number | null }
-  | { status: 'opened-page' };
+export type ApkInstallState = ApkDownloadSnapshot | { status: 'opened-page' };
 
 /**
- * Downloads the newest APK inside the app and opens Android's installer. If the
- * direct download or the hand-off fails for any reason (no connection, link
- * moved, installer blocked), opens the download page in the browser instead so
- * the reader is never stuck. The old MediaFire-only behaviour is the fallback.
+ * Downloads the newest APK inside the app (resumable: closing the app
+ * mid-download and returning continues from where it stopped) and opens
+ * Android's installer. The download state is shared app-wide, so the home
+ * banner and the Heart screen always agree. `openInBrowser` is the escape
+ * hatch when the in-app download misbehaves; a failed download no longer
+ * jumps to the browser on its own — the partial file is kept for resume and
+ * the reader chooses.
  */
 export function useApkInstall(release: LatestRelease | null) {
-  const [state, setState] = useState<ApkInstallState>({ status: 'idle' });
+  const snapshot = useSyncExternalStore(subscribeApkDownload, getApkDownloadSnapshot);
+  const [openedPage, setOpenedPage] = useState(false);
+
+  // Surface (and auto-resume) a download left over from a previous session.
+  useEffect(() => {
+    if (release !== null && isDirectApkLink(release.apkUrl)) {
+      void restoreSavedApkDownload(release);
+    }
+  }, [release]);
+
+  // Pause + persist when the app leaves the foreground; resume on return.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background' || state === 'inactive') {
+        void pauseApkDownload();
+      } else if (state === 'active' && release !== null && isDirectApkLink(release.apkUrl)) {
+        void restoreSavedApkDownload(release, true);
+      }
+    });
+    return () => subscription.remove();
+  }, [release]);
+
+  const openInBrowser = useCallback(async () => {
+    const target = release ?? FALLBACK_RELEASE;
+    try {
+      await Linking.openURL(target.fallbackUrl);
+      setOpenedPage(true);
+    } catch (openError) {
+      console.error('تعذر فتح صفحة التنزيل.', openError);
+    }
+  }, [release]);
 
   const start = useCallback(async () => {
     const target = release ?? FALLBACK_RELEASE;
     if (!isDirectApkLink(target.apkUrl)) {
       // A download page (MediaFire): the browser handles the download and the installer.
-      try {
-        await Linking.openURL(target.apkUrl);
-      } catch (openError) {
-        console.error('تعذر فتح صفحة التنزيل.', openError);
-      }
+      await openInBrowser();
       return;
     }
-    setState({ status: 'downloading', progress: null });
+    setOpenedPage(false);
     try {
-      await downloadAndInstallApk(target.apkUrl, (progress) =>
-        setState({ status: 'downloading', progress }),
-      );
-      setState({ status: 'idle' });
+      await startApkDownload(target);
     } catch (error) {
-      console.error('تعذر التنزيل المباشر، سيتم فتح صفحة التنزيل.', error);
-      try {
-        await Linking.openURL(target.fallbackUrl);
-        setState({ status: 'opened-page' });
-      } catch (openError) {
-        console.error('تعذر فتح صفحة التنزيل.', openError);
-        setState({ status: 'idle' });
-      }
+      // Snapshot already shows 'error' with the partial file kept for
+      // resume; the banner offers retry and «فتح في المتصفح».
+      console.error('تعذر تنزيل التحديث داخل التطبيق.', error);
     }
-  }, [release]);
+  }, [openInBrowser, release]);
 
-  return { state, start };
+  const state: ApkInstallState = openedPage ? { status: 'opened-page' } : snapshot;
+  return { state, start, openInBrowser };
 }
