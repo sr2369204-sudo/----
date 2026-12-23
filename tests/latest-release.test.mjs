@@ -7,6 +7,9 @@ import {
   isDirectApkLink,
   isNewerRelease,
   parseLatestRelease,
+  RELEASE_CHECK_MIN_INTERVAL_MS,
+  releaseCheckRetryDelay,
+  shouldStartReleaseCheck,
 } from '../src/features/release/latest-release.ts';
 
 test('compares dotted versions numerically, not as text', () => {
@@ -189,4 +192,61 @@ test('the workflow patch attaches the built APK to a release', () => {
   const patch = readFileSync('docs/release-workflow.patch', 'utf8');
   assert.match(patch, /gh release (create|upload)/);
   assert.match(patch, /contents: write/);
+});
+
+test('release checks re-run on foreground/focus but are throttled', () => {
+  const start = 1_000_000;
+  // First ever check, and one after the throttle window, may start.
+  assert.equal(
+    shouldStartReleaseCheck({ now: start, lastStartedAt: null, inFlight: false }),
+    true,
+  );
+  assert.equal(
+    shouldStartReleaseCheck({
+      now: start + RELEASE_CHECK_MIN_INTERVAL_MS,
+      lastStartedAt: start,
+      inFlight: false,
+    }),
+    true,
+  );
+  // Rapid focus/foreground flapping inside the window may not refetch.
+  assert.equal(
+    shouldStartReleaseCheck({ now: start + 1_000, lastStartedAt: start, inFlight: false }),
+    false,
+  );
+  // Never duplicate a check that is already in flight, even for a retry.
+  assert.equal(
+    shouldStartReleaseCheck({ now: start + 60_000, lastStartedAt: start, inFlight: true }),
+    false,
+  );
+  assert.equal(
+    shouldStartReleaseCheck({
+      now: start + 1_000,
+      lastStartedAt: start,
+      inFlight: true,
+      force: true,
+    }),
+    false,
+  );
+  // A backoff retry may bypass the throttle once nothing is in flight.
+  assert.equal(
+    shouldStartReleaseCheck({
+      now: start + 5_000,
+      lastStartedAt: start,
+      inFlight: false,
+      force: true,
+    }),
+    true,
+  );
+});
+
+test('failed release checks retry with bounded backoff', () => {
+  assert.equal(releaseCheckRetryDelay(1), 5_000);
+  assert.equal(releaseCheckRetryDelay(2), 15_000);
+  assert.equal(releaseCheckRetryDelay(3), 45_000);
+  // Exhausted: wait for the next foreground/focus trigger instead of polling.
+  assert.equal(releaseCheckRetryDelay(4), null);
+  assert.equal(releaseCheckRetryDelay(0), null);
+  assert.equal(releaseCheckRetryDelay(-1), null);
+  assert.equal(releaseCheckRetryDelay(1.5), null);
 });
