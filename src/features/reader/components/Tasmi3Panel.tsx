@@ -16,6 +16,7 @@ import {
   readAsStringAsync,
   StorageAccessFramework,
 } from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -26,13 +27,11 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from 'react-native';
-import * as IntentLauncher from 'expo-intent-launcher';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SeekBar } from '@/components/ui/seek-bar';
@@ -48,7 +47,6 @@ import {
   type Tasmi3Phase,
 } from '@/features/reader/services/tasmi3-session';
 import {
-  buildTasmi3ShareIntent,
   recordingExportName,
   recordingMimeType,
   SAVED_TO_DOWNLOADS_GUIDANCE,
@@ -255,22 +253,16 @@ export function Tasmi3Panel({ visible, scope, onHide, onReveal, onExit }: Props)
     try {
       const file = new File(recording.fileUri);
       if (!file.exists) throw new Error('ملف التسجيل غير موجود.');
-      if (Platform.OS === 'android') {
-        // Best effort in this build: intent extras here can only carry the
-        // Uri as a string, and receivers like WhatsApp may refuse it. The
-        // save-to-Downloads button beside this one is the reliable path,
-        // so point at it instead of pretending the share landed.
-        const intent = buildTasmi3ShareIntent(file.contentUri, recording.fileUri);
-        await IntentLauncher.startActivityAsync(intent.action, {
-          data: intent.data,
-          type: intent.type,
-          extra: intent.extra,
-          flags: intent.flags,
-        });
+      if (!(await Sharing.isAvailableAsync())) {
+        // No native share sheet on this device/build: the save-to-Downloads
+        // button beside this one stays the reliable way out.
         setNotice(SHARE_FALLBACK_GUIDANCE);
-      } else {
-        await Share.share({ url: recording.fileUri, title: 'تسجيل تسميع' });
+        return;
       }
+      await Sharing.shareAsync(recording.fileUri, {
+        mimeType: recordingMimeType(recording.fileUri),
+        dialogTitle: 'مشاركة تسجيل التسميع',
+      });
     } catch (shareError) {
       setError(friendlyError(shareError, 'تعذرت مشاركة التسجيل.'));
       if (Platform.OS === 'android') setNotice(SHARE_FALLBACK_GUIDANCE);

@@ -1,3 +1,4 @@
+import { useFonts } from 'expo-font';
 import { memo, useMemo } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
@@ -52,11 +53,21 @@ type Props = {
  * on screen in the same frame the pager lands on it. Rendered only when the
  * reader.nativeText switch is on; the WebView page remains the fallback.
  *
- * Font: no single Uthmani font ships in the current build (only a Shuba
- * subset and Aref Ruqaa), and OTA cannot add a native font reliably, so the
- * platform Arabic serif renders the Uthmani text. Tajweed colours come from
- * the bundled source segments as coloured spans.
+ * Font: KFGQPC HAFS Uthmanic Script v0.18 (the Madinah Mushaf hand),
+ * bundled unmodified in assets/fonts/ and loaded at runtime through
+ * expo-font, which ships in the current build; source and licence are
+ * recorded in docs/uthmanic-font.md. Until it loads — or if loading
+ * fails — the platform Arabic serif renders the text, so a font failure
+ * never blanks a page. Header, footer and title-side text stay on the
+ * platform serif: the Uthmani font has no «·» separator and draws «۞» as
+ * a plain asterisk. Tajweed colours come from the bundled source
+ * segments as coloured spans.
  */
+const UTHMANIC_FONT = 'UthmanicHafs';
+const UTHMANIC_FONT_MAP = {
+  [UTHMANIC_FONT]: require('../../../../assets/fonts/UthmanicHafs1Ver18.ttf'),
+};
+const SYSTEM_ARABIC_FONT = Platform.OS === 'ios' ? 'Traditional Arabic' : 'serif';
 export const NativeMushafPage = memo(function NativeMushafPage({
   page,
   canvas,
@@ -74,6 +85,9 @@ export const NativeMushafPage = memo(function NativeMushafPage({
   onAyahPress,
   onBackgroundPress: _onBackgroundPress,
 }: Props) {
+  const [uthmanicLoaded, uthmanicError] = useFonts(UTHMANIC_FONT_MAP);
+  const uthmanicReady = uthmanicLoaded && !uthmanicError;
+  const quranFont = uthmanicReady ? UTHMANIC_FONT : SYSTEM_ARABIC_FONT;
   const rows = useMemo(() => planNativeRows(page), [page]);
   const lineByNumber = useMemo(
     () => new Map(page.lines.map((line) => [line.lineNumber, line])),
@@ -168,6 +182,7 @@ export const NativeMushafPage = memo(function NativeMushafPage({
           style={[
             styles.marker,
             {
+              fontFamily: quranFont,
               fontSize: fontSize * 0.82,
               color: concealed ? 'transparent' : isDark ? '#d4b872' : '#8a6d2f',
               backgroundColor,
@@ -175,7 +190,12 @@ export const NativeMushafPage = memo(function NativeMushafPage({
               textShadowRadius: concealed ? 14 : 0,
             },
           ]}>
-          {`۝${toArabicNumberString(word.ayahNumber)}`}
+          {/* In the Uthmani font the Arabic-Indic digits themselves draw
+              inside the ayah medallion; prefixing ۝ would double it. The
+              system fallback needs the ۝ ornament spelled out. */}
+          {uthmanicReady
+            ? toArabicNumberString(word.ayahNumber)
+            : `۝${toArabicNumberString(word.ayahNumber)}`}
         </Text>
       );
     }
@@ -200,6 +220,7 @@ export const NativeMushafPage = memo(function NativeMushafPage({
         style={[
           styles.word,
           {
+            fontFamily: quranFont,
             fontSize,
             backgroundColor,
             color: concealed ? 'transparent' : textColor,
@@ -256,7 +277,16 @@ export const NativeMushafPage = memo(function NativeMushafPage({
               <Text style={[styles.titleSide, { color: textColor }]}>
                 {`آياتها ${toArabicNumberString(surah?.ayahCount ?? 0)}`}
               </Text>
-              <Text style={[styles.titleName, { color: textColor }]}>
+              <Text
+                style={[
+                  styles.titleName,
+                  {
+                    color: textColor,
+                    fontFamily: quranFont,
+                    // The Uthmani font has one weight; never fake-bold it.
+                    fontWeight: uthmanicReady ? '400' : '700',
+                  },
+                ]}>
                 {`سورة ${surah?.nameArabic ?? ''}`}
               </Text>
               <Text style={[styles.titleSide, { color: textColor }]}>
@@ -272,6 +302,7 @@ export const NativeMushafPage = memo(function NativeMushafPage({
                 style={[
                   styles.word,
                   {
+                    fontFamily: quranFont,
                     fontSize: nativeLineFontSize(sheetWidth, 22),
                     color: tasmi3Active ? 'transparent' : textColor,
                     textShadowColor: tasmi3Active ? textColor : 'transparent',
@@ -339,7 +370,7 @@ const styles = StyleSheet.create({
   },
   headerText: {
     fontSize: 12.5,
-    fontFamily: Platform.OS === 'ios' ? 'Traditional Arabic' : 'serif',
+    fontFamily: SYSTEM_ARABIC_FONT,
   },
   row: {
     flex: 1,
@@ -370,24 +401,24 @@ const styles = StyleSheet.create({
   titleName: {
     fontSize: 19,
     fontWeight: '700',
-    fontFamily: Platform.OS === 'ios' ? 'Traditional Arabic' : 'serif',
+    fontFamily: SYSTEM_ARABIC_FONT,
   },
   titleSide: {
     fontSize: 11.5,
-    fontFamily: Platform.OS === 'ios' ? 'Traditional Arabic' : 'serif',
+    fontFamily: SYSTEM_ARABIC_FONT,
   },
   word: {
-    fontFamily: Platform.OS === 'ios' ? 'Traditional Arabic' : 'serif',
+    fontFamily: SYSTEM_ARABIC_FONT,
     includeFontPadding: false,
   },
   marker: {
-    fontFamily: Platform.OS === 'ios' ? 'Traditional Arabic' : 'serif',
+    fontFamily: SYSTEM_ARABIC_FONT,
     includeFontPadding: false,
   },
   footer: {
     textAlign: 'center',
     fontSize: 12.5,
     paddingTop: 2,
-    fontFamily: Platform.OS === 'ios' ? 'Traditional Arabic' : 'serif',
+    fontFamily: SYSTEM_ARABIC_FONT,
   },
 });
