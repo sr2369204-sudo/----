@@ -126,9 +126,6 @@ import {
 } from '@/features/reader/services/selection-range';
 import { Tasmi3Panel } from '@/features/reader/components/Tasmi3Panel';
 import { MushafPageCache, type CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
-import { getNativePage } from '@/features/reader/services/native-page';
-import { resolveNativeTextPreference } from '@/features/reader/services/native-text-default';
-import { getInstalledNativeVersion } from '@/constants/release';
 import { perfStart } from '@/features/reader/services/reader-perf';
 import {
   buildRecitationQueue,
@@ -585,7 +582,7 @@ export default function ReaderScreen() {
     queryFn: async () => {
       const rows = await database.getAllAsync<{ key: string; value: string }>(
         `SELECT key, value FROM app_settings
-         WHERE key IN ('reader.showTajweed', 'reader.shubaDiff', 'reader.toolbarSize', 'reader.toolbarShape', 'reader.markerScale', 'reader.nativeText')`,
+         WHERE key IN ('reader.showTajweed', 'reader.shubaDiff', 'reader.toolbarSize', 'reader.toolbarShape', 'reader.markerScale')`,
       );
       const preferences = new Map(rows.map((row) => [row.key, row.value]));
       const savedTajweed = preferences.get('reader.showTajweed');
@@ -606,13 +603,6 @@ export default function ReaderScreen() {
         // Off unless he turned it on: the marks are a comparison aid, not the
         // way the page is meant to read.
         showShubaDiff: preferences.get('reader.shubaDiff') === 'true',
-        // Native text is default only from the 1.5.0 binary (embedded
-        // Madinah font); on 1.4.0 it looked bad and opened slowly, so the
-        // old WebView display stays default there. The switch overrides.
-        nativeText: resolveNativeTextPreference(
-          preferences.get('reader.nativeText'),
-          getInstalledNativeVersion(),
-        ),
         toolbarSize: savedToolbarSize,
         toolbarShape,
         markerScale: savedMarkerScale,
@@ -631,21 +621,10 @@ export default function ReaderScreen() {
   );
 
   const showTajweed = displayPreferencesQuery.data?.showTajweed ?? true;
-  const nativeTextEnabled = displayPreferencesQuery.data?.nativeText ?? false;
-  // Portrait only for now: landscape keeps the scrolling WebView page.
-  const nativeText = nativeTextEnabled && !isLandscape;
   const loadPage = useCallback(
     (pageNumber: number): Promise<CachedMushafPage> =>
-      nativeText
-        ? Promise.resolve({
-            page: getNativePage(pageNumber),
-            fontUri: null,
-            basmalaFontUri: null,
-            fontBase64: '',
-            basmalaFontBase64: null,
-          })
-        : new MushafPageCache(database).getPage(pageNumber),
-    [database, nativeText],
+      new MushafPageCache(database).getPage(pageNumber),
+    [database],
   );
   const showShubaDiff = displayPreferencesQuery.data?.showShubaDiff ?? false;
   const toggleShubaDiff = useCallback(() => {
@@ -703,7 +682,7 @@ export default function ReaderScreen() {
   }, [database, displayPreferencesQuery.data, showShubaDiff, showTajweed]);
 
   const pageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', activePageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, activePageNumber],
     enabled: activePageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     placeholderData: (previousData) => previousData,
@@ -729,7 +708,7 @@ export default function ReaderScreen() {
   const prevPageNumber =
     neighbourBaseNumber && neighbourBaseNumber > 1 ? neighbourBaseNumber - 1 : null;
   const prevPageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', prevPageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, prevPageNumber],
     enabled: prevPageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     retry: retryPageQuery,
@@ -740,7 +719,7 @@ export default function ReaderScreen() {
   const nextPageNumber =
     neighbourBaseNumber && neighbourBaseNumber < 604 ? neighbourBaseNumber + 1 : null;
   const nextPageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', nextPageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, nextPageNumber],
     enabled: nextPageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     retry: retryPageQuery,
@@ -753,7 +732,7 @@ export default function ReaderScreen() {
   const prev2PageNumber =
     neighbourBaseNumber && neighbourBaseNumber > 2 ? neighbourBaseNumber - 2 : null;
   const prev2PageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', prev2PageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, prev2PageNumber],
     enabled: prev2PageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     retry: retryPageQuery,
@@ -763,7 +742,7 @@ export default function ReaderScreen() {
   const next2PageNumber =
     neighbourBaseNumber && neighbourBaseNumber <= 602 ? neighbourBaseNumber + 2 : null;
   const next2PageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', next2PageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, next2PageNumber],
     enabled: next2PageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     retry: retryPageQuery,
@@ -778,7 +757,7 @@ export default function ReaderScreen() {
   const prev3PageNumber =
     neighbourBaseNumber && neighbourBaseNumber > 3 ? neighbourBaseNumber - 3 : null;
   const prev3PageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', prev3PageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, prev3PageNumber],
     enabled: prev3PageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     retry: retryPageQuery,
@@ -788,7 +767,7 @@ export default function ReaderScreen() {
   const next3PageNumber =
     neighbourBaseNumber && neighbourBaseNumber <= 601 ? neighbourBaseNumber + 3 : null;
   const next3PageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', next3PageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, next3PageNumber],
     enabled: next3PageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     retry: retryPageQuery,
@@ -802,7 +781,7 @@ export default function ReaderScreen() {
   const prev4PageNumber =
     neighbourBaseNumber && neighbourBaseNumber > 4 ? neighbourBaseNumber - 4 : null;
   const prev4PageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', prev4PageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, prev4PageNumber],
     enabled: prev4PageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     retry: retryPageQuery,
@@ -812,7 +791,7 @@ export default function ReaderScreen() {
   const next4PageNumber =
     neighbourBaseNumber && neighbourBaseNumber <= 600 ? neighbourBaseNumber + 4 : null;
   const next4PageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', next4PageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, next4PageNumber],
     enabled: next4PageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     retry: retryPageQuery,
@@ -822,7 +801,7 @@ export default function ReaderScreen() {
   const prev5PageNumber =
     neighbourBaseNumber && neighbourBaseNumber > 5 ? neighbourBaseNumber - 5 : null;
   const prev5PageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', prev5PageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, prev5PageNumber],
     enabled: prev5PageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     retry: retryPageQuery,
@@ -832,7 +811,7 @@ export default function ReaderScreen() {
   const next5PageNumber =
     neighbourBaseNumber && neighbourBaseNumber <= 599 ? neighbourBaseNumber + 5 : null;
   const next5PageQuery = useQuery({
-    queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', next5PageNumber],
+    queryKey: ['quran', 'mushaf-page', 19, next5PageNumber],
     enabled: next5PageNumber !== null,
     staleTime: 24 * 60 * 60 * 1000,
     retry: retryPageQuery,
@@ -855,14 +834,14 @@ export default function ReaderScreen() {
           continue;
         }
         void queryClient.prefetchQuery({
-          queryKey: ['quran', 'mushaf-page', 19, nativeText ? 'native' : 'web', target],
+          queryKey: ['quran', 'mushaf-page', 19, target],
           staleTime: 24 * 60 * 60 * 1000,
           queryFn: () => loadPage(target),
         });
       }
     }, 600);
     return () => clearTimeout(handle);
-  }, [database, loadPage, nativeText, neighbourBaseNumber, queryClient]);
+  }, [database, loadPage, neighbourBaseNumber, queryClient]);
 
   const directoryQuery = useQuery({
     queryKey: ['quran', 'surah-directory'],
@@ -2855,7 +2834,6 @@ export default function ReaderScreen() {
           next5Page={next5PageQuery.data ?? null}
           fontSize={MUSHAF_FONT_SIZE}
           scrollPage={isLandscape}
-          nativeText={nativeText}
           markerScale={displayPreferencesQuery.data?.markerScale ?? 1.1}
           showTajweed={showTajweed}
           showShubaDiff={showShubaDiff}

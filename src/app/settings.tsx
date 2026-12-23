@@ -2,8 +2,6 @@ import { Link } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import Constants from 'expo-constants';
-import { resolveNativeTextPreference } from '@/features/reader/services/native-text-default';
-import { getInstalledNativeVersion } from '@/constants/release';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -167,7 +165,7 @@ export default function SettingsScreen() {
     queryKey: ['settings', 'display-preferences'],
     queryFn: async () => {
       const rows = await database.getAllAsync<{ key: string; value: string }>(
-        `SELECT key, value FROM app_settings WHERE key IN ('reader.toolbarSize', 'reader.toolbarShape', 'reader.markerScale', 'reader.nativeText')`,
+        `SELECT key, value FROM app_settings WHERE key IN ('reader.toolbarSize', 'reader.toolbarShape', 'reader.markerScale')`,
       );
       const values = new Map(rows.map((row) => [row.key, row.value]));
       const savedShape = values.get('reader.toolbarShape') ?? DEFAULT_READER_TOOLBAR_SHAPE;
@@ -175,7 +173,6 @@ export default function SettingsScreen() {
         toolbarSize: Math.min(56, Math.max(32, Number(values.get('reader.toolbarSize') ?? DISPLAY_DEFAULT_TOOLBAR_SIZE) || DISPLAY_DEFAULT_TOOLBAR_SIZE)),
         toolbarShape: isReaderToolbarShape(savedShape) ? savedShape : DEFAULT_READER_TOOLBAR_SHAPE,
         markerScale: Math.min(1.8, Math.max(0.8, Number(values.get('reader.markerScale') ?? DISPLAY_DEFAULT_MARKER_SCALE) || DISPLAY_DEFAULT_MARKER_SCALE)),
-        nativeText: resolveNativeTextPreference(values.get('reader.nativeText'), getInstalledNativeVersion()),
       };
     },
     staleTime: Infinity,
@@ -191,7 +188,7 @@ export default function SettingsScreen() {
     );
   }
 
-  async function savePreference(key: 'theme' | 'reciterId' | 'reader.toolbarSize' | 'reader.toolbarShape' | 'reader.markerScale' | 'reader.nativeText', value: string): Promise<void> {
+  async function savePreference(key: 'theme' | 'reciterId' | 'reader.toolbarSize' | 'reader.toolbarShape' | 'reader.markerScale', value: string): Promise<void> {
     setSaving(true);
     setPreferenceError(null);
     try {
@@ -419,25 +416,6 @@ export default function SettingsScreen() {
 
         )}
 
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <View style={styles.sectionHeader}>
-            <View style={[styles.sectionIcon, { backgroundColor: colors.backgroundSelected }]}>
-              <Ionicons name="flash-outline" size={20} color={colors.primary} />
-            </View>
-            <View style={styles.sectionHeading}>
-              <Text style={[styles.cardTitle, { color: colors.text }]}>العرض النصي السريع</Text>
-              <Text style={[styles.body, { color: colors.textSecondary }]}>
-                الصفحات نص أصلي من داخل التطبيق، تفتح وتتقلب فورًا من غير تحميل. لو حصلت أي مشكلة أطفئه ويرجع العرض القديم كما هو.
-              </Text>
-            </View>
-            <Switch
-              accessibilityLabel="العرض النصي السريع"
-              value={readerDisplayQuery.data?.nativeText ?? false}
-              onValueChange={(value) => void savePreference('reader.nativeText', String(value))}
-              trackColor={{ false: colors.border, true: colors.primary }}
-            />
-          </View>
-        </View>
 
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.sectionHeader}>
@@ -558,8 +536,6 @@ export default function SettingsScreen() {
         <Text style={[styles.version, { color: colors.textSecondary }]}>
           زخرفة رأس السورة مأخوذة من مصحف المدينة النبوية (الطبعة العادية) الصادر عن مجمع الملك فهد
           لطباعة المصحف الشريف، ومرسومة بالمتجهات عبر مشروع quran-ws/quran-assets. أسماء السور بالخط المصحفي من مكتبة QUL (ترخيص CC BY 4.0)، وسورة الفاتحة من عمل RNRCTG على ويكيميديا كومنز (ترخيص CC BY-SA 4.0).
-          خط الرسم العثماني في العرض النصي السريع هو خط مجمع الملك فهد لطباعة المصحف الشريف
-          (KFGQPC HAFS Uthmanic Script)، مستخدم كما نُشر دون تعديل وبموجب ترخيصه المرافق له.
         </Text>
         <Text style={[styles.version, { color: colors.textSecondary }]}>
           معاني الكلمات القرآنية من مركز تفسير للدراسات القرآنية (Tafsir Center for Quranic Studies, https://tafsir.net)، بترخيص CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). جرى اختيار المعنى الخاص بكل كلمة وضبط ترتيبها مع نص المصحف في التطبيق دون تغيير في نص المعنى سوى حذف علامات التنسيق غير المرئية.
