@@ -165,3 +165,52 @@ export function isNewerRelease(installedVersion: string | null, latest: LatestRe
   const result = compareVersions(latest.version, installedVersion);
   return result !== null && result > 0;
 }
+
+/**
+ * How often the update banner may re-check after the app returns to the
+ * foreground or its screen is focused again. The release file is tiny, but
+ * focus changes can happen many times a minute while navigating, so checks
+ * closer together than this reuse the previous result instead of fetching.
+ */
+export const RELEASE_CHECK_MIN_INTERVAL_MS = 10_000;
+
+/** Backoff after consecutive failed release checks; then wait for the next focus/foreground. */
+export const RELEASE_CHECK_RETRY_DELAYS_MS = [5_000, 15_000, 45_000] as const;
+
+/**
+ * True when a new release check may start. A check already in flight is never
+ * duplicated, and ordinary focus/foreground triggers are throttled. A retry
+ * (`force`) may bypass the throttle because its backoff already spaced it out,
+ * but it still may not duplicate an in-flight check.
+ */
+export function shouldStartReleaseCheck({
+  now,
+  lastStartedAt,
+  inFlight,
+  force = false,
+}: {
+  now: number;
+  lastStartedAt: number | null;
+  inFlight: boolean;
+  force?: boolean;
+}): boolean {
+  if (inFlight) {
+    return false;
+  }
+  if (force || lastStartedAt === null) {
+    return true;
+  }
+  return now - lastStartedAt >= RELEASE_CHECK_MIN_INTERVAL_MS;
+}
+
+/**
+ * Delay before retrying after `failureCount` consecutive failures (1-based),
+ * or null when the automatic retries are exhausted. The next foreground or
+ * screen-focus trigger starts a fresh round.
+ */
+export function releaseCheckRetryDelay(failureCount: number): number | null {
+  if (!Number.isInteger(failureCount) || failureCount < 1) {
+    return null;
+  }
+  return RELEASE_CHECK_RETRY_DELAYS_MS[failureCount - 1] ?? null;
+}
