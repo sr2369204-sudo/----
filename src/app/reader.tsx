@@ -127,6 +127,8 @@ import {
 import { Tasmi3Panel } from '@/features/reader/components/Tasmi3Panel';
 import { MushafPageCache, type CachedMushafPage } from '@/features/reader/services/mushaf-page-cache';
 import { getNativePage } from '@/features/reader/services/native-page';
+import { resolveNativeTextPreference } from '@/features/reader/services/native-text-default';
+import { getInstalledNativeVersion } from '@/constants/release';
 import { perfStart } from '@/features/reader/services/reader-perf';
 import {
   buildRecitationQueue,
@@ -604,9 +606,13 @@ export default function ReaderScreen() {
         // Off unless he turned it on: the marks are a comparison aid, not the
         // way the page is meant to read.
         showShubaDiff: preferences.get('reader.shubaDiff') === 'true',
-        // Native-text display is the new default; turning it off in
-        // settings restores the WebView page exactly as before.
-        nativeText: preferences.get('reader.nativeText') !== 'false',
+        // Native text is default only from the 1.5.0 binary (embedded
+        // Madinah font); on 1.4.0 it looked bad and opened slowly, so the
+        // old WebView display stays default there. The switch overrides.
+        nativeText: resolveNativeTextPreference(
+          preferences.get('reader.nativeText'),
+          getInstalledNativeVersion(),
+        ),
         toolbarSize: savedToolbarSize,
         toolbarShape,
         markerScale: savedMarkerScale,
@@ -625,7 +631,7 @@ export default function ReaderScreen() {
   );
 
   const showTajweed = displayPreferencesQuery.data?.showTajweed ?? true;
-  const nativeTextEnabled = displayPreferencesQuery.data?.nativeText ?? true;
+  const nativeTextEnabled = displayPreferencesQuery.data?.nativeText ?? false;
   // Portrait only for now: landscape keeps the scrolling WebView page.
   const nativeText = nativeTextEnabled && !isLandscape;
   const loadPage = useCallback(
