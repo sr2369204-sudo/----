@@ -2,7 +2,7 @@
   "expo": {
     "name": "المصحف الشريف",
     "slug": "mushaf",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "mushaf",
@@ -35,7 +35,7 @@
         "android.permission.VIBRATE"
       ],
       "package": "com.mohamedsaeed7.mushaf",
-      "versionCode": 140
+      "versionCode": 150
     },
     "web": {
       "output": "server",
@@ -85,10 +85,10 @@
         }
       ],
       "./plugins/with-adhan-activity.js",
-      "./plugins/with-quranlab-sdk.js",
       "expo-image",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,
