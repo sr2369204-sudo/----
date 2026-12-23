@@ -1,0 +1,78 @@
+name: Publish 1.4.0 OTA hotfix
+
+# Manual only. Publishes the native-text-default rollback to the installed
+# 1.4.0 binary: start from 5a577f4 (the last state whose app.json version,
+# and therefore runtimeVersion under the appVersion policy, is 1.4.0), then
+# overlay only the hotfix files from main. `eas update` has no
+# --runtime-version flag; the runtime version comes from the checked-out
+# app config, which the guard step below asserts is 1.4.0 before publishing.
+on:
+  workflow_dispatch:
+
+jobs:
+  publish-hotfix:
+    name: Publish Android OTA hotfix for 1.4.0
+    runs-on: ubuntu-latest
+    env:
+      # The prayer-times test asserts Cairo clock times and the engine reads
+      # the device timezone, so the runner must not default to UTC.
+      TZ: Africa/Cairo
+
+    steps:
+      - name: Checkout 1.4.0 state (5a577f4)
+        uses: actions/checkout@v5
+        with:
+          ref: 5a577f4
+          fetch-depth: 0
+
+      - name: Overlay hotfix files from main
+        run: |
+          git fetch origin main
+          git checkout origin/main -- \
+            src/features/reader/services/native-text-default.ts \
+            src/app/reader.tsx \
+            src/app/settings.tsx \
+            tests/native-text-default.test.mjs
+          git status --short
+
+      - name: Guard runtime version and 1.4-incompatible imports
+        run: |
+          version="$(node -p "require('./app.json').expo.version")"
+          echo "app.json version: $version"
+          test "$version" = "1.4.0"
+          # expo-sharing and the Uthmanic font only exist in the 1.5.0
+          # binary; JS importing either would break the 1.4.0 install.
+          if grep -nE "expo-sharing|UthmanicHafs" src/app/reader.tsx src/app/settings.tsx; then
+            echo "::error::Hotfix files reference 1.5-only native code/font"
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Expo
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Tests
+        run: npm test
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Publish hotfix update to preview channel (runtime 1.4.0)
+        run: >-
+          eas update
+          --channel preview
+          --platform android
+          --environment preview
+          --message "1.4.0 hotfix: old reader display is the default again"
+          --non-interactive
